@@ -181,7 +181,9 @@ static void on_map_part(struct bt_hogp *h, uint8_t err, const uint8_t *data, siz
 		return;
 	}
 	if (!data || size == 0) {
+		k_sched_lock();
 		l->map_len = offset;
+		k_sched_unlock();
 		emit(l, (struct ble_event){.type = BLE_MAP_READ});
 		subscribe(l);
 		return;
@@ -190,7 +192,9 @@ static void on_map_part(struct bt_hogp *h, uint8_t err, const uint8_t *data, siz
 		fail(l, BLE_STAGE_MAP, -ENOMEM);
 		return;
 	}
+	k_sched_lock();
 	memcpy(&l->map[offset], data, size);
+	k_sched_unlock();
 	ret = bt_hogp_map_read(h, on_map_part, offset + size, K_NO_WAIT);
 	if (ret) {
 		fail(l, BLE_STAGE_MAP, ret);
@@ -400,7 +404,9 @@ static uint8_t on_name(struct bt_conn *conn, uint8_t err, struct bt_gatt_read_pa
 
 	ARG_UNUSED(conn);
 	if (!err && data) {
+		k_sched_lock();
 		copy_name(l->name, data, length);
+		k_sched_unlock();
 	}
 	want_discovery(l, DISCOVERY_HID);
 	return BT_GATT_ITER_STOP;
@@ -430,6 +436,8 @@ BUILD_ASSERT((int)DIAG_PHY_LE1_M == (int)BT_GAP_LE_PHY_1M &&
 
 static void connection_ended(struct link *l, uint8_t reason)
 {
+	struct bt_conn *conn;
+
 	k_sched_lock();
 	l->params = (struct diag_link_params){0};
 	l->asked = (struct diag_asked_params){0};
@@ -441,8 +449,11 @@ static void connection_ended(struct link *l, uint8_t reason)
 	if (discovering == l) {
 		discovering = NULL;
 	}
-	bt_conn_unref(l->conn);
+	k_sched_lock();
+	conn = l->conn;
 	l->conn = NULL;
+	k_sched_unlock();
+	bt_conn_unref(conn);
 	emit(l, (struct ble_event){.type = BLE_DISCONNECTED, .reason = reason});
 }
 
@@ -551,7 +562,9 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 		connection_ended(l, err);
 		return;
 	}
+	k_sched_lock();
 	l->map_len = 0;
+	k_sched_unlock();
 	bt_addr_le_to_str(bt_conn_get_dst(conn), ev.address, sizeof(ev.address));
 	emit(l, ev);
 	read_params(l);
@@ -833,7 +846,9 @@ int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN],
 	if (l->conn) {
 		return -EALREADY;
 	}
+	k_sched_lock();
 	copy_name(l->name, advertised_name, strlen(advertised_name));
+	k_sched_unlock();
 	l->clicks = clicks;
 	memcpy(&peer, addr, sizeof(peer));
 	err = bt_conn_le_create(&peer, BT_CONN_LE_CREATE_CONN, SETUP_CONN_PARAM, &l->conn);
