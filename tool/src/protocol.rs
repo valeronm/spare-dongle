@@ -1,8 +1,8 @@
 use anyhow::Result;
 pub use diagwire::{
-    AskedParams, BUCKETS as NOISE_BUCKETS, BUSY_DBM, CHUNK, Command, Detail, DeviceKind, Divert,
-    EVENT_ADDR_LEN, ErrorCode, Forgotten, Moved, NoiseChannel, NoiseRecord as Noise, Part, Phy,
-    Protocol, REPORT_LEN, Reader, Rssi, STRONG_DBM, Up, Wheel, bucket_floor, channels_arg,
+    ADDR_LEN, AskedParams, BUCKETS as NOISE_BUCKETS, BUSY_DBM, CHUNK, Command, Detail, DeviceKind,
+    Divert, EVENT_ADDR_LEN, ErrorCode, Forgotten, Moved, NoiseChannel, NoiseRecord as Noise, Part,
+    Phy, Protocol, REPORT_LEN, Reader, Rssi, STRONG_DBM, Up, Wheel, bucket_floor, channels_arg,
     parse_part, request,
 };
 use diagwire::{
@@ -171,7 +171,7 @@ pub(crate) fn is_reply_to(part: &Part, command: Command, seq: u8) -> bool {
 /// The link-wide counter totals.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counters {
-    pub invalid: u32,
+    pub invalid: Option<u32>,
     pub dropped: u32,
     pub usb_retries: u32,
     pub merges: u32,
@@ -182,7 +182,7 @@ impl Counters {
     /// `None` for a counter the dongle's protocol does not count or counts per slot.
     pub fn get(&self, counter: Counter) -> Option<u32> {
         match counter {
-            Counter::Invalid => Some(self.invalid),
+            Counter::Invalid => self.invalid,
             Counter::Dropped => Some(self.dropped),
             Counter::UsbRetries => Some(self.usb_retries),
             Counter::Merges => Some(self.merges),
@@ -562,7 +562,7 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
         usb_suspended: w.usb_suspended,
         radio_failed: w.radio_failed,
         counters: Counters {
-            invalid: w.invalid,
+            invalid: protocol.counted(Counter::Invalid, w.invalid),
             dropped: w.dropped,
             usb_retries: w.usb_retries,
             merges: w.merges,
@@ -666,7 +666,7 @@ fn read_name(bytes: &[u8; NAME_MAX]) -> Option<String> {
 pub struct StoredDevice {
     /// Under Bluetooth the address type, then the address bytes, least significant first; under
     /// NuPhy the keyboard ID; under Unifying the wireless PID, then the serial.
-    pub addr: [u8; 7],
+    pub addr: [u8; ADDR_LEN],
     pub kind: DeviceKind,
     pub name: Option<String>,
     /// The slot it is connected in.
@@ -679,7 +679,7 @@ pub struct StoredDevice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeardDevice {
     /// The address type, then the address bytes, least significant first.
-    pub addr: [u8; 7],
+    pub addr: [u8; ADDR_LEN],
     pub kind: DeviceKind,
     /// Lists Logitech's service, as a Logi Bolt device does.
     pub bolt: bool,
@@ -739,7 +739,7 @@ fn read_link(w: &diagwire::Status, protocol: Protocol) -> Link {
 /// A minute's link-wide counters and the asked slot's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Minute {
-    pub invalid: u8,
+    pub invalid: Option<u8>,
     pub dropped: u8,
     pub usb_retries: u8,
     pub noise: Option<Noise>,
@@ -759,7 +759,7 @@ impl Minute {
     /// does not count.
     pub fn get(&self, counter: Counter) -> Option<u16> {
         match counter {
-            Counter::Invalid => Some(self.invalid.into()),
+            Counter::Invalid => self.invalid.map(Into::into),
             Counter::Dropped => Some(self.dropped.into()),
             Counter::UsbRetries => Some(self.usb_retries.into()),
             _ => None,
@@ -790,7 +790,7 @@ pub fn decode_minutes(payload: &[u8], protocol: Protocol) -> Result<(u32, Vec<Mi
         .map(|m| {
             let m = m?;
             Ok(Minute {
-                invalid: m.invalid,
+                invalid: protocol.counted(Counter::Invalid, m.invalid),
                 dropped: m.dropped,
                 usb_retries: m.usb_retries,
                 noise: present(m.noise),
@@ -1256,7 +1256,7 @@ pub(crate) mod tests {
                 usb_suspended: false,
                 radio_failed: false,
                 counters: Counters {
-                    invalid: 1,
+                    invalid: Some(1),
                     dropped: 2,
                     usb_retries: 5,
                     merges: 6,
@@ -1356,7 +1356,7 @@ pub(crate) mod tests {
                 usb_suspended: false,
                 radio_failed: false,
                 counters: Counters {
-                    invalid: 0,
+                    invalid: None,
                     dropped: 2,
                     usb_retries: 5,
                     merges: 6,
@@ -1714,7 +1714,7 @@ pub(crate) mod tests {
                 1440,
                 vec![
                     Minute {
-                        invalid: 0,
+                        invalid: Some(0),
                         dropped: 0,
                         usb_retries: 1,
                         noise: Some(Noise {
@@ -1734,7 +1734,7 @@ pub(crate) mod tests {
                         },
                     },
                     Minute {
-                        invalid: 0,
+                        invalid: Some(0),
                         dropped: 0,
                         usb_retries: 0,
                         noise: None,
@@ -1748,6 +1748,16 @@ pub(crate) mod tests {
                 ]
             ))
         );
+    }
+
+    #[test]
+    fn bluetooth_does_not_count_invalid() {
+        let s = read_status(&status_running(Protocol::Bluetooth as u8))
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.counters.get(Counter::Invalid), None);
+        let (_, minutes) = decode_minutes(&fixture("minutes.hex"), Protocol::Bluetooth).unwrap();
+        assert_eq!(minutes[0].get(Counter::Invalid), None);
     }
 
     #[test]

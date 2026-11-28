@@ -88,6 +88,7 @@ pub fn joined(parts: &[(String, Tone)]) -> String {
 pub enum Tone {
     Plain,
     Pairing(Pairing),
+    Weak,
     Bolt,
     Standby,
 }
@@ -587,13 +588,25 @@ pub fn last_packet(age_ms: Option<u32>) -> String {
     })
 }
 
-/// The rating the protocol sets for every device it carries; Bluetooth rates each device by how
-/// it paired instead.
-pub fn protocol_security(protocol: Protocol) -> Option<&'static str> {
+fn protocol_security(protocol: Protocol) -> Option<&'static str> {
     match protocol {
         Protocol::Nuphy => Some("no protection"),
         Protocol::Unifying => Some("weak at any time"),
         Protocol::Bluetooth => None,
+    }
+}
+
+pub fn device_security(
+    protocol: Protocol,
+    pairing_method: Option<Pairing>,
+    holds_device: bool,
+) -> Option<(String, Tone)> {
+    if let Some(p) = pairing_method {
+        Some((pairing(p), Tone::Pairing(p)))
+    } else if holds_device {
+        protocol_security(protocol).map(|rating| (rating.into(), Tone::Weak))
+    } else {
+        None
     }
 }
 

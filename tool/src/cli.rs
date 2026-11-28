@@ -5,16 +5,15 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Local;
-use diagwire::{CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
+use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 
 use crate::board::{self, State};
 use crate::device::{self, Device, Refused, Transport};
 use crate::format::{
     LinkHealth, NOISE_QUESTION, action_question, battery, bootloader_and_softdevice,
-    channel_description, describe_event, flash_question, flashed, hex, joined, last_packet,
-    latency, link_health, name_parts, noise_level, paired, pairing, pairing_offer,
-    protocol_security, reset_by, state_name, status_label, unifying_kind, uptime, usb_state,
-    version, wall_clock,
+    channel_description, describe_event, device_security, flash_question, flashed, hex, joined,
+    last_packet, latency, link_health, name_parts, noise_level, paired, pairing_offer, reset_by,
+    state_name, status_label, unifying_kind, uptime, usb_state, version, wall_clock,
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
@@ -138,12 +137,8 @@ fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, Stri
     if let Some(b) = d.battery {
         rows.push(("battery", battery(b)));
     }
-    if let Some(p) = d.pairing {
-        rows.push(("security", pairing(p)));
-    } else if slot.holds_device()
-        && let Some(rating) = protocol_security(s.protocol())
-    {
-        rows.push(("security", rating.into()));
+    if let Some((text, _)) = device_security(s.protocol(), d.pairing, slot.holds_device()) {
+        rows.push(("security", text));
     }
     if let Some(link) = d.link {
         rows.push(("params", format::params_text(&link.params)));
@@ -222,11 +217,11 @@ pub fn typed_lines() -> std::sync::mpsc::Receiver<String> {
 fn pick_heard<T: Transport>(
     dev: &mut Device<T>,
     picks: &std::sync::mpsc::Receiver<String>,
-    listed: &mut Vec<[u8; 7]>,
+    listed: &mut Vec<[u8; ADDR_LEN]>,
     out: &mut impl Write,
 ) -> Result<()> {
     let heard = dev.heard()?;
-    let addrs: Vec<[u8; 7]> = heard.iter().map(|h| h.addr).collect();
+    let addrs: Vec<[u8; ADDR_LEN]> = heard.iter().map(|h| h.addr).collect();
     if !heard.is_empty() && addrs != *listed {
         writeln!(out, "devices in pairing mode, type a number to pick one:")?;
         for line in format::heard_lines(&heard) {
@@ -266,7 +261,7 @@ pub fn follow_pairing<T: Transport>(
     let mut shown = None;
     // Rewritten in place, so it is ended before anything else is written.
     let mut progress: Option<String> = None;
-    let mut listed: Vec<[u8; 7]> = Vec::new();
+    let mut listed: Vec<[u8; ADDR_LEN]> = Vec::new();
     let s = loop {
         let s = dev.status()?;
         if s.pairing_window == PairingWindow::Picking {
@@ -1545,7 +1540,7 @@ mod tests {
 
     fn minute() -> Minute {
         Minute {
-            invalid: 1,
+            invalid: Some(1),
             dropped: 0,
             usb_retries: 5,
             noise: None,

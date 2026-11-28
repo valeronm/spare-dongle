@@ -21,11 +21,11 @@ use crate::device::{self, Device, Lost, Transport};
 use crate::format::{
     ChannelRole, KEYBOARD_PAIRING, LinkHealth, NOISE_QUESTION, TITLE_SEPARATOR, Tone,
     action_question, battery, bootloader_and_softdevice, bucket_label, channel_role, counted_share,
-    describe_event, device_at, device_lines, forget_question, heard_lines, latency, link_health,
-    name_parts, noise_level, noise_ruler, pairing, pairing_how, pairing_picked, passkey_prompt,
-    protocol_security, reset_by, sentence, share, slot_health, slot_state, state_name,
-    status_label, switch_question, uptime, usb_state, version, waiting_device, waits_for_passkey,
-    wall_clock, watch_role, watch_summary,
+    describe_event, device_at, device_lines, device_security, forget_question, heard_lines,
+    latency, link_health, name_parts, noise_level, noise_ruler, pairing_how, pairing_picked,
+    passkey_prompt, reset_by, sentence, share, slot_health, slot_state, state_name, status_label,
+    switch_question, uptime, usb_state, version, waiting_device, waits_for_passkey, wall_clock,
+    watch_role, watch_summary,
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
@@ -1492,6 +1492,7 @@ fn toned(text: String, tone: Tone) -> Span<'static> {
     match tone {
         Tone::Plain => Span::raw(text),
         Tone::Pairing(p) => Span::styled(text, Style::new().fg(pairing_color(p))),
+        Tone::Weak => Span::styled(text, Style::new().fg(Color::Red)),
         Tone::Bolt => Span::styled(text, Style::new().fg(BOLT_COLOR)),
         Tone::Standby => Span::styled(text, Style::new().add_modifier(Modifier::DIM)),
     }
@@ -1609,20 +1610,14 @@ fn slot_lines(status: Option<&Status>, device: Option<&SlotStatus>) -> Vec<Line<
         ]);
     }
     let mut rows = vec![status_row("link", link)];
-    if let Some(p) = device.and_then(|d| d.pairing) {
-        rows.push(status_row(
-            "security",
-            [Span::styled(pairing(p), Style::new().fg(pairing_color(p)))],
-        ));
-    } else if device
-        .and_then(|d| s.slot(d.slot))
-        .is_some_and(Slot::holds_device)
-        && let Some(rating) = protocol_security(s.protocol())
-    {
-        rows.push(status_row(
-            "security",
-            [Span::styled(rating, Style::new().fg(Color::Red))],
-        ));
+    if let Some((text, tone)) = device_security(
+        s.protocol(),
+        device.and_then(|d| d.pairing),
+        device
+            .and_then(|d| s.slot(d.slot))
+            .is_some_and(Slot::holds_device),
+    ) {
+        rows.push(status_row("security", [toned(text, tone)]));
     }
     if let Some(d) = device.filter(|d| s.connected(d.slot)) {
         rows.push(status_row("latency", vec![Span::raw(latency(d.latency))]));
@@ -1982,7 +1977,7 @@ mod tests {
 
     fn quiet() -> Minute {
         Minute {
-            invalid: 0,
+            invalid: Some(0),
             dropped: 0,
             usb_retries: 0,
             noise: None,
@@ -2673,7 +2668,7 @@ mod tests {
                 bolt: false,
             };
             s.device.pairing = Some(p);
-            let words = pairing(p);
+            let words = crate::format::pairing(p);
             cell_at(&status_box(&s), DEVICE_TITLE_ROW as u16 + 2, &words).fg
         };
         assert_eq!(colored(true, true), Color::Green);
