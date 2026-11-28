@@ -111,19 +111,20 @@ The keyboard and the receiver talk over Nordic Enhanced ShockBurst (ESB) at 2 Mb
 
 ### Radio settings
 
-The ESB configuration is in `unifying_radio()` in `src/unifying_main.c`. The pairing address and the
-channels a paired keyboard searches are in `src/unifying.h`. What the code does not show:
+The ESB configuration is in `unifying_radio()` in `src/unifying_main.c`. The pairing address is in
+`src/unifying_pairing.h` and the channels a paired keyboard searches are in `wire/src/lib.rs`. What
+the code does not show:
 
 - Nordic's ESB matches a Unifying address only with its first four bytes reversed as the base and
   the fifth as the prefix. Neither the address written forward nor all five bytes reversed matched
   the MX Keys.
 - A receiver hands each device its own last address octet; `unifying_place_octet()` in
-  `src/unifying.c` holds the ones SpareDongle uses, which are its own choice.
+  `src/unifying_pairing.c` holds the ones SpareDongle uses, which are its own choice.
 - A receiver moved off the pairing channels, to 38, 50 or 68, was never found again.
 
 ### Pairing
 
-Frame layouts, the checksum and the key derivation are in `src/unifying.c`.
+Frame layouts, the checksum and the key derivation are in `src/unifying_pairing.c`.
 
 1. The keyboard sends Request 1 on the pairing address. The receiver answers with Response 1, which
    gives the keyboard its new address and the receiver's WPID.

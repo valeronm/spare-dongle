@@ -5,175 +5,19 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "chanmove.h"
-#include "diagwire.h"
 #include "hidpp.h"
 #include "history.h"
-#include "pairwin.h"
 #include "reports.h"
+#include "unifying_pairing.h"
 
-#define UNIFYING_FRAME_MAX 22
-#define UNIFYING_KEY_LEN 16
-#define UNIFYING_NAME_MAX 16
-#define UNIFYING_NONCE_LEN 4
-#define UNIFYING_PAIRING_TIMEOUT_MS 5000
-#define UNIFYING_ADDRESS_LEN 5
-#define UNIFYING_SWEEP_DWELL_MS 20
 #define UNIFYING_AES_BLOCK_LEN 16
 #define UNIFYING_KEEPALIVE_DEFAULT_MS 1100
 /* An idle keyboard found a moved receiver within one keep-alive, at most about 1 s. */
 #define UNIFYING_MOVE_SEARCH_MS 1000
-#define UNIFYING_LED_FRAME_LEN 10
 #define UNIFYING_COUNTER_WINDOW 16
 #define UNIFYING_ATTACK_MS 5000
 #define UNIFYING_KEYSTROKE_REPORTS 2
-#define UNIFYING_SERIAL_LEN 4
 #define UNIFYING_COUNTER_LIMIT (0x100000000ULL - (1ULL << 20))
-#define UNIFYING_PLACES 6
-#define UNIFYING_NO_PLACE UNIFYING_PLACES
-#define UNIFYING_PIPE_PAIRING 0
-#define UNIFYING_PIPE_RECEIVER 7
-#define UNIFYING_PIPES 8
-
-/* Addresses are written in the order the Unifying sources print them, the device octet last. */
-extern const uint8_t unifying_pairing_address[UNIFYING_ADDRESS_LEN];
-
-/* What the receiver hands out in Pairing Response 1; base and wpid also enter the key. */
-struct unifying_receiver {
-	uint8_t base[4];
-	uint8_t wpid[2];
-};
-
-enum unifying_state {
-	UNIFYING_IDLE,
-	UNIFYING_ANSWERED_1,
-	UNIFYING_ANSWERED_2,
-};
-
-/* The flash record is these bytes in this order. */
-struct unifying_device {
-	uint8_t wpid[2];
-	uint8_t key[UNIFYING_KEY_LEN];
-	uint8_t serial[UNIFYING_SERIAL_LEN];
-	uint8_t type;
-	/* Padded with zeros. */
-	uint8_t name[UNIFYING_NAME_MAX];
-};
-
-#define UNIFYING_RECORD_LEN sizeof(struct unifying_device)
-
-struct unifying_attempt {
-	enum unifying_state state;
-	uint8_t id;
-	/* An empty place while the attempt runs; the place it paired once it completes. */
-	uint8_t place;
-	uint64_t last_ms;
-	struct unifying_device dev;
-	uint8_t caps;
-	uint8_t device_nonce[UNIFYING_NONCE_LEN];
-	uint8_t dongle_nonce[UNIFYING_NONCE_LEN];
-};
-
-struct unifying_pairing {
-	bool stored[UNIFYING_PLACES];
-	struct unifying_device devices[UNIFYING_PLACES];
-	struct unifying_attempt attempt;
-	struct pairwin window;
-};
-
-enum unifying_rx_event {
-	UNIFYING_RX_NONE,
-	UNIFYING_RX_REFUSED,
-	UNIFYING_RX_ANSWERED_1,
-	UNIFYING_RX_ANSWERED_2,
-	UNIFYING_RX_PAIRED,
-};
-
-struct unifying_sweep {
-	uint8_t index;
-	uint64_t last_ms;
-};
-
-uint8_t unifying_checksum(const uint8_t *buf, size_t len);
-
-/* A frame whose checksum held, which only unifying_frame_checked fills in. */
-struct unifying_frame {
-	const uint8_t *bytes;
-	size_t len;
-};
-
-/* The last byte is the checksum of the rest; keyboards sometimes send its low bit wrong. */
-bool unifying_frame_checked(const uint8_t *bytes, size_t len, struct unifying_frame *out);
-
-void unifying_derive_key(uint8_t key[UNIFYING_KEY_LEN], const uint8_t base[4],
-			 const uint8_t device_wpid[2], const uint8_t dongle_wpid[2],
-			 const uint8_t device_nonce[UNIFYING_NONCE_LEN],
-			 const uint8_t dongle_nonce[UNIFYING_NONCE_LEN]);
-
-uint8_t unifying_place_pipe(uint8_t place);
-uint8_t unifying_place_octet(uint8_t place);
-uint8_t unifying_pipe_place(uint8_t pipe);
-void unifying_prefixes(uint8_t out[UNIFYING_PIPES]);
-uint8_t unifying_octet_place(uint8_t octet);
-
-void unifying_device_address(const struct unifying_receiver *r, uint8_t place,
-			     uint8_t out[UNIFYING_ADDRESS_LEN]);
-
-/*
- * Feeds one frame received on the pairing address or the attempt's place address, since Requests 2
- * and 3 arrive on the place address. Returns the length of the response to queue as the next ACK
- * payload, written to reply (UNIFYING_FRAME_MAX bytes), or 0 when there is none, and sets *event to
- * what the frame did.
- * nonce is copied in when Request 1 starts an attempt, so it must be one no earlier attempt used.
- * A repeat of an answered request gets 0, since ESB keeps its reply queued until the keyboard moves
- * on. A Request 1 from anything but a Unifying-compatible keyboard discards any attempt in
- * progress. Request 1 starts an attempt on the lowest empty place and is ignored when none is
- * empty; Request 3 stores the device there. A Request 1 is ignored while the window is
- * closed; Requests 2 and 3 are not.
- */
-size_t unifying_pairing_rx(struct unifying_pairing *p, const struct unifying_receiver *r,
-			   const uint8_t nonce[UNIFYING_NONCE_LEN], const struct unifying_frame *f,
-			   uint64_t now_ms, uint8_t *reply, enum unifying_rx_event *event);
-
-/*
- * Discards an attempt that has heard no request for UNIFYING_PAIRING_TIMEOUT_MS and returns true;
- * the stored devices are kept.
- */
-bool unifying_pairing_expired(struct unifying_pairing *p, uint64_t now_ms);
-
-/*
- * Returns the channel to listen on: while pairing is open with no keyboard stored and no attempt
- * running it steps through the pairing channels every UNIFYING_SWEEP_DWELL_MS, since the keyboard
- * hops them too; otherwise it is current.
- */
-uint8_t unifying_sweep_channel(struct unifying_sweep *s, const struct unifying_pairing *p,
-			       uint8_t current, uint64_t now_ms);
-
-/* False, with the window left closed, when every place is stored. */
-bool unifying_pairing_open(struct unifying_pairing *p, uint64_t now_ms);
-
-bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms);
-/* DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
-enum diag_window unifying_pairing_window(const struct unifying_pairing *p, uint64_t now_ms);
-
-/* The window is open or an attempt is in progress, which may outlast the window. */
-bool unifying_pairing_active(const struct unifying_pairing *p, uint64_t now_ms);
-
-bool unifying_has_device(const struct unifying_pairing *p);
-
-void unifying_pairing_restore(struct unifying_pairing *p, uint8_t place,
-			      const struct unifying_device *d);
-void unifying_pairing_forget(struct unifying_pairing *p, uint8_t place);
-/* One bit per pipe: the pairing and receiver pipes, each stored place and the place of a running
- * attempt. */
-uint8_t unifying_listen_pipes(const struct unifying_pairing *p);
-
-/* The address a device list shows for the place: product ID, serial, then the place's octet. */
-void unifying_list_address(const struct unifying_pairing *p, uint8_t place,
-			   uint8_t out[DIAG_ADDR_LEN]);
-/* The stored place whose list address is addr, else UNIFYING_NO_PLACE. */
-uint8_t unifying_find_place(const struct unifying_pairing *p, const uint8_t addr[DIAG_ADDR_LEN]);
-
-bool unifying_is_encrypted_keyboard(const struct unifying_frame *f);
 
 typedef void (*unifying_aes_fn)(const uint8_t key[UNIFYING_KEY_LEN],
 				const uint8_t in[UNIFYING_AES_BLOCK_LEN],
@@ -232,8 +76,6 @@ size_t unifying_keystroke(struct unifying_link *l, const uint8_t key[UNIFYING_KE
 bool unifying_media_report(struct unifying_link *l, const struct unifying_frame *f,
 			   struct report *out);
 
-size_t unifying_led_frame(uint8_t leds, uint8_t out[UNIFYING_LED_FRAME_LEN]);
-
 struct unifying_led {
 	uint8_t wanted;
 	uint8_t sent;
@@ -268,12 +110,6 @@ struct unifying_queue {
 	enum unifying_queued frame;
 	uint32_t taken_count;
 };
-
-void unifying_record_of(const struct unifying_pairing *p, uint8_t place,
-			uint8_t out[UNIFYING_RECORD_LEN]);
-
-void unifying_record_restore(struct unifying_pairing *p, uint8_t place,
-			     const uint8_t in[UNIFYING_RECORD_LEN]);
 
 /* Records any frame from the keyboard, including one that failed its checksum. */
 void unifying_link_heard(struct unifying_link *l, uint64_t now_ms);

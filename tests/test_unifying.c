@@ -395,15 +395,6 @@ static void test_pairing_address_and_channels_are_the_fixed_ones(void)
 	CHECK_MEM(diag_unifying_channels, channels, 11);
 }
 
-static void test_device_address_is_the_base_then_the_device_octet(void)
-{
-	static const uint8_t expected[5] = {0xa1, 0xb2, 0xc3, 0xd4, 0x07};
-	uint8_t address[5];
-
-	unifying_device_address(&receiver, 0, address);
-	CHECK_MEM(address, expected, 5);
-}
-
 static void test_idle_sweep_steps_through_the_pairing_channels(void)
 {
 	struct unifying_sweep s = {0};
@@ -3731,7 +3722,6 @@ int main(void)
 	RUN(test_a_completed_pairing_does_not_time_out);
 	RUN(test_encrypted_keyboard_frame_is_recognized);
 	RUN(test_pairing_address_and_channels_are_the_fixed_ones);
-	RUN(test_device_address_is_the_base_then_the_device_octet);
 	RUN(test_idle_sweep_steps_through_the_pairing_channels);
 	RUN(test_sweep_holds_the_channel_from_the_first_request);
 	RUN(test_sweep_resumes_once_an_attempt_expires);
