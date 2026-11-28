@@ -88,6 +88,8 @@ struct hidpp {
 	/* Requests the device took without answering. */
 	uint8_t tries;
 	bool awaiting;
+	/* Still on the first request of the run hidpp_start began. */
+	bool at_start;
 	uint64_t taken_ms;
 	/* The divert's controls so far this run. */
 	uint8_t diverted;

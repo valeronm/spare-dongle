@@ -323,8 +323,21 @@ static void test_a_refused_wheel_setting_is_reported(void)
 	check_wheel_event(&x, HISTORY_WHEEL_REFUSED, 0);
 }
 
+static void test_a_second_start_on_the_first_mouse_request_keeps_the_run(void)
+{
+	struct hidpp x;
+	struct hidpp_msg m;
+
+	hidpp_init(&x, DEVICE_KIND_MOUSE);
+	hidpp_start(&x);
+	request(&x, 0);
+	hidpp_start(&x);
+	CHECK(!hidpp_request(&x, DEVICE, 10, 1000, &m));
+}
+
 int main(void)
 {
+	RUN(test_a_second_start_on_the_first_mouse_request_keeps_the_run);
 	RUN(test_a_wheel_set_to_high_resolution_is_reported_with_its_steps);
 	RUN(test_a_wheel_set_to_notches_is_reported);
 	RUN(test_a_mouse_without_the_wheel_feature_reports_it_at_each_connect);

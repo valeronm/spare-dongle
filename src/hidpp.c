@@ -144,7 +144,7 @@ void hidpp_init(struct hidpp *x, enum device_kind kind)
 
 void hidpp_start(struct hidpp *x)
 {
-	if (x->step == HIDPP_FIND_CONTROLS || (x->step == HIDPP_DIVERT && x->control_index == 0)) {
+	if (x->at_start) {
 		return;
 	}
 	x->event = (struct hidpp_event){0};
@@ -159,10 +159,12 @@ void hidpp_start(struct hidpp *x)
 		wheel_end(x, HISTORY_WHEEL_NO_FEATURE);
 	}
 	hidpp_advance(x);
+	x->at_start = x->step != HIDPP_IDLE;
 }
 
 static void hidpp_next(struct hidpp *x)
 {
+	x->at_start = false;
 	if (x->step == HIDPP_DIVERT && (size_t)x->control_index + 1 < DIVERTED_COUNT) {
 		x->control_index++;
 		hidpp_step(x, HIDPP_DIVERT);
@@ -178,6 +180,7 @@ static void hidpp_next(struct hidpp *x)
 
 static void hidpp_give_up(struct hidpp *x)
 {
+	x->at_start = false;
 	if (x->step == HIDPP_FIND_CONTROLS) {
 		divert_end(x, HISTORY_DIVERT_UNANSWERED, 0);
 	} else if (x->step == HIDPP_DIVERT) {
