@@ -41,7 +41,6 @@ struct link {
 	struct bt_bas_client bas;
 	uint8_t map[BLE_MAP_MAX];
 	size_t map_len;
-	char name[BLE_NAME_MAX + 1];
 	struct bt_gatt_read_params name_read;
 	struct bt_gatt_discover_params mode_discover;
 	struct bt_gatt_write_params mode_write;
@@ -51,8 +50,6 @@ struct link {
 	bool passkey_used;
 	/* The device took the Bolt mode write on this connection. */
 	bool bolt_mode;
-	struct diag_link_params params;
-	struct diag_asked_params asked;
 };
 
 static struct link links[DEVICE_SLOTS];
@@ -404,9 +401,10 @@ static uint8_t on_name(struct bt_conn *conn, uint8_t err, struct bt_gatt_read_pa
 
 	ARG_UNUSED(conn);
 	if (!err && data) {
-		k_sched_lock();
-		copy_name(l->name, data, length);
-		k_sched_unlock();
+		struct ble_event ev = {.type = BLE_NAME};
+
+		copy_name(ev.name, data, length);
+		emit(l, ev);
 	}
 	want_discovery(l, DISCOVERY_HID);
 	return BT_GATT_ITER_STOP;
@@ -438,10 +436,6 @@ static void connection_ended(struct link *l, uint8_t reason)
 {
 	struct bt_conn *conn;
 
-	k_sched_lock();
-	l->params = (struct diag_link_params){0};
-	l->asked = (struct diag_asked_params){0};
-	k_sched_unlock();
 	if (bt_hogp_assign_check(&l->hogp)) {
 		bt_hogp_release(&l->hogp);
 	}
@@ -460,21 +454,19 @@ static void connection_ended(struct link *l, uint8_t reason)
 static void read_params(struct link *l)
 {
 	struct bt_conn_info info;
-	struct diag_link_params p;
+	struct ble_event ev = {.type = BLE_PARAMS};
 
 	if (bt_conn_get_info(l->conn, &info) != 0) {
 		return;
 	}
-	p = (struct diag_link_params){
+	ev.params = (struct diag_link_params){
 		.interval = BT_GAP_US_TO_CONN_INTERVAL(info.le.interval_us),
 		.latency = info.le.latency,
 		.timeout = info.le.timeout,
 		.tx_phy = info.le.phy->tx_phy,
 		.rx_phy = info.le.phy->rx_phy,
 	};
-	k_sched_lock();
-	l->params = p;
-	k_sched_unlock();
+	emit(l, ev);
 	printk("bluetooth link %u: interval %u us, latency %u, timeout %u ms, phy %u/%u\n",
 	       slot_of_link(l), info.le.interval_us, info.le.latency, info.le.timeout * 10u,
 	       info.le.phy->tx_phy, info.le.phy->rx_phy);
@@ -620,14 +612,13 @@ static bool on_param_request(struct bt_conn *conn, struct bt_le_conn_param *para
 	struct link *l = link_of_conn(conn);
 
 	if (l) {
-		k_sched_lock();
-		l->asked = (struct diag_asked_params){
-			.interval_min = param->interval_min,
-			.interval_max = param->interval_max,
-			.latency = param->latency,
-			.timeout = param->timeout,
-		};
-		k_sched_unlock();
+		emit(l, (struct ble_event){
+				.type = BLE_ASKED,
+				.asked = {.interval_min = param->interval_min,
+					  .interval_max = param->interval_max,
+					  .latency = param->latency,
+					  .timeout = param->timeout},
+			});
 	}
 	param->interval_max = param->interval_min;
 	return true;
@@ -693,32 +684,31 @@ static bool parse_field(struct bt_data *data, void *user_data)
 
 #define FORGETS_MAX 4
 
-/* Each holds the event that reports its delete. */
+/* Each holds the event that reports its delete; shared between the main, receive and store threads. */
 static struct {
 	bool due;
 	struct ble_event ev;
 } forgets[FORGETS_MAX];
-/* The receive thread reads the deletes due while the store's thread finishes them. */
-static struct k_spinlock forgets_lock;
 
 static void forget_due(struct k_work *work)
 {
 	for (int i = 0; i < FORGETS_MAX; i++) {
 		struct ble_event ev;
 		bt_addr_le_t peer;
-		k_spinlock_key_t key = k_spin_lock(&forgets_lock);
-		bool due = forgets[i].due;
+		bool due;
 
+		k_sched_lock();
+		due = forgets[i].due;
 		ev = forgets[i].ev;
-		k_spin_unlock(&forgets_lock, key);
+		k_sched_unlock();
 		if (!due) {
 			continue;
 		}
 		memcpy(&peer, ev.forgotten.addr, sizeof(peer));
 		ev.forgotten.error = bt_unpair(BT_ID_DEFAULT, &peer);
-		key = k_spin_lock(&forgets_lock);
+		k_sched_lock();
 		forgets[i].due = false;
-		k_spin_unlock(&forgets_lock, key);
+		k_sched_unlock();
 		put_event(&ev);
 	}
 }
@@ -727,33 +717,32 @@ static K_WORK_DEFINE(forget_work, forget_due);
 
 int ble_forget(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], uint8_t tag)
 {
-	k_spinlock_key_t key = k_spin_lock(&forgets_lock);
-
+	k_sched_lock();
 	for (int i = 0; i < FORGETS_MAX; i++) {
 		if (!forgets[i].due) {
 			forgets[i].due = true;
 			forgets[i].ev = (struct ble_event){
 				.type = BLE_FORGOTTEN, .slot = slot, .forgotten = {.tag = tag}};
 			memcpy(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN);
-			k_spin_unlock(&forgets_lock, key);
+			k_sched_unlock();
 			store_run(&forget_work);
 			return 0;
 		}
 	}
-	k_spin_unlock(&forgets_lock, key);
+	k_sched_unlock();
 	return -ENOMEM;
 }
 
 static bool forgetting(const bt_addr_le_t *addr)
 {
-	k_spinlock_key_t key = k_spin_lock(&forgets_lock);
 	bool found = false;
 
+	k_sched_lock();
 	for (int i = 0; i < FORGETS_MAX; i++) {
 		found |= forgets[i].due &&
 			 memcmp(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN) == 0;
 	}
-	k_spin_unlock(&forgets_lock, key);
+	k_sched_unlock();
 	return found;
 }
 
@@ -836,8 +825,7 @@ BUILD_ASSERT(DEVICE_SLOTS * CONFIG_BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT <=
 #define SETUP_CONN_PARAM                                                                           \
 	BT_LE_CONN_PARAM(SHORTEST_INTERVAL, SHORTEST_INTERVAL, 0, BT_GAP_MS_TO_CONN_TIMEOUT(4000))
 
-int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN],
-		const char *advertised_name, bool clicks)
+int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], bool clicks)
 {
 	struct link *l = &links[slot];
 	bt_addr_le_t peer;
@@ -846,9 +834,6 @@ int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN],
 	if (l->conn) {
 		return -EALREADY;
 	}
-	k_sched_lock();
-	copy_name(l->name, advertised_name, strlen(advertised_name));
-	k_sched_unlock();
 	l->clicks = clicks;
 	memcpy(&peer, addr, sizeof(peer));
 	err = bt_conn_le_create(&peer, BT_CONN_LE_CREATE_CONN, SETUP_CONN_PARAM, &l->conn);
@@ -988,14 +973,6 @@ static int start_survey(void)
 	return err ? err : hci_vs_sdc_qos_channel_survey_enable(&survey);
 }
 
-void ble_fill_link(uint8_t slot, struct diag_status *st)
-{
-	k_sched_lock();
-	st->params = links[slot].params;
-	st->asked = links[slot].asked;
-	k_sched_unlock();
-}
-
 bool ble_take_noise(struct noise_tally *t, int *home)
 {
 	k_sched_lock();
@@ -1044,13 +1021,6 @@ size_t ble_copy_map(uint8_t slot, uint8_t *out, size_t cap)
 	memcpy(out, links[slot].map, len);
 	k_sched_unlock();
 	return len;
-}
-
-void ble_copy_name(uint8_t slot, char out[BLE_NAME_MAX + 1])
-{
-	k_sched_lock();
-	memcpy(out, links[slot].name, sizeof(links[slot].name));
-	k_sched_unlock();
 }
 
 /* The receive thread releases a link's connection when it ends; NULL without one. */

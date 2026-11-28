@@ -10,8 +10,6 @@
 #include "btpolicy.h"
 #include "noise.h"
 
-struct diag_status;
-
 #define BLE_REPORT_MAX 64
 #define BLE_MAP_MAX 1024
 #define BLE_NAME_MAX BTPOLICY_NAME_MAX
@@ -28,6 +26,9 @@ enum ble_event_type {
 	BLE_PASSKEY_AWAITED,
 	/* The device reported a key or click of the passkey. */
 	BLE_KEYPRESS,
+	BLE_NAME,
+	BLE_PARAMS,
+	BLE_ASKED,
 	BLE_MAP_READ,
 	BLE_REPORT,
 	BLE_BATTERY,
@@ -73,6 +74,10 @@ struct ble_event {
 			bool clicked;
 		} passkey;
 		enum btpolicy_keypress keypress;
+		/* BLE_NAME: GAP Device Name read from the connected device. */
+		char name[BLE_NAME_MAX + 1];
+		struct diag_link_params params;
+		struct diag_asked_params asked;
 		/* BLE_REPORT: the bytes exclude the report ID. */
 		struct {
 			uint32_t received_us;
@@ -98,8 +103,7 @@ int ble_start(void);
 int ble_scan(enum btpolicy_scan mode);
 /* Every call that returns 0 ends in one BLE_DISCONNECTED for the slot, after a BLE_FAILED when a
  * stage failed. */
-int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN],
-		const char *advertised_name, bool clicks);
+int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], bool clicks);
 /* While on, a keyboard able to take a passkey is asked for this six-digit one as it pairs, and a
  * device connected with clicks is told it pairs with a Bolt receiver and asked for its low
  * DIAG_CLICK_PASSKEY_BITS. */
@@ -115,11 +119,6 @@ bool ble_take_event(struct ble_event *ev, k_timeout_t wait);
 /* Copies the report map read at the slot's connection and returns its length, 0 before its
  * BLE_MAP_READ. */
 size_t ble_copy_map(uint8_t slot, uint8_t *out, size_t cap);
-/* The name of the slot's device, the advertised one until its own is read; empty if it gave
- * none. */
-void ble_copy_name(uint8_t slot, char out[BLE_NAME_MAX + 1]);
-/* The link's parameters and the device's last request on it, all zero with no link. */
-void ble_fill_link(uint8_t slot, struct diag_status *st);
 void ble_disconnect(uint8_t slot);
 /* Disconnects as a host that is powering off does. */
 void ble_power_off(uint8_t slot);

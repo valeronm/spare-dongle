@@ -45,6 +45,8 @@ struct connected {
 	/* A button already down when the connection starts was pressed for something before it, such
 	 * as closing a clicked passkey. */
 	bool buttons_muted;
+	struct diag_link_params params;
+	struct diag_asked_params asked;
 };
 
 static struct connected devices[DEVICE_SLOTS];
@@ -112,7 +114,8 @@ static void fill_status(struct diag_status *st, uint8_t slot)
 	btpair_status(&pair, k_uptime_get_32(), st);
 	st->pairing = pairing_of(slot);
 	st->battery = battery_of(c);
-	ble_fill_link(slot, st);
+	st->params = c->params;
+	st->asked = c->asked;
 	if (c->rssi_read) {
 		st->last_rssi = c->rssi;
 	}
@@ -294,11 +297,12 @@ static void on_advert(const struct btpolicy_advert *heard)
 		break;
 	}
 	ble_scan(BTPOLICY_SCAN_OFF);
-	err = ble_connect(c.slot, a.addr, a.name, btpolicy_pairs_by_clicks(a.kind, a.bolt));
+	err = ble_connect(c.slot, a.addr, btpolicy_pairs_by_clicks(a.kind, a.bolt));
 	if (err) {
 		printk("bluetooth connect not started: %d\n", err);
 		return;
 	}
+	memcpy(devices[c.slot].name, a.name, sizeof(devices[c.slot].name));
 	btpolicy_connecting(&policy, c.slot, &a);
 }
 
@@ -346,11 +350,10 @@ static void on_map_read(uint8_t slot)
 {
 	enum device_kind kind = btpolicy_slot_kind(&policy, slot);
 	const char *what = device_kind_name(kind);
-	char *name = devices[slot].name;
+	const char *name = devices[slot].name;
 	size_t len;
 	enum hidmap_result result;
 
-	ble_copy_name(slot, name);
 	len = ble_copy_map(slot, map_bytes, sizeof(map_bytes));
 	result = hidmap_parse(map_bytes, len, kind, &maps[slot]);
 	if (result != HIDMAP_OK) {
@@ -515,8 +518,6 @@ static void on_report(const struct ble_event *ev)
 
 static void on_event(const struct ble_event *ev)
 {
-	char name[BLE_NAME_MAX + 1];
-
 	switch (ev->type) {
 	case BLE_ADVERT:
 		on_advert(&ev->advert);
@@ -538,16 +539,15 @@ static void on_event(const struct ble_event *ev)
 		printk("bluetooth paired\n");
 		log_device((struct diag_detail){.tag = DIAG_DETAIL_BT_PAIRED, .BT_PAIRED = {.passkey = ev->paired.passkey_used}},
 			   ev->slot);
-		ble_copy_name(ev->slot, name);
 		save_list(btlist_paired(&list, btpolicy_peer(&policy, ev->slot),
 					btpolicy_slot_kind(&policy, ev->slot),
-					ev->paired.passkey_used, ev->paired.bolt_mode, name));
+					ev->paired.passkey_used, ev->paired.bolt_mode,
+					devices[ev->slot].name));
 		break;
 	case BLE_PASSKEY_AWAITED:
-		ble_copy_name(ev->slot, name);
 		if (btpair_passkey_awaited(&pair, ev->slot, ev->passkey.value, ev->passkey.clicked,
-					   name, k_uptime_get_32())) {
-			printk("bluetooth passkey awaited by \"%s\"\n", name);
+					   devices[ev->slot].name, k_uptime_get_32())) {
+			printk("bluetooth passkey awaited by \"%s\"\n", devices[ev->slot].name);
 			log_device((struct diag_detail){.tag = DIAG_DETAIL_BT_PASSKEY_AWAITED}, ev->slot);
 		}
 		break;
@@ -556,6 +556,15 @@ static void on_event(const struct ble_event *ev)
 			printk("bluetooth keypress %d, %u entered\n", ev->keypress,
 			       pair.passkey.entered);
 		}
+		break;
+	case BLE_NAME:
+		memcpy(devices[ev->slot].name, ev->name, sizeof(devices[ev->slot].name));
+		break;
+	case BLE_PARAMS:
+		devices[ev->slot].params = ev->params;
+		break;
+	case BLE_ASKED:
+		devices[ev->slot].asked = ev->asked;
 		break;
 	case BLE_MAP_READ:
 		on_map_read(ev->slot);
