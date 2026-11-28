@@ -1,0 +1,753 @@
+use chrono::{DateTime, Duration as TimeDelta, Local};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    style::{Color, Modifier, Style},
+    symbols,
+    text::{Line, Span},
+    widgets::{
+        Axis, Bar, BarChart, BarGroup, Block, Borders, Chart, Dataset, GraphType, List, ListItem,
+        Paragraph,
+        canvas::{Context, Painter},
+    },
+};
+
+use super::history::{History, SlotHistory, events_window};
+use crate::format::{
+    ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
+    channel_role, counted_share, describe_event, device_lines, device_security, latency,
+    link_health, name_parts, noise_level, noise_ruler, pairing_picked, share, slot_health,
+    slot_state, state_name, status_label, uptime, usb_state, version, waiting_device,
+    waits_for_passkey, watch_role, watch_summary,
+};
+use crate::protocol::{
+    BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, Pairing, PairingWindow,
+    Protocol, ProtocolInfo as _, Slot, SlotStatus, Status, StoredDevice, Watch,
+};
+
+pub(super) const EVENT_ROWS: usize = 8;
+pub(super) const CHART_MIN_ROWS: u16 = 5;
+pub(super) const TIME_AXIS_ROWS: u16 = 1;
+/// The narrowest a slot's status box and chart draw uncut.
+pub(super) const PANEL_MIN_WIDTH: u16 = 49;
+pub(super) const SEPARATOR: &str = "   ";
+/// A link that averaged -70 dBm had no gaps, and gaps followed packets at -78 dBm or weaker.
+pub(super) const SIGNAL_GOOD_DBM: i8 = -70;
+pub(super) const SIGNAL_WEAK_DBM: i8 = -78;
+pub(super) const CLOCK: &str = "%H:%M:%S";
+
+/// Wide enough for a strip's name beside its scale at 100.00%.
+pub(super) const GUTTER: u16 = 12;
+pub(super) const DBM_FLOOR: i8 = -100;
+pub(super) const DBM_CEILING: i8 = -20;
+pub(super) const DBM_BOUNDS: [f64; 2] = [DBM_FLOOR as f64, DBM_CEILING as f64];
+pub(super) const DBM_LABELS: [i8; 3] = [DBM_FLOOR, -60, DBM_CEILING];
+pub(super) const DBM_MARKER: symbols::Marker = symbols::Marker::Braille;
+
+pub(super) type MinuteDbm = fn(&Minute) -> Option<i8>;
+
+pub(super) type SignalLine = (&'static str, Color, MinuteDbm);
+
+/// Each line lies over the ones before it.
+pub(super) const SIGNAL_LINES: [SignalLine; 4] = [
+    ("noise peak", Color::Gray, |m| m.noise.map(|n| n.peak)),
+    ("min", Color::Red, |m| m.device.rssi.map(|r| r.min)),
+    ("avg", Color::Yellow, |m| m.device.rssi.map(|r| r.avg)),
+    ("max", Color::Green, |m| m.device.rssi.map(|r| r.max)),
+];
+
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    Counter(Counter),
+    Busy,
+}
+
+pub(super) struct Strip {
+    pub(super) name: &'static str,
+    pub(super) source: Source,
+}
+
+impl Strip {
+    pub(super) fn value(&self, m: &Minute) -> u16 {
+        match self.source {
+            Source::Counter(counter) => m.get(counter).or(m.device.get(counter)).unwrap_or(0),
+            Source::Busy => m.noise.map_or(0, |n| n.busy),
+        }
+    }
+
+    pub(super) fn scale(&self, top: u16) -> String {
+        match self.source {
+            Source::Counter(_) => top.to_string(),
+            Source::Busy => share(top),
+        }
+    }
+}
+
+pub(super) const STRIPS: [Strip; 4] = [
+    Strip {
+        name: "losses",
+        source: Source::Counter(Counter::LinkLosses),
+    },
+    Strip {
+        name: "gaps",
+        source: Source::Counter(Counter::Gaps),
+    },
+    Strip {
+        name: "dropped",
+        source: Source::Counter(Counter::Dropped),
+    },
+    Strip {
+        name: "busy",
+        source: Source::Busy,
+    },
+];
+
+/// With no protocol, only the counters every protocol's firmware counts.
+pub(super) fn strips(protocol: Option<Protocol>) -> impl Iterator<Item = &'static Strip> {
+    let counting = protocol.map_or(Protocol::ALL.to_vec(), |protocol| vec![protocol]);
+    STRIPS.iter().filter(move |strip| {
+        let Source::Counter(counter) = strip.source else {
+            return true;
+        };
+        counting.iter().all(|p| p.counts(counter))
+    })
+}
+
+pub(super) fn panel_rows(strips: usize) -> [Constraint; 3] {
+    [
+        Constraint::Min(CHART_MIN_ROWS),
+        Constraint::Length(strips as u16),
+        Constraint::Length(TIME_AXIS_ROWS),
+    ]
+}
+
+pub(super) fn history_min_rows(protocol: Option<Protocol>) -> u16 {
+    let rows: u16 = panel_rows(strips(protocol).count())
+        .iter()
+        .map(|row| match row {
+            Constraint::Min(n) | Constraint::Length(n) => *n,
+            _ => panic!("a panel row needs a fixed minimum"),
+        })
+        .sum();
+    2 + rows
+}
+
+/// A frame's title or caption, spaced off the border on both sides.
+pub(super) fn padded<'a>(title: impl Into<Line<'a>>) -> Line<'a> {
+    let mut line = title.into();
+    line.spans.insert(0, Span::raw(" "));
+    line.spans.push(Span::raw(" "));
+    line
+}
+
+pub(super) fn status_row(
+    label: &str,
+    spans: impl IntoIterator<Item = Span<'static>>,
+) -> Line<'static> {
+    Line::from_iter(std::iter::once(Span::raw(status_label(label))).chain(spans))
+}
+
+pub(super) fn link_style(health: LinkHealth) -> Style {
+    let style = Style::new().fg(link_color(health));
+    if health == LinkHealth::Standby {
+        style.add_modifier(Modifier::DIM)
+    } else {
+        style
+    }
+}
+
+pub(super) fn link_color(health: LinkHealth) -> Color {
+    match health {
+        LinkHealth::Connected | LinkHealth::Standby => Color::Green,
+        LinkHealth::Waiting => Color::Yellow,
+        LinkHealth::NotPaired | LinkHealth::RadioFailed => Color::Red,
+    }
+}
+
+pub(super) fn link_icon(health: LinkHealth) -> char {
+    match health {
+        LinkHealth::Connected | LinkHealth::Standby => '●',
+        LinkHealth::Waiting => '○',
+        LinkHealth::NotPaired => '·',
+        LinkHealth::RadioFailed => '⚠',
+    }
+}
+
+/// No mouse symbol renders at one cell in every terminal font.
+pub(super) fn kind_icon(kind: DeviceKind) -> Option<char> {
+    match kind {
+        DeviceKind::Keyboard => Some('⌨'),
+        DeviceKind::Mouse => None,
+    }
+}
+
+pub(super) fn signal_color(dbm: i8) -> Color {
+    match dbm {
+        SIGNAL_GOOD_DBM.. => Color::Green,
+        SIGNAL_WEAK_DBM.. => Color::Yellow,
+        _ => Color::Red,
+    }
+}
+
+pub(super) fn pairing_color(p: Pairing) -> Color {
+    match (p.secure, p.passkey) {
+        (true, true) => Color::Green,
+        (true, false) => Color::Yellow,
+        (false, _) => Color::Red,
+    }
+}
+
+pub(super) fn role_style(role: ChannelRole) -> Style {
+    match role {
+        ChannelRole::Current => Style::new().add_modifier(Modifier::REVERSED),
+        ChannelRole::Paired => BOLD,
+        ChannelRole::Other => Style::new(),
+    }
+}
+
+pub(super) fn channel_spans(s: &Status) -> Vec<Span<'static>> {
+    let mut channels = s.keyboard_channels();
+    if let Err(at) = channels.binary_search(&s.channel) {
+        channels.insert(at, s.channel);
+    }
+    let mut spans = Vec::new();
+    for channel in channels {
+        if !spans.is_empty() {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(Span::styled(
+            channel.to_string(),
+            role_style(channel_role(channel, s)),
+        ));
+    }
+    spans
+}
+
+/// A chart line joins neighboring points, so each minute without a reading ends a run.
+pub(super) fn dbm_runs(shown: &[(u32, Minute)], pick: MinuteDbm) -> Vec<Vec<(f64, f64)>> {
+    let points: Vec<Option<(f64, f64)>> = shown
+        .iter()
+        .enumerate()
+        .map(|(x, (_, minute))| {
+            pick(minute).map(|dbm| (x as f64, f64::from(dbm.clamp(DBM_FLOOR, DBM_CEILING))))
+        })
+        .collect();
+    points
+        .split(Option::is_none)
+        .filter(|run| !run.is_empty())
+        .map(|run| run.iter().flatten().copied().collect())
+        .collect()
+}
+
+/// The row the chart's canvas plots a reading on.
+pub(super) fn dbm_row(dbm: i8, rows: u16) -> Option<usize> {
+    let mut canvas = Context::new(1, rows, [0.0, 1.0], DBM_BOUNDS, DBM_MARKER);
+    let (_, dot) = Painter::from(&mut canvas).get_point(0.0, f64::from(dbm))?;
+    Some(dot / 4)
+}
+
+/// Rounds each bar up, so a nonzero value never draws blank beside a much larger one.
+pub(super) fn bar_strip(values: &[u16]) -> (u16, String) {
+    use symbols::bar::*;
+    const BARS: [&str; 8] = [
+        ONE_EIGHTH,
+        ONE_QUARTER,
+        THREE_EIGHTHS,
+        HALF,
+        FIVE_EIGHTHS,
+        THREE_QUARTERS,
+        SEVEN_EIGHTHS,
+        FULL,
+    ];
+    let top = values.iter().copied().max().unwrap_or(0);
+    let strip = values
+        .iter()
+        .map(|&v| match v {
+            0 => " ",
+            _ => BARS[(u32::from(v) * 8).div_ceil(u32::from(top)) as usize - 1],
+        })
+        .collect();
+    (top, strip)
+}
+
+pub(super) const MINUTE_TICK: char = '╵';
+
+pub(super) fn time_axis(boot: DateTime<Local>, shown: &[(u32, Minute)]) -> String {
+    let at = |column: usize| {
+        (boot + TimeDelta::minutes(i64::from(shown[column].0)))
+            .format(CLOCK)
+            .to_string()
+    };
+    let Some(last) = shown.len().checked_sub(1) else {
+        return String::new();
+    };
+    let first = at(0);
+    let span = 1 + first.len();
+    let apart = |left: usize, right: usize| left + span + 2 <= right;
+    let last_start = shown
+        .len()
+        .checked_sub(span)
+        .filter(|start| apart(0, *start));
+    let middle = shown.len() / 2;
+    let show_middle = apart(0, middle) && last_start.is_none_or(|l| apart(middle, l));
+    let labels = [
+        Some((0, format!("{MINUTE_TICK}{first}"))),
+        show_middle.then(|| (middle, format!("{MINUTE_TICK}{}", at(middle)))),
+        last_start.map(|start| (start, format!("{}{MINUTE_TICK}", at(last)))),
+    ];
+    labels
+        .into_iter()
+        .flatten()
+        .fold(String::new(), |line, (start, label)| {
+            format!("{line:start$}{label}")
+        })
+}
+
+pub(super) fn legend<N: Into<std::borrow::Cow<'static, str>>>(
+    title: &'static str,
+    glyph: &'static str,
+    keys: impl IntoIterator<Item = (N, Color)>,
+) -> Line<'static> {
+    Line::from_iter(
+        [Span::raw(title)]
+            .into_iter()
+            .chain(keys.into_iter().flat_map(|(name, color)| {
+                [
+                    Span::raw("  "),
+                    Span::styled(glyph, Style::default().fg(color)),
+                    Span::raw(name),
+                ]
+            })),
+    )
+}
+
+pub(super) fn role_color(role: ChannelRole) -> Color {
+    match role {
+        ChannelRole::Current => Color::Green,
+        ChannelRole::Paired => Color::Yellow,
+        ChannelRole::Other => Color::Gray,
+    }
+}
+
+pub(super) const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
+
+/// Logi Bolt's yellowish green.
+pub(super) const BOLT_COLOR: Color = Color::Indexed(148);
+
+pub(super) fn protocol_color(protocol: Protocol) -> Color {
+    match protocol {
+        Protocol::Nuphy => Color::Indexed(43),
+        Protocol::Unifying => Color::Indexed(208),
+        Protocol::Bluetooth => Color::Blue,
+    }
+}
+
+pub(super) fn terminal_title(status: Option<&Status>) -> String {
+    match status {
+        Some(s) => [crate::PRODUCT, s.protocol().name(), state_name(s)].join(TITLE_SEPARATOR),
+        None => [crate::PRODUCT, "disconnected"].join(TITLE_SEPARATOR),
+    }
+}
+
+pub(super) fn dongle_title(status: Option<&Status>) -> Line<'static> {
+    let mut title = Line::from(crate::PRODUCT);
+    if let Some(s) = status {
+        title.push_span(Span::raw(format!(" {} · ", version(s.firmware_version))));
+        title.push_span(Span::styled(
+            s.protocol().name(),
+            BOLD.fg(protocol_color(s.protocol())),
+        ));
+    }
+    title
+}
+
+pub(super) fn toned_line(parts: Vec<(String, Tone)>) -> Line<'static> {
+    Line::from_iter(parts.into_iter().map(|(text, tone)| toned(text, tone)))
+}
+
+pub(super) fn toned(text: String, tone: Tone) -> Span<'static> {
+    match tone {
+        Tone::Plain => Span::raw(text),
+        Tone::Pairing(p) => Span::styled(text, Style::new().fg(pairing_color(p))),
+        Tone::Weak => Span::styled(text, Style::new().fg(Color::Red)),
+        Tone::Bolt => Span::styled(text, Style::new().fg(BOLT_COLOR)),
+        Tone::Standby => Span::styled(text, Style::new().add_modifier(Modifier::DIM)),
+    }
+}
+
+/// `place` is the panel's place among the devices of its kind and their count.
+pub(super) fn device_title(
+    s: &Status,
+    d: &SlotStatus,
+    place: Option<(usize, usize)>,
+) -> Line<'static> {
+    let kind = s.kind_name(d.slot);
+    let mut kind = match s.slot(d.slot).and_then(|slot| kind_icon(slot.kind)) {
+        Some(icon) => format!("{icon} {kind}"),
+        None => kind.to_string(),
+    };
+    if let Some((at, of)) = place {
+        kind.push_str(&format!(" {at} of {of}"));
+    }
+    let mut parts = vec![(kind, Tone::Plain)];
+    if let Some(name) = &d.name {
+        parts.push((TITLE_SEPARATOR.into(), Tone::Plain));
+        parts.extend(name_parts(name, d.pairing.is_some_and(|p| p.bolt)));
+    }
+    if let Some(b) = d.battery {
+        parts.push((format!("{TITLE_SEPARATOR}{}", battery(b)), Tone::Plain));
+    }
+    toned_line(parts)
+}
+
+pub(super) fn panels_fitting(width: u16) -> usize {
+    usize::from(width / PANEL_MIN_WIDTH).max(1)
+}
+
+pub(super) fn dongle_lines(status: Option<&Status>) -> Vec<Line<'static>> {
+    let Some(s) = status else {
+        return vec![Line::from("disconnected")];
+    };
+    let mut dongle = vec![Span::raw(format!(
+        "usb {}{SEPARATOR}up {}",
+        usb_state(s.usb_live, s.usb_suspended),
+        uptime(s.uptime_ms)
+    ))];
+    let pairing = match &s.pairing_window {
+        PairingWindow::Closed => None,
+        PairingWindow::Open | PairingWindow::Picking => Some("pairing open".to_string()),
+        PairingWindow::Pairing => Some(KEYBOARD_PAIRING.to_string()),
+        PairingWindow::Picked { name } => Some(pairing_picked(name.as_deref())),
+        PairingWindow::PasskeyAwaited(a) => Some(waits_for_passkey(waiting_device(a))),
+    };
+    if let Some(label) = pairing {
+        dongle.push(Span::raw(SEPARATOR));
+        dongle.push(Span::styled(
+            format!("◉ {label}"),
+            Style::new().fg(Color::Cyan),
+        ));
+    }
+    let mut rows = vec![status_row("dongle", dongle)];
+    if s.protocol().has_esb() {
+        rows.push(status_row("channels", channel_spans(s)));
+    }
+    rows
+}
+
+pub(super) fn device_rows(protocol: Option<Protocol>) -> u16 {
+    2 + u16::from(protocol.is_some())
+}
+
+pub(super) fn slot_lines(
+    status: Option<&Status>,
+    device: Option<&SlotStatus>,
+) -> Vec<Line<'static>> {
+    let Some(s) = status else {
+        return Vec::new();
+    };
+    let slot = device.and_then(|d| s.slot(d.slot));
+    let (state, health) = match slot {
+        Some(slot) => (slot_state(s, slot), slot_health(s, slot)),
+        None => (state_name(s), link_health(s)),
+    };
+    let mut link = vec![Span::styled(
+        format!("{} {state}", link_icon(health)),
+        link_style(health),
+    )];
+    if let Some(d) = device
+        && let Some(dbm) = d.signal.filter(|_| s.connected(d.slot))
+    {
+        link.extend([
+            Span::raw(SEPARATOR),
+            Span::styled(format!("{dbm} dBm"), Style::new().fg(signal_color(dbm))),
+        ]);
+    }
+    if let Some(l) = device.and_then(|d| d.link) {
+        link.extend([
+            Span::raw(SEPARATOR),
+            Span::raw(crate::format::params_short(&l.params)),
+        ]);
+    }
+    let mut rows = vec![status_row("link", link)];
+    if let Some((text, tone)) = device_security(
+        s.protocol(),
+        device.and_then(|d| d.pairing),
+        device
+            .and_then(|d| s.slot(d.slot))
+            .is_some_and(Slot::holds_device),
+    ) {
+        rows.push(status_row("security", [toned(text, tone)]));
+    }
+    if let Some(d) = device.filter(|d| s.connected(d.slot)) {
+        rows.push(status_row("latency", vec![Span::raw(latency(d.latency))]));
+    }
+    rows
+}
+
+pub(super) fn draw_history(
+    f: &mut Frame,
+    area: Rect,
+    history: Option<&History>,
+    slot: Option<&SlotHistory>,
+) -> usize {
+    let protocol = history.map(|h| h.status.protocol());
+    let title = legend(
+        "signal dBm",
+        "━ ",
+        SIGNAL_LINES
+            .iter()
+            .rev()
+            .map(|&(name, color, _)| (name, color)),
+    );
+    let kept: Vec<&Strip> = strips(protocol).collect();
+    let block = Block::bordered()
+        .title(padded(title))
+        .title_bottom(padded(format!(
+            "busy: readings at {BUSY_DBM} dBm or louder"
+        )));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let [gutter, axis_line, plot] = Layout::horizontal([
+        Constraint::Length(GUTTER),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    let rows = Layout::vertical(panel_rows(kept.len()));
+    let [dbm_labels, strip_labels, _] = rows.areas(gutter);
+    let [chart_axis, _, _] = rows.areas(axis_line);
+    let [chart, strips, axis] = rows.areas(plot);
+
+    let width = usize::from(plot.width);
+    let (shown, boot): (&[(u32, Minute)], _) = match (history, slot) {
+        (Some(history), Some(slot)) => {
+            let minutes = &slot.minutes;
+            let end = minutes.len().saturating_sub(history.scrolled(width));
+            (&minutes[end.saturating_sub(width)..end], Some(history.boot))
+        }
+        _ => (&[], None),
+    };
+
+    let runs: Vec<_> = SIGNAL_LINES
+        .iter()
+        .map(|(_, color, pick)| (*color, dbm_runs(shown, *pick)))
+        .collect();
+    let datasets: Vec<Dataset> = runs
+        .iter()
+        .flat_map(|(color, runs)| {
+            runs.iter().map(|run| {
+                Dataset::default()
+                    .marker(DBM_MARKER)
+                    .graph_type(GraphType::Line)
+                    .style(Style::default().fg(*color))
+                    .data(run)
+            })
+        })
+        .collect();
+    f.render_widget(
+        Chart::new(datasets)
+            .x_axis(Axis::default().bounds([0.0, width.saturating_sub(1).max(1) as f64]))
+            .y_axis(Axis::default().bounds(DBM_BOUNDS)),
+        chart,
+    );
+    f.render_widget(Block::new().borders(Borders::LEFT), chart_axis);
+    let mut label_rows = vec![Line::default(); usize::from(dbm_labels.height)];
+    for dbm in DBM_LABELS {
+        if let Some(row) = dbm_row(dbm, dbm_labels.height).and_then(|r| label_rows.get_mut(r)) {
+            *row = Line::from(dbm.to_string());
+        }
+    }
+    f.render_widget(Paragraph::new(label_rows).right_aligned(), dbm_labels);
+
+    let mut names = Vec::new();
+    let mut scales = Vec::new();
+    let mut bars = Vec::new();
+    for strip in kept {
+        let values: Vec<u16> = shown.iter().map(|(_, m)| strip.value(m)).collect();
+        let (top, bar) = bar_strip(&values);
+        names.push(Line::from(strip.name));
+        scales.push(match top {
+            0 => Line::default(),
+            _ => Line::from(strip.scale(top)),
+        });
+        bars.push(Line::from(bar));
+    }
+    f.render_widget(Paragraph::new(names), strip_labels);
+    f.render_widget(Paragraph::new(scales).right_aligned(), strip_labels);
+    f.render_widget(Paragraph::new(bars), strips);
+
+    if let Some(boot) = boot {
+        f.render_widget(Paragraph::new(time_axis(boot, shown)), axis);
+    }
+    width
+}
+
+pub(super) fn draw_noise(f: &mut Frame, area: Rect, noise: &[NoiseChannel], s: &Status) {
+    let reachable = s.keyboard_channels();
+    let bars: Vec<Bar> = noise
+        .iter()
+        .map(|c| {
+            let mut style = Style::new().fg(role_color(channel_role(c.channel, s)));
+            if !reachable.contains(&c.channel) {
+                style = style.add_modifier(Modifier::DIM);
+            }
+            Bar::default()
+                .value(u64::from(noise_level(c.loudest)))
+                .style(style)
+                .text_value(String::new())
+        })
+        .collect();
+    let [chart, ruler] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(area);
+    let block = Block::bordered()
+        .title(padded(legend(
+            "loudest per channel",
+            "━ ",
+            [ChannelRole::Current, ChannelRole::Paired]
+                .into_iter()
+                .filter_map(|role| role.label().map(|name| (name, role_color(role)))),
+        )))
+        .title_bottom(padded(Line::from_iter([
+            Span::raw("▲ BLE advertising  ├─┤ Wi-Fi 1/6/11  "),
+            Span::styled(
+                "dim: no move reaches",
+                Style::new().add_modifier(Modifier::DIM),
+            ),
+        ])));
+    let bars_area = block.inner(chart);
+    f.render_widget(
+        BarChart::default()
+            .block(block)
+            .bar_width(1)
+            .bar_gap(0)
+            .data(BarGroup::default().bars(&bars)),
+        chart,
+    );
+    let first = noise.first().map_or(0, |c| c.channel);
+    let count = u8::try_from(noise.len()).unwrap_or(u8::MAX);
+    let under_bars = Rect::new(bars_area.x, ruler.y, bars_area.width, 1);
+    f.render_widget(Paragraph::new(noise_ruler(first, count)), under_bars);
+}
+
+/// Splits `room` cells among the buckets by their share of the readings, giving each non-empty
+/// bucket at least one cell; a row too narrow for that keeps the loudest.
+pub(super) fn band_cells(buckets: &[u32; NOISE_BUCKETS], room: usize) -> [usize; NOISE_BUCKETS] {
+    let mut cells = [0; NOISE_BUCKETS];
+    let present: Vec<usize> = (0..NOISE_BUCKETS).filter(|&b| buckets[b] > 0).collect();
+    if room <= present.len() {
+        for &b in present.iter().rev().take(room) {
+            cells[b] = 1;
+        }
+        return cells;
+    }
+    let spare = (room - present.len()) as u64;
+    let total: u64 = buckets.iter().map(|&b| u64::from(b)).sum();
+    let mut remainders = Vec::new();
+    for &b in &present {
+        let scaled = spare * u64::from(buckets[b]);
+        cells[b] = 1 + (scaled / total) as usize;
+        remainders.push((scaled % total, b));
+    }
+    remainders.sort_by_key(|x| std::cmp::Reverse(x.0));
+    let left = room - cells.iter().sum::<usize>();
+    for &(_, b) in remainders.iter().take(left) {
+        cells[b] += 1;
+    }
+    cells
+}
+
+pub(super) const BAND_COLORS: [Color; NOISE_BUCKETS] = [
+    Color::DarkGray,
+    Color::Blue,
+    Color::Green,
+    Color::Yellow,
+    Color::Indexed(208),
+    Color::Red,
+];
+
+pub(super) fn band_legend() -> Line<'static> {
+    let mut line = legend(
+        "noise by level",
+        "█ ",
+        (0..).map(bucket_label).zip(BAND_COLORS),
+    );
+    line.push_span(Span::styled(
+        "  gray: few readings",
+        Style::default().fg(Color::DarkGray),
+    ));
+    line
+}
+
+pub(super) fn draw_moves(f: &mut Frame, area: Rect, w: &Watch, s: &Status) {
+    let block = Block::bordered()
+        .title(padded(band_legend()))
+        .title_bottom(padded(watch_summary(w)));
+    let width = usize::from(block.inner(area).width);
+    let lines: Vec<Line> = w
+        .channels
+        .iter()
+        .map(|c| {
+            let color = if w.too_few(c) {
+                Color::DarkGray
+            } else {
+                role_color(watch_role(c.channel, w, s))
+            };
+            let label = Span::styled(
+                format!("{:>3}  {:>7}  ", c.channel, counted_share(w.counted(c))),
+                Style::default().fg(color),
+            );
+            let room = width.saturating_sub(label.width());
+            let bands = band_cells(&c.buckets, room)
+                .into_iter()
+                .zip(BAND_COLORS)
+                .map(|(cells, color)| Span::styled("█".repeat(cells), Style::default().fg(color)));
+            Line::from_iter([label].into_iter().chain(bands))
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+pub(super) fn draw_devices(f: &mut Frame, area: Rect, devices: &[StoredDevice], status: &Status) {
+    let block = Block::bordered().title(padded("stored devices; a device's number forgets it"));
+    let lines: Vec<Line> = device_lines(devices, status.protocol(), &status.slots)
+        .into_iter()
+        .map(|l| toned_line(l.parts()))
+        .collect();
+    f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+pub(super) fn draw_events(f: &mut Frame, area: Rect, history: Option<&History>) -> usize {
+    let rows = usize::from(area.height.saturating_sub(2));
+    let Some(history) = history else {
+        f.render_widget(Block::bordered().title(padded("events")), area);
+        return rows;
+    };
+    let events = &history.events;
+    let shown = events_window(events, history.events_top, rows);
+    let title = if shown.end == events.len() {
+        "events".to_string()
+    } else {
+        format!(
+            "events, {}–{} of {} (Home for newest)",
+            events.len() - shown.end + 1,
+            events.len() - shown.start,
+            events.len()
+        )
+    };
+    let items: Vec<ListItem> = events[shown]
+        .iter()
+        .rev()
+        .map(|(_, e)| {
+            let at = history.boot + TimeDelta::milliseconds(e.time_ms as i64);
+            ListItem::new(format!(
+                "{}  {}",
+                at.format(CLOCK),
+                describe_event(e, &history.status, &history.devices)
+            ))
+        })
+        .collect();
+    f.render_widget(
+        List::new(items).block(Block::bordered().title(padded(title))),
+        area,
+    );
+    rows
+}

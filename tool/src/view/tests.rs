@@ -1,0 +1,2395 @@
+use std::ops::Range;
+
+use super::*;
+use crate::device::tests::{Fake, error_part, parts};
+use crate::format::{ChannelRole, pairing_open, uptime};
+use crate::protocol::REPORT_LEN;
+use crate::protocol::tests::{
+    FIXTURE_LINK, awaited, clicked, clicked_entered, mouse_status, nuphy, status_of,
+    status_running, unpaired,
+};
+use crate::protocol::{
+    BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, Pairing, Protocol,
+    Rssi, Slot, SlotMinute, SlotStatus,
+};
+use chrono::{DateTime, Local, TimeZone};
+use ratatui::{Terminal, backend::TestBackend};
+
+fn events(indexes: Range<u32>) -> Vec<(u32, Event)> {
+    let event = Event {
+        time_ms: 0,
+        detail: Ok(Detail::LinkLost {
+            rssi: 0,
+            since_input_s: 0,
+            gap_ms: 0,
+        }),
+        slot: Some(0),
+        noise: None,
+    };
+    indexes.map(|i| (i, event)).collect()
+}
+
+#[test]
+fn the_events_list_follows_the_newest() {
+    let held = events(10..30);
+    assert_eq!(events_window(&held, None, 8), 12..20);
+    assert_eq!(events_window(&held[..5], None, 8), 0..5);
+    assert_eq!(events_window(&[], None, 8), 0..0);
+    assert_eq!(
+        scrolled_top(&held[..5], None, 8, EventsMove::Older(1)),
+        None
+    );
+}
+
+#[test]
+fn scrolling_holds_the_shown_events_as_new_ones_arrive() {
+    let held = events(10..30);
+    let top = scrolled_top(&held, None, 8, EventsMove::Older(3));
+    assert_eq!(top, Some(26));
+    assert_eq!(events_window(&held, top, 8), 9..17);
+    let more = events(10..35);
+    assert_eq!(events_window(&more, top, 8), 9..17);
+}
+
+#[test]
+fn scrolling_stops_at_the_oldest_page() {
+    let held = events(10..30);
+    let top = scrolled_top(&held, None, 8, EventsMove::Older(100));
+    assert_eq!(top, Some(17));
+    assert_eq!(scrolled_top(&held, top, 8, EventsMove::Older(1)), Some(17));
+    assert_eq!(scrolled_top(&held, None, 8, EventsMove::Oldest), Some(17));
+}
+
+#[test]
+fn scrolling_back_to_the_newest_follows_it_again() {
+    let held = events(10..30);
+    let top = scrolled_top(&held, None, 8, EventsMove::Older(3));
+    assert_eq!(scrolled_top(&held, top, 8, EventsMove::Newer(2)), Some(28));
+    assert_eq!(scrolled_top(&held, top, 8, EventsMove::Newer(3)), None);
+    assert_eq!(scrolled_top(&held, top, 8, EventsMove::Newer(50)), None);
+    assert_eq!(scrolled_top(&held, top, 8, EventsMove::Newest), None);
+}
+
+#[test]
+fn a_dropped_top_event_shows_the_oldest_page() {
+    let held = events(10..30);
+    assert_eq!(events_window(&held, Some(4), 8), 0..8);
+}
+
+#[test]
+fn a_bar_strip_scales_to_its_largest_value_and_shows_every_nonzero_one() {
+    assert_eq!(bar_strip(&[0, 1, 12, 6, 0]), (12, " ▁█▄ ".to_string()));
+    assert_eq!(bar_strip(&[0, 0]), (0, "  ".to_string()));
+    assert_eq!(bar_strip(&[]), (0, String::new()));
+}
+
+fn quiet() -> Minute {
+    Minute {
+        invalid: Some(0),
+        dropped: 0,
+        usb_retries: 0,
+        noise: None,
+        device: SlotMinute {
+            packets: 1,
+            gaps: Some(0),
+            link_losses: Some(0),
+            rssi: None,
+        },
+    }
+}
+
+fn with_signal(dbm: i8) -> Minute {
+    let mut m = quiet();
+    m.device.rssi = Some(Rssi {
+        min: dbm,
+        avg: dbm,
+        max: dbm,
+    });
+    m
+}
+
+fn boot() -> DateTime<Local> {
+    Local.with_ymd_and_hms(2026, 11, 12, 10, 0, 5).unwrap()
+}
+
+#[test]
+fn the_time_axis_labels_the_first_middle_and_last_minute() {
+    let shown: Vec<_> = (0..40).map(|i| (i, quiet())).collect();
+    assert_eq!(
+        time_axis(boot(), &shown),
+        "╵10:00:05           ╵10:20:05  10:39:05╵"
+    );
+}
+
+#[test]
+fn the_time_axis_leaves_out_labels_that_would_touch() {
+    let shown: Vec<_> = (0..20).map(|i| (i, quiet())).collect();
+    assert_eq!(time_axis(boot(), &shown), "╵10:00:05  10:19:05╵");
+    assert_eq!(time_axis(boot(), &shown[..3]), "╵10:00:05");
+    assert_eq!(time_axis(boot(), &[]), "");
+}
+
+#[test]
+fn every_counter_strip_plots_a_counter_a_minute_holds() {
+    for strip in &STRIPS {
+        if let Source::Counter(counter) = strip.source {
+            let m = quiet();
+            assert!(
+                m.get(counter).or(m.device.get(counter)).is_some(),
+                "{}",
+                strip.name
+            );
+        }
+    }
+}
+
+fn panel_with(marked: Minute, height: u16) -> Vec<String> {
+    panel_in(Some(Protocol::Nuphy), marked, height)
+}
+
+fn silent() -> Device<Fake> {
+    Device::new(Fake::new(|req| parts(req[0], req[1], &[])), 0)
+}
+
+fn app_with(status: Status) -> App<Fake> {
+    app_on(silent(), status)
+}
+
+fn app_on<T: Transport>(device: Device<T>, status: Status) -> App<T> {
+    let mut session = Session::new(device, status);
+    session.history.boot = boot();
+    let mut app = App::new(None);
+    app.connection = Connection::Connected(session);
+    app
+}
+
+fn session<T: Transport>(app: &mut App<T>) -> &mut Session<T> {
+    app.session_mut().expect("a connected app")
+}
+
+fn press<T: Transport>(app: &mut App<T>, c: char) {
+    app.handle(KeyCode::Char(c));
+}
+
+fn history<T: Transport>(app: &mut App<T>) -> &mut History {
+    &mut session(app).history
+}
+
+fn panel_in(protocol: Option<Protocol>, marked: Minute, height: u16) -> Vec<String> {
+    let mut app = match protocol {
+        Some(protocol) => {
+            let mut app = app_with(status_of(protocol));
+            let h = history(&mut app);
+            h.slots[0].minutes = (0..10).map(|i| (i, quiet())).collect();
+            h.slots[0].minutes[4].1 = marked;
+            app
+        }
+        None => App::new(None),
+    };
+    let mut terminal = Terminal::new(TestBackend::new(60, height)).unwrap();
+    terminal
+        .draw(|f| {
+            let history = app.session_mut().map(|s| &s.history);
+            draw_history(f, f.area(), history, history.and_then(|h| h.slots.first()));
+        })
+        .unwrap();
+    screen(&terminal)
+}
+
+fn screen(terminal: &Terminal<TestBackend>) -> Vec<String> {
+    let buffer = terminal.backend().buffer();
+    (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        })
+        .collect()
+}
+
+fn drawn<T: Transport>(app: &mut App<T>) -> Terminal<TestBackend> {
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    terminal
+}
+
+fn channel_fg(terminal: &Terminal<TestBackend>, channel: u8, x: u16) -> Color {
+    let rows = screen(terminal);
+    let y = rows
+        .iter()
+        .position(|r| r.starts_with(&format!("│{channel:>3}  ")))
+        .unwrap();
+    terminal.backend().buffer()[(x, y as u16)].fg
+}
+
+fn texts(lines: &[Line]) -> Vec<String> {
+    lines.iter().map(Line::to_string).collect()
+}
+
+fn boxed<T: Transport>(app: &mut App<T>) -> Vec<String> {
+    let rows: Vec<Vec<char>> = screen(&drawn(app))
+        .iter()
+        .map(|r| r.chars().collect())
+        .collect();
+    let Some((top, left)) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(y, r)| r.iter().position(|&c| c == '┏').map(|x| (y, x)))
+    else {
+        return Vec::new();
+    };
+    let right = rows[top].iter().position(|&c| c == '┓').unwrap();
+    rows[top..]
+        .iter()
+        .take_while(|r| r[left] != '┗')
+        .map(|r| {
+            r[left + 1..right]
+                .iter()
+                .collect::<String>()
+                .trim_matches(['━', ' '])
+                .to_string()
+        })
+        .collect()
+}
+
+fn footer<T: Transport>(app: &mut App<T>) -> String {
+    let rows = screen(&drawn(app));
+    rows[rows.len() - app.connection.view(80).1.len()..]
+        .iter()
+        .map(|row| row.trim_end())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const UNIFYING_HINTS: [&str; 11] = [
+    "n noise",
+    "c channels",
+    "a pair",
+    "p protocol",
+    "r reboot",
+    "b bootloader",
+    "x clear",
+    "←/→ history",
+    "↑/↓ events",
+    "esc back",
+    "q quit",
+];
+
+#[test]
+fn hints_break_only_between_hints() {
+    let lines = texts(&flow(UNIFYING_HINTS.map(Span::raw), "  ", 80));
+    assert_eq!(
+        lines,
+        [
+            "n noise  c channels  a pair  p protocol  r reboot  b bootloader  x clear",
+            "←/→ history  ↑/↓ events  esc back  q quit",
+        ]
+    );
+    assert!(lines.iter().all(|l| l.chars().count() <= 80));
+}
+
+#[test]
+fn text_that_fits_stays_on_one_line() {
+    let nuphy = [
+        "n noise",
+        "p protocol",
+        "r reboot",
+        "b bootloader",
+        "x clear",
+        "←/→ history",
+        "↑/↓ events",
+        "esc back",
+        "q quit",
+    ];
+    assert_eq!(
+        texts(&flow(nuphy.map(Span::raw), "  ", 100)),
+        [nuphy.join("  ")]
+    );
+}
+
+#[test]
+fn a_message_breaks_between_words() {
+    let message = pairing_open(Protocol::Unifying);
+    let lines = texts(&flow(words(&message), " ", 80));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines.iter().all(|l| l.chars().count() <= 80), "{lines:?}");
+    assert_eq!(lines.join(" "), message);
+}
+
+#[test]
+fn a_piece_wider_than_the_line_gets_a_line_of_its_own() {
+    assert_eq!(
+        texts(&flow(["a", "bbbbbb", "c"].map(Span::raw), " ", 4)),
+        ["a", "bbbbbb", "c"]
+    );
+}
+
+#[test]
+fn the_unifying_footer_flows_onto_the_last_rows_of_an_80_column_screen() {
+    let mut app = app_with(closed(status_of(Protocol::Unifying)));
+    let rows = screen(&drawn(&mut app));
+    assert_eq!(
+        rows[22].trim_end(),
+        "n noise  c channels  a pair  d devices  p protocol  r reboot  b bootloader"
+    );
+    assert_eq!(
+        rows[23].trim_end(),
+        "x clear  i info  [/] channel  ←/→ history  ↑/↓ events  esc back  q quit"
+    );
+    let text = rows.join("\n");
+    for part in ["SpareDongle", "signal dBm", "events"] {
+        assert!(text.contains(part), "{part} missing from {text}");
+    }
+}
+
+#[test]
+fn the_dongle_box_title_shows_the_protocol_in_its_color() {
+    for (protocol, color) in [
+        (Protocol::Nuphy, Color::Indexed(43)),
+        (Protocol::Unifying, Color::Indexed(208)),
+        (Protocol::Bluetooth, Color::Blue),
+    ] {
+        let mut app = app_with(closed(status_of(protocol)));
+        let terminal = drawn(&mut app);
+        let name = cell_at(&terminal, 0, protocol.name());
+        assert_eq!(name.fg, color, "{protocol:?}");
+        assert!(name.modifier.contains(Modifier::BOLD), "{protocol:?}");
+        let product = cell_at(&terminal, 0, "SpareDongle");
+        assert_eq!(product.fg, Color::Reset, "{protocol:?}");
+    }
+}
+
+#[test]
+fn an_esb_keyboard_box_rates_its_protocol_security_in_red() {
+    for (protocol, rating) in [
+        (Protocol::Nuphy, "security  no protection"),
+        (Protocol::Unifying, "security  weak at any time"),
+    ] {
+        let mut app = app_with(closed(status_of(protocol)));
+        let terminal = drawn(&mut app);
+        let row = screen(&terminal)
+            .iter()
+            .position(|r| r.contains(rating))
+            .unwrap_or_else(|| panic!("{protocol:?}: no {rating}")) as u16;
+        let label = rating.trim_start_matches("security  ");
+        assert_eq!(
+            cell_at(&terminal, row, label).fg,
+            Color::Red,
+            "{protocol:?}"
+        );
+    }
+}
+
+#[test]
+fn the_footer_highlights_each_key() {
+    let mut app = app_with(closed(status_of(Protocol::Unifying)));
+    let terminal = drawn(&mut app);
+    for (row, key, label) in [(22, "n noise", "noise"), (23, "esc back", "back")] {
+        let cell = cell_at(&terminal, row, key);
+        assert_eq!(cell.fg, Color::Cyan, "{key}");
+        assert!(cell.modifier.contains(Modifier::BOLD), "{key}");
+        assert!(
+            !cell_at(&terminal, row, label)
+                .modifier
+                .contains(Modifier::BOLD),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn an_error_reply_keeps_the_dongle_and_its_history() {
+    let mut app = app_on(
+        Device::new(
+            Fake::new(|req| vec![error_part(req[0], req[1], ErrorCode::Radio as u8)]),
+            0,
+        ),
+        status_of(Protocol::Nuphy),
+    );
+    history(&mut app).slots[0].minutes = vec![(0, quiet())];
+    let status = session(&mut app).device.status();
+    app.refresh(status);
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Reply failed",
+            "the dongle refused Status: the radio failed"
+        ]
+    );
+    assert!(app.session_mut().is_some());
+    assert_eq!(history(&mut app).slots[0].minutes.len(), 1);
+}
+
+#[test]
+fn a_unifying_dongle_fetches_its_history() {
+    let h = fetched(dongle_in(Protocol::Unifying, 1, 200 * 60_000, 130, 0));
+    assert_eq!(h.status.protocol(), Protocol::Unifying);
+    assert_eq!(h.slots[0].minutes.len(), 130);
+}
+
+#[test]
+fn a_unifying_dongle_draws_the_full_layout_and_its_keys() {
+    let mut app = app_with(status_of(Protocol::Unifying));
+    let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    let rows = screen(&terminal);
+    let text = rows.join("\n");
+    assert!(text.contains("events"), "{text}");
+    assert!(
+        !text.contains("history is kept only in NuPhy mode"),
+        "{text}"
+    );
+    assert_eq!(
+        rows[22].trim_end(),
+        "n noise  c channels  a pair  d devices  p protocol  r reboot  b bootloader  x clear  i info"
+    );
+    assert_eq!(
+        rows[23].trim_end(),
+        "[/] channel  ←/→ history  ↑/↓ events  esc back  q quit"
+    );
+}
+
+#[test]
+fn a_terminal_too_short_for_the_unifying_layout_still_draws() {
+    let mut app = app_with(status_of(Protocol::Unifying));
+    let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    assert_eq!(screen(&terminal).len(), 10);
+}
+
+#[test]
+fn the_nuphy_footer_is_one_line_of_hints() {
+    let mut app = app_with(status_of(Protocol::Nuphy));
+    assert_eq!(session(&mut app).protocol(), Protocol::Nuphy);
+    let hints = [
+        "n noise",
+        "c channels",
+        "a pair",
+        "d devices",
+        "p protocol",
+        "r reboot",
+        "b bootloader",
+        "x clear",
+        "i info",
+        "[/] channel",
+        "←/→ history",
+        "↑/↓ events",
+        "esc back",
+        "q quit",
+    ];
+    let line = hints.join("  ");
+    assert_eq!(texts(&app.connection.view(line.chars().count()).1), [line]);
+}
+
+#[test]
+fn the_bluetooth_footer_offers_only_what_the_dongle_answers() {
+    let mut app = app_with(status_of(Protocol::Bluetooth));
+    let hints = [
+        "a pair",
+        "d devices",
+        "p protocol",
+        "r reboot",
+        "b bootloader",
+        "x clear",
+        "i info",
+        "←/→ history",
+        "↑/↓ events",
+        "esc back",
+        "q quit",
+    ];
+    assert_eq!(texts(&app.connection.view(200).1), [hints.join("  ")]);
+    for c in ['n', 'm'] {
+        press(&mut app, c);
+        assert!(session(&mut app).overlay.is_none(), "{c}");
+        assert!(matches!(session(&mut app).pane, Pane::History), "{c}");
+    }
+}
+
+fn dongle_listing_devices(protocol: Protocol, on_request: impl Fn(&[u8]) + 'static) -> App<Fake> {
+    let list = crate::protocol::tests::fixture("devices.hex");
+    let mut app = app_on(
+        Device::new(
+            Fake::new(move |req| {
+                on_request(req);
+                let payload = if req[0] == Command::Devices as u8 {
+                    list.clone()
+                } else if req[0] == Command::Events as u8 {
+                    let from = u32::from_le_bytes(req[2..6].try_into().unwrap());
+                    let closed = diagwire::Detail::PairingClosed.event(diagwire::NO_SLOT);
+                    crate::protocol::tests::events_page(from, &[closed])
+                } else {
+                    Vec::new()
+                };
+                parts(req[0], req[1], &payload)
+            }),
+            0,
+        ),
+        status_of(protocol),
+    );
+    refreshed_with_pairing(&mut app, protocol, false);
+    app
+}
+
+fn bluetooth_dongle_forgetting_into(
+    sent: std::rc::Rc<std::cell::Cell<Option<[u8; 7]>>>,
+) -> App<Fake> {
+    dongle_listing_devices(Protocol::Bluetooth, move |req| {
+        if req[0] == Command::Forget as u8 {
+            sent.set(Some(req[6..13].try_into().unwrap()));
+        }
+    })
+}
+
+#[test]
+fn the_devices_pane_lists_each_kind_and_forgets_the_device_at_the_pressed_number() {
+    let sent = std::rc::Rc::new(std::cell::Cell::new(None));
+    let mut app = bluetooth_dongle_forgetting_into(sent.clone());
+    press(&mut app, 'k');
+    assert!(matches!(session(&mut app).pane, Pane::History));
+    press(&mut app, 'd');
+    let terminal = drawn(&mut app);
+    let text = screen(&terminal).join("\n");
+    assert!(text.contains("1  keyboard  MX Keys"), "{text}");
+    assert!(text.contains("2  mouse     MX Master 3S · Bolt"), "{text}");
+    let mouse_row = screen(&terminal)
+        .iter()
+        .position(|r| r.contains("2  mouse"))
+        .unwrap() as u16;
+    assert_eq!(
+        cell_at(&terminal, mouse_row, "secure, passkey").fg,
+        Color::Green
+    );
+    assert_eq!(cell_at(&terminal, mouse_row, "Bolt").fg, BOLT_COLOR);
+    assert_eq!(cell_at(&terminal, mouse_row, "C8:F2").fg, Color::Reset);
+    press(&mut app, '2');
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Confirm",
+            "Forget MX Master 3S (C8:F2:E0:11:3C:5A)? It has to be paired",
+            "again to be used.",
+            "",
+            "y yes  any other key cancels"
+        ]
+    );
+    let Some(Outcome::Answer(prompt)) = app.handle(KeyCode::Char('y')) else {
+        panic!("y should answer the forget question");
+    };
+    session(&mut app).answer(prompt);
+    assert_eq!(sent.get(), Some([1, 0x5a, 0x3c, 0x11, 0xe0, 0xf2, 0xc8]));
+    assert_eq!(footer(&mut app), "forgotten");
+}
+
+#[test]
+fn an_esb_dongle_reads_its_devices_only_while_the_pane_is_open() {
+    let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = reads.clone();
+    let mut app = dongle_listing_devices(Protocol::Nuphy, move |req| {
+        if req[0] == Command::Devices as u8 {
+            counted.set(counted.get() + 1);
+        }
+    });
+    assert_eq!(reads.get(), 0);
+    press(&mut app, 'd');
+    assert_eq!(reads.get(), 1);
+    let text = screen(&drawn(&mut app)).join("\n");
+    assert!(
+        text.contains("1  keyboard  MX Keys              ID 01d99aa6"),
+        "{text}"
+    );
+    refreshed_with_pairing(&mut app, Protocol::Nuphy, false);
+    assert_eq!(reads.get(), 2);
+    press(&mut app, '1');
+    assert!(boxed(&mut app)[1].starts_with("Forget MX Keys (ID 01d99aa6)?"));
+    app.handle(KeyCode::Esc);
+    app.handle(KeyCode::Esc);
+    refreshed_with_pairing(&mut app, Protocol::Nuphy, false);
+    assert_eq!(reads.get(), 2);
+}
+
+fn drawn_at<T: Transport>(app: &mut App<T>, width: u16, height: u16) -> Vec<String> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    screen(&terminal)
+}
+
+fn footer_at<T: Transport>(app: &App<T>, width: u16) -> String {
+    texts(&app.connection.view(usize::from(width)).1).join("\n")
+}
+
+/// A Bluetooth dongle with the MX Keys stored and the MX Master 3S connected.
+fn keyboard_and_mouse() -> App<Fake> {
+    let mouse = mouse_status();
+    let mut s = mouse.clone();
+    s.device = SlotStatus {
+        slot: 0,
+        name: Some("MX Keys".into()),
+        signal: None,
+        last_packet_ms: None,
+        packets: 10,
+        gaps: None,
+        link_losses: None,
+        latency: None,
+        pairing: None,
+        battery: None,
+        link: None,
+    };
+    let mut app = app_with(s);
+    history(&mut app).slots.push(SlotHistory {
+        device: mouse.device,
+        minutes: Vec::new(),
+    });
+    app
+}
+
+const KEYBOARD_TITLE: &str = "┌ ⌨ keyboard · MX Keys ─";
+const MOUSE_TITLE: &str = "┌ mouse · MX Master 3S ─";
+/// In Bluetooth mode, under the dongle box's dongle row.
+const DEVICE_TITLE_ROW: usize = 3;
+/// In NuPhy and Unifying mode, where the dongle box adds a channels row.
+const CHANNELS_DEVICE_TITLE_ROW: usize = DEVICE_TITLE_ROW + 1;
+const CHANNELS_LINK_ROW: usize = CHANNELS_DEVICE_TITLE_ROW + 1;
+/// Under the Bluetooth device box.
+const CHART_ROW: usize = DEVICE_TITLE_ROW + 5;
+
+fn signal_legend() -> String {
+    legend(
+        "signal dBm",
+        "━ ",
+        SIGNAL_LINES
+            .iter()
+            .rev()
+            .map(|&(name, color, _)| (name, color)),
+    )
+    .to_string()
+}
+
+/// The narrowest view that draws its one slot's device box, the chart titles and the dongle
+/// box uncut.
+fn narrowest_whole(mut app: App<Fake>) -> u16 {
+    let h = history(&mut app);
+    let device = &h.slots[0].device;
+    let dongle = texts(&dongle_lines(Some(&h.status)));
+    let device_top = dongle.len() + 2;
+    let boxes = [
+        (dongle_title(Some(&h.status)).to_string(), dongle),
+        (
+            device_title(&h.status, device, None).to_string(),
+            texts(&slot_lines(Some(&h.status), Some(device))),
+        ),
+    ];
+    let chart_row = device_top + usize::from(device_rows(Some(h.status.protocol()))) + 2;
+    let chart_legend = signal_legend();
+    (20..=200)
+        .find(|&width| {
+            let rows = drawn_at(&mut app, width, 25);
+            boxes
+                .iter()
+                .zip([0, device_top])
+                .all(|((title, lines), top)| {
+                    rows[top].contains(title.as_str())
+                        && lines
+                            .iter()
+                            .enumerate()
+                            .all(|(i, line)| inside_box(&rows[top + 1 + i]) == line)
+                })
+                && rows[chart_row].contains(&chart_legend)
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_slot_panel_is_as_wide_as_the_view_needs_for_one_slot() {
+    let mouse = app_with(closed(mouse_status()));
+    let mut failed = status_of(Protocol::Nuphy);
+    failed.radio_failed = true;
+    let mut slow = status_of(Protocol::Nuphy);
+    slow.device.latency = Some(crate::protocol::Latency {
+        average_us: 999_900,
+        max_us: 999_900,
+    });
+    let needed = [
+        app_with(closed(failed)),
+        app_with(closed(slow)),
+        app_with(closed(status_of(Protocol::Nuphy))),
+        app_with(closed(status_of(Protocol::Unifying))),
+        app_with(closed(status_of(Protocol::Bluetooth))),
+        mouse,
+    ]
+    .into_iter()
+    .map(narrowest_whole)
+    .max();
+    assert_eq!(Some(PANEL_MIN_WIDTH), needed);
+}
+
+#[test]
+fn the_keyboard_and_the_mouse_sit_side_by_side_when_the_width_fits_them() {
+    let mut app = keyboard_and_mouse();
+    let width = 2 * PANEL_MIN_WIDTH;
+    let rows = drawn_at(&mut app, width, 30);
+    assert!(
+        rows[0].starts_with("┌ SpareDongle 1.2.3 · Bluetooth ─"),
+        "{rows:#?}"
+    );
+    assert_eq!(rows.iter().filter(|r| r.contains("│dongle ")).count(), 1);
+    let keyboard = rows[DEVICE_TITLE_ROW].find(KEYBOARD_TITLE);
+    let mouse = rows[DEVICE_TITLE_ROW].find(MOUSE_TITLE);
+    assert!(keyboard.zip(mouse).is_some_and(|(k, m)| k < m), "{rows:#?}");
+    assert_eq!(
+        rows[CHART_ROW].matches("┌ signal dBm").count(),
+        2,
+        "{rows:#?}"
+    );
+    assert_eq!(rows.iter().filter(|r| r.contains("┌ events")).count(), 1);
+    let footer = footer_at(&app, width);
+    assert!(!steps_panels(&footer), "{footer}");
+}
+
+#[test]
+fn each_slot_panel_shows_its_own_device_state_and_signal() {
+    let mut app = keyboard_and_mouse();
+    let rows = drawn_at(&mut app, 2 * PANEL_MIN_WIDTH, 30);
+    let link = &rows[DEVICE_TITLE_ROW + 1];
+    let (keyboard, mouse) = link.split_at(link.find("││").unwrap() + 3);
+    assert_eq!(inside_box(keyboard), "link      ○ not connected");
+    assert_eq!(
+        inside_box(mouse),
+        "link      ● connected   -60 dBm   7.5 ms · 1M"
+    );
+    let security = &rows[DEVICE_TITLE_ROW + 2];
+    let (keyboard, mouse) = security.split_at(security.find("││").unwrap() + 3);
+    assert_eq!(inside_box(keyboard), "");
+    assert_eq!(inside_box(mouse), "security  secure, no passkey");
+}
+
+#[test]
+fn the_pairing_is_colored_by_how_well_it_protects_the_link() {
+    let colored = |secure, passkey| {
+        let mut s = mouse_status();
+        let p = Pairing {
+            secure,
+            passkey,
+            bolt: false,
+        };
+        s.device.pairing = Some(p);
+        let words = crate::format::pairing(p);
+        cell_at(&status_box(&s), DEVICE_TITLE_ROW as u16 + 2, &words).fg
+    };
+    assert_eq!(colored(true, true), Color::Green);
+    assert_eq!(colored(true, false), Color::Yellow);
+    assert_eq!(colored(false, true), Color::Red);
+    assert_eq!(colored(false, false), Color::Red);
+}
+
+/// `keyboard_and_mouse` with the Air75 V2 connected and heard in slot 2 and the Mi Silent Mouse
+/// on standby in slot 3.
+fn two_of_each() -> App<Fake> {
+    let mut app = keyboard_and_mouse();
+    let h = history(&mut app);
+    h.status.slots.truncate(2);
+    for (kind, standby) in [(DeviceKind::Keyboard, false), (DeviceKind::Mouse, true)] {
+        h.status.slots.push(Slot {
+            kind,
+            stored: true,
+            connected: true,
+            standby,
+        });
+    }
+    for (slot, name) in [(2, "Air75 V2"), (3, "Mi Silent Mouse")] {
+        let mut device = h.slots[1].device.clone();
+        device.slot = slot;
+        device.name = Some(name.into());
+        h.slots.push(SlotHistory {
+            device,
+            minutes: Vec::new(),
+        });
+    }
+    app
+}
+
+/// Titles matched by name alone, since with two of a kind they carry a position.
+const AIR75_TITLE: &str = " · Air75 V2 ─";
+const MI_TITLE: &str = " · Mi Silent Mouse ─";
+const MX_KEYS_TITLE: &str = " · MX Keys ─";
+const MX_MASTER_TITLE: &str = " · MX Master 3S ─";
+
+fn steps_panels(footer: &str) -> bool {
+    footer.contains("k keyboard") && footer.contains("m mouse")
+}
+
+fn titles(app: &mut App<Fake>, width: u16) -> String {
+    drawn_at(app, width, 30)[DEVICE_TITLE_ROW].clone()
+}
+
+fn wide(app: &mut App<Fake>) -> String {
+    titles(app, 4 * PANEL_MIN_WIDTH)
+}
+
+#[test]
+fn the_panels_show_the_keyboard_and_the_mouse_the_pc_hears() {
+    let mut app = two_of_each();
+    let row = wide(&mut app);
+    let keyboard = row.find(AIR75_TITLE);
+    let mouse = row.find(MX_MASTER_TITLE);
+    assert!(keyboard.zip(mouse).is_some_and(|(k, m)| k < m), "{row}");
+    assert!(
+        !row.contains(MX_KEYS_TITLE) && !row.contains(MI_TITLE),
+        "{row}"
+    );
+}
+
+#[test]
+fn the_keyboard_panel_sits_left_whatever_its_slot() {
+    let mut app = keyboard_and_mouse();
+    let h = history(&mut app);
+    h.status.slots.swap(0, 1);
+    h.status.slots[1].connected = true;
+    let [first, second] = &mut h.slots[..] else {
+        panic!("two slots")
+    };
+    std::mem::swap(&mut first.device.name, &mut second.device.name);
+    let row = wide(&mut app);
+    let keyboard = row.find(KEYBOARD_TITLE);
+    let mouse = row.find(MOUSE_TITLE);
+    assert!(keyboard.zip(mouse).is_some_and(|(k, m)| k < m), "{row}");
+}
+
+#[test]
+fn k_and_m_step_their_own_panel_and_wrap_back_to_the_heard_device() {
+    let mut app = two_of_each();
+    press(&mut app, 'k');
+    let row = wide(&mut app);
+    assert!(
+        row.contains(MX_KEYS_TITLE) && row.contains(MX_MASTER_TITLE),
+        "{row}"
+    );
+    press(&mut app, 'm');
+    let row = wide(&mut app);
+    assert!(
+        row.contains(MX_KEYS_TITLE) && row.contains(MI_TITLE),
+        "{row}"
+    );
+    press(&mut app, 'k');
+    press(&mut app, 'm');
+    let row = wide(&mut app);
+    assert!(
+        row.contains(AIR75_TITLE) && row.contains(MX_MASTER_TITLE),
+        "{row}"
+    );
+}
+
+#[test]
+fn an_unstepped_panel_follows_a_takeover_and_a_stepped_one_stays() {
+    let mut app = two_of_each();
+    press(&mut app, 'm');
+    let h = history(&mut app);
+    h.status.slots[0].connected = true;
+    h.status.slots[2].standby = true;
+    h.status.slots[1].standby = true;
+    h.status.slots[3].standby = false;
+    let row = wide(&mut app);
+    assert!(
+        row.contains(MX_KEYS_TITLE) && row.contains(MI_TITLE),
+        "{row}"
+    );
+    history(&mut app).status.slots[1].standby = false;
+    history(&mut app).status.slots[3].standby = true;
+    let row = wide(&mut app);
+    assert!(row.contains(MI_TITLE), "{row}");
+}
+
+#[test]
+fn a_view_too_narrow_for_both_shows_one_panel_and_k_and_m_pick_and_step_it() {
+    let mut app = two_of_each();
+    let width = 2 * PANEL_MIN_WIDTH - 1;
+    let row = titles(&mut app, width);
+    assert!(
+        row.contains(AIR75_TITLE) && !row.contains(MX_MASTER_TITLE),
+        "{row}"
+    );
+    let footer = footer_at(&app, width);
+    assert!(steps_panels(&footer), "{footer}");
+    press(&mut app, 'm');
+    let row = titles(&mut app, width);
+    assert!(
+        row.contains(MX_MASTER_TITLE) && !row.contains(AIR75_TITLE),
+        "{row}"
+    );
+    press(&mut app, 'm');
+    assert!(titles(&mut app, width).contains(MI_TITLE));
+    press(&mut app, 'k');
+    assert!(titles(&mut app, width).contains(AIR75_TITLE));
+}
+
+#[test]
+fn k_and_m_show_in_the_footer_only_with_a_device_to_step_to() {
+    let width = 4 * PANEL_MIN_WIDTH;
+    let footer = footer_at(&two_of_each(), width);
+    assert!(steps_panels(&footer), "{footer}");
+    let mut app = keyboard_and_mouse();
+    let footer = footer_at(&app, width);
+    assert!(!steps_panels(&footer), "{footer}");
+    let rows = drawn_at(&mut app, width, 30);
+    press(&mut app, 'k');
+    press(&mut app, 'm');
+    assert_eq!(drawn_at(&mut app, width, 30), rows);
+    let mut app = app_with(status_of(Protocol::Bluetooth));
+    let rows = drawn_at(&mut app, 80, 24);
+    let footer = footer_at(&app, 80);
+    assert!(!steps_panels(&footer), "{footer}");
+    assert!(rows[CHART_ROW].starts_with("┌ signal dBm"), "{rows:#?}");
+}
+
+#[test]
+fn a_panel_title_counts_its_place_among_devices_of_its_kind() {
+    let mut app = two_of_each();
+    let row = wide(&mut app);
+    assert!(row.contains("┌ ⌨ keyboard 1 of 2 · Air75 V2 ─"), "{row}");
+    assert!(row.contains("┌ mouse 1 of 2 · MX Master 3S ─"), "{row}");
+    press(&mut app, 'k');
+    let row = wide(&mut app);
+    assert!(row.contains("┌ ⌨ keyboard 2 of 2 · MX Keys ─"), "{row}");
+    let row = wide(&mut keyboard_and_mouse());
+    assert!(
+        row.contains(KEYBOARD_TITLE) && row.contains(MOUSE_TITLE),
+        "{row}"
+    );
+}
+
+/// A Bluetooth dongle answering for whichever slot is asked, with `stored` its slot table and
+/// each slot's minutes holding `7 + 2 * slot` packets.
+fn bluetooth_dongle(stored: [bool; 2]) -> Device<Fake> {
+    Device::new(
+        Fake::new(move |req| {
+            let payload = match req[0] {
+                1 => crate::protocol::tests::edited("status-slot1.hex", |s| {
+                    s.slot = req[6];
+                    for (slot, stored) in s.slots.iter_mut().zip(stored) {
+                        slot.stored = stored;
+                        slot.ready = false;
+                    }
+                }),
+                2 => {
+                    let from = u32::from_le_bytes(req[2..6].try_into().unwrap()).max(60);
+                    let n = 1500u32.saturating_sub(from).min(40) as u8;
+                    crate::protocol::tests::minutes_page(from, n.into(), (7 + 2 * req[6]).into())
+                }
+                13 => vec![0],
+                _ => vec![0, 0, 0, 0, 0],
+            };
+            parts(req[0], req[1], &payload)
+        }),
+        0,
+    )
+}
+
+fn slots_fetched(stored: [bool; 2]) -> Vec<(u8, Option<u16>)> {
+    fetched(bluetooth_dongle(stored))
+        .slots
+        .iter()
+        .map(|h| {
+            let packets = h.minutes.first().map(|(_, m)| m.device.packets);
+            (h.device.slot, packets)
+        })
+        .collect()
+}
+
+#[test]
+fn a_refresh_fetches_each_shown_slots_status_and_minutes() {
+    assert_eq!(slots_fetched([true, true]), [(0, Some(7)), (1, Some(9))]);
+    assert_eq!(slots_fetched([false, true]), [(1, Some(9))]);
+    assert_eq!(slots_fetched([true, false]), [(0, Some(7))]);
+}
+
+#[test]
+fn the_events_list_names_a_stored_bluetooth_keyboard() {
+    let mut app = bluetooth_dongle_forgetting_into(Default::default());
+    refreshed_with_events(&mut app, Protocol::Bluetooth, 1);
+    let connected = Event {
+        time_ms: 0,
+        detail: Ok(Detail::BtConnected {
+            addr: [0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb],
+        }),
+        slot: Some(0),
+        noise: None,
+    };
+    history(&mut app).events = vec![(0, connected)];
+    let text = screen(&drawn(&mut app)).join("\n");
+    assert!(text.contains("keyboard MX Keys connected"), "{text}");
+}
+
+#[test]
+fn the_devices_the_events_name_are_fetched_only_with_new_events() {
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = asked.clone();
+    let mut app = dongle_listing_devices(Protocol::Bluetooth, move |req| {
+        if req[0] == Command::Devices as u8 {
+            counter.set(counter.get() + 1);
+        }
+    });
+    refreshed_with_events(&mut app, Protocol::Bluetooth, 1);
+    let fetched = asked.get();
+    refreshed_with_events(&mut app, Protocol::Bluetooth, 1);
+    assert_eq!(asked.get(), fetched);
+    refreshed_with_events(&mut app, Protocol::Bluetooth, 2);
+    assert_eq!(asked.get(), fetched + 1);
+    press(&mut app, 'd');
+    assert_eq!(asked.get(), fetched + 2);
+    refreshed_with_events(&mut app, Protocol::Bluetooth, 2);
+    assert_eq!(asked.get(), fetched + 3);
+    session(&mut app).handle(KeyCode::Esc, Drawn::default());
+    refreshed_with_events(&mut app, Protocol::Bluetooth, 2);
+    assert_eq!(asked.get(), fetched + 3);
+}
+
+#[test]
+fn the_events_list_names_a_stored_unifying_keyboard() {
+    let mut app = dongle_listing_devices(Protocol::Unifying, |_| {});
+    refreshed_with_events(&mut app, Protocol::Unifying, 1);
+    let active = Event {
+        time_ms: 0,
+        detail: Ok(Detail::UnifyingActive {
+            addr: [0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb],
+        }),
+        slot: Some(0),
+        noise: None,
+    };
+    history(&mut app).events = vec![(0, active)];
+    let text = drawn_at(&mut app, 80, 30).join("\n");
+    assert!(
+        text.contains("active keyboard MX Keys, address eb"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_protocol_key_asks_which_of_the_other_two() {
+    let mut app = app_with(status_of(Protocol::Unifying));
+    let s = session(&mut app);
+    assert!(matches!(s.key('p'), Some(Key::ChooseProtocol)));
+    s.handle(KeyCode::Char('p'), Drawn::default());
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Switch protocol",
+            "Switch to which protocol?",
+            "",
+            "n NuPhy  b Bluetooth  any other key cancels"
+        ]
+    );
+    assert!(
+        footer(&mut app).starts_with("n noise"),
+        "{}",
+        footer(&mut app)
+    );
+    let s = session(&mut app);
+    assert!(s.handle(KeyCode::Char('b'), Drawn::default()).is_none());
+    assert!(matches!(
+        s.overlay,
+        Some(Overlay::Confirming(Prompt::Switch(Protocol::Bluetooth)))
+    ));
+    let outcome = s.handle(KeyCode::Char('y'), Drawn::default());
+    assert!(matches!(
+        outcome,
+        Some(Outcome::Answer(Prompt::Switch(Protocol::Bluetooth)))
+    ));
+}
+
+#[test]
+fn a_box_highlights_its_keys() {
+    let mut app = app_with(status_of(Protocol::Unifying));
+    press(&mut app, 'p');
+    let terminal = drawn(&mut app);
+    let row = screen(&terminal)
+        .iter()
+        .position(|r| r.contains("n NuPhy"))
+        .unwrap() as u16;
+    let key = cell_at(&terminal, row, "n NuPhy");
+    assert_eq!(key.fg, Color::Cyan);
+    assert!(key.modifier.contains(Modifier::BOLD));
+    let label = cell_at(&terminal, row, "NuPhy");
+    assert!(!label.modifier.contains(Modifier::BOLD));
+    assert!(
+        cell_at(&terminal, row, "any other key")
+            .modifier
+            .contains(Modifier::DIM)
+    );
+}
+
+#[test]
+fn any_other_key_cancels_the_protocol_choice() {
+    let mut app = app_with(status_of(Protocol::Nuphy));
+    let s = session(&mut app);
+    s.handle(KeyCode::Char('p'), Drawn::default());
+    assert!(s.handle(KeyCode::Char('n'), Drawn::default()).is_none());
+    assert!(s.overlay.is_none());
+}
+
+#[test]
+fn every_mode_offers_pairing_and_noise() {
+    let mut app = app_with(status_of(Protocol::Unifying));
+    assert!(matches!(session(&mut app).key('a'), Some(Key::Pair)));
+    assert!(matches!(
+        session(&mut app).key('n'),
+        Some(Key::Ask(Prompt::Noise))
+    ));
+}
+
+#[test]
+fn switching_asks_the_dongle_for_the_other_protocol() {
+    let sent = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = sent.clone();
+    let mut app = app_on(
+        Device::new(
+            Fake::new(move |req| {
+                seen.set(Some((
+                    req[0],
+                    u32::from_le_bytes(req[2..6].try_into().unwrap()),
+                )));
+                parts(req[0], req[1], &[2, 1])
+            }),
+            0,
+        ),
+        status_of(Protocol::Nuphy),
+    );
+    session(&mut app).answer(Prompt::Switch(Protocol::Unifying));
+    assert_eq!(sent.get(), Some((Command::Protocol as u8, 2)));
+    assert_eq!(
+        footer(&mut app),
+        "switching to Unifying; the dongle reboots"
+    );
+}
+
+#[test]
+fn the_pair_key_opens_pairing_without_asking() {
+    let sent = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = sent.clone();
+    let mut app = app_on(
+        Device::new(
+            Fake::new(move |req| {
+                seen.set(Some(req[0]));
+                parts(req[0], req[1], &[])
+            }),
+            0,
+        ),
+        closed(status_of(Protocol::Unifying)),
+    );
+    assert!(matches!(
+        app.handle(KeyCode::Char('a')),
+        Some(Outcome::Poll)
+    ));
+    assert_eq!(sent.get(), Some(Command::Pair as u8));
+    assert!(session(&mut app).overlay.is_none());
+    assert!(boxed(&mut app).is_empty());
+    refreshed_with_pairing(&mut app, Protocol::Unifying, true);
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Pairing open",
+            "Switch the keyboard off and on, after holding an Easy-Switch",
+            "key until it blinks fast if it has them",
+            "",
+            "esc hides"
+        ]
+    );
+}
+
+fn app_moving_from(status: Status) -> (App<Fake>, std::rc::Rc<std::cell::Cell<Option<u32>>>) {
+    let sent = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = sent.clone();
+    let from = status.channel;
+    let app = app_on(
+        Device::new(
+            Fake::new(move |req| {
+                assert_eq!(req[0], Command::Move as u8);
+                seen.set(Some(u32::from_le_bytes(req[2..6].try_into().unwrap())));
+                parts(req[0], req[1], &[from])
+            }),
+            0,
+        ),
+        status,
+    );
+    (app, sent)
+}
+
+#[test]
+fn the_bracket_keys_move_to_the_neighbouring_channel() {
+    let (mut app, sent) = app_moving_from(status_of(Protocol::Unifying));
+    press(&mut app, ']');
+    assert_eq!(sent.get(), Some(65));
+    assert_eq!(
+        footer(&mut app),
+        "moved from channel 62 to channel 65; the keyboard follows on its next send"
+    );
+    assert_eq!(history(&mut app).status.channel, 65);
+    let mut status = status_of(Protocol::Nuphy);
+    status.channel = 16;
+    let (mut app, sent) = app_moving_from(status);
+    press(&mut app, '[');
+    assert_eq!(sent.get(), Some(78));
+}
+
+#[test]
+fn a_refused_move_shows_why() {
+    let mut app = app_on(
+        Device::new(
+            Fake::new(|req| vec![error_part(req[0], req[1], ErrorCode::NotMovable as u8)]),
+            0,
+        ),
+        status_of(Protocol::Unifying),
+    );
+    press(&mut app, ']');
+    let shown = boxed(&mut app);
+    assert_eq!(shown[0], "Failed");
+    assert!(
+        shown[1].starts_with("the dongle refused Move: it moves the link only"),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn the_dongle_box_title_holds_the_firmware_version() {
+    assert_eq!(
+        dongle_title(Some(&status_of(Protocol::Nuphy))).to_string(),
+        format!("SpareDongle 1.2.3 · {}", Protocol::Nuphy.name())
+    );
+}
+
+#[test]
+fn i_shows_the_versions_and_the_reset_cause_until_any_key() {
+    let mut app = app_with(closed(status_of(Protocol::Bluetooth)));
+    press(&mut app, 'i');
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Info",
+            "firmware 1.2.3",
+            "bootloader 0.6.0",
+            "SoftDevice S140 6.1.1",
+            "reset by pin",
+            concat!("tool ", env!("CARGO_PKG_VERSION")),
+            "",
+            "any key closes"
+        ]
+    );
+    press(&mut app, 'x');
+    assert!(boxed(&mut app).is_empty());
+}
+
+#[test]
+fn the_status_shows_pairing_open_in_either_mode() {
+    let dongle_row = |s: &Status| dongle_lines(Some(s))[0].to_string();
+    assert!(dongle_row(&status_of(Protocol::Unifying)).ends_with("   ◉ pairing open"));
+    let mut s = status_of(Protocol::Nuphy);
+    assert!(dongle_row(&s).ends_with("   ◉ pairing open"));
+    s.pairing_window = PairingWindow::Closed;
+    assert!(!dongle_row(&s).contains("pairing"));
+}
+
+#[test]
+fn a_keyboard_pairing_shows_in_the_dongle_row_and_a_box() {
+    let mut s = status_of(Protocol::Nuphy);
+    s.pairing_window = PairingWindow::Pairing;
+    assert!(
+        dongle_lines(Some(&s))[0]
+            .to_string()
+            .ends_with("   ◉ a keyboard is pairing")
+    );
+    let mut app = app_with(s);
+    assert_eq!(boxed(&mut app)[..2], ["Pairing", "A keyboard is pairing"]);
+}
+
+#[test]
+fn the_status_shows_a_keyboard_waiting_for_the_passkey() {
+    let mut s = status_of(Protocol::Bluetooth);
+    s.pairing_window = awaited(42, None);
+    assert!(
+        dongle_lines(Some(&s))[0]
+            .to_string()
+            .ends_with("   ◉ keyboard waits for the passkey")
+    );
+    s.pairing_window = awaited(42, Some("MX Keys"));
+    assert!(
+        dongle_lines(Some(&s))[0]
+            .to_string()
+            .ends_with("   ◉ MX Keys waits for the passkey")
+    );
+}
+
+#[test]
+fn the_pairing_box_asks_for_the_passkey_with_its_digits_highlighted() {
+    let mut s = status_of(Protocol::Bluetooth);
+    s.pairing_window = awaited(42, None);
+    let mut app = app_with(s);
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Passkey",
+            "Type 000042 on the keyboard and press Enter",
+            "",
+            "esc hides"
+        ]
+    );
+    let terminal = drawn(&mut app);
+    let row = screen(&terminal)
+        .iter()
+        .position(|r| r.contains("Type 000042"))
+        .unwrap() as u16;
+    assert!(
+        cell_at(&terminal, row, "000042")
+            .modifier
+            .contains(Modifier::BOLD)
+    );
+    assert!(
+        !cell_at(&terminal, row, "Type")
+            .modifier
+            .contains(Modifier::BOLD)
+    );
+}
+
+#[test]
+fn the_pairing_box_wraps_every_click_of_a_clicked_passkey() {
+    let mut s = status_of(Protocol::Bluetooth);
+    s.pairing_window = clicked(623, Some("MX Master"));
+    let mut app = app_with(s);
+    let text = boxed(&mut app).join(" ");
+    assert!(
+        text.contains(
+            "Click right, left, left, right, right, left, right, right, right, right on the \
+             MX Master, then both buttons together"
+        ),
+        "{text}"
+    );
+    let terminal = drawn(&mut app);
+    let row = screen(&terminal)
+        .iter()
+        .position(|r| r.contains("Click right,"))
+        .unwrap() as u16;
+    assert!(
+        cell_at(&terminal, row, "right,")
+            .modifier
+            .contains(Modifier::BOLD)
+    );
+}
+
+#[test]
+fn the_pairing_box_dims_the_clicks_made_and_marks_the_next() {
+    let mut s = status_of(Protocol::Bluetooth);
+    s.pairing_window = clicked_entered(623, Some("MX Master"), 3);
+    let mut app = app_with(s);
+    let terminal = drawn(&mut app);
+    let row = screen(&terminal)
+        .iter()
+        .position(|r| r.contains("Click right,"))
+        .unwrap() as u16;
+    let modifier = |text| cell_at(&terminal, row, text).modifier;
+    assert!(modifier("right, left, left,").contains(Modifier::DIM));
+    assert!(modifier("right, right, left,").contains(Modifier::REVERSED));
+    assert!(!modifier("right, left, right,").contains(Modifier::DIM));
+}
+
+#[test]
+fn the_pairing_box_marks_both_buttons_once_every_click_is_made() {
+    let mut s = status_of(Protocol::Bluetooth);
+    s.pairing_window = clicked_entered(623, Some("MX Master"), 10);
+    let mut app = app_with(s);
+    let terminal = drawn(&mut app);
+    let row = screen(&terminal)
+        .iter()
+        .position(|r| r.contains("both"))
+        .unwrap() as u16;
+    let modifier = |text| cell_at(&terminal, row, text).modifier;
+    assert!(modifier("both").contains(Modifier::REVERSED));
+    assert!(modifier(" buttons").contains(Modifier::REVERSED));
+    assert!(modifier("together").contains(Modifier::REVERSED));
+    assert!(!modifier("then").contains(Modifier::REVERSED));
+}
+
+#[test]
+fn the_status_is_polled_faster_while_a_passkey_is_entered() {
+    let mut s = status_of(Protocol::Bluetooth);
+    let mut app = app_with(closed(s.clone()));
+    assert_eq!(app.poll_every(), POLL_EVERY);
+    s.pairing_window = clicked(623, None);
+    app = app_with(s);
+    assert_eq!(app.poll_every(), crate::cli::PAIRING_POLL);
+}
+
+#[test]
+fn the_pair_key_in_nuphy_mode_says_to_hold_fn_4() {
+    let mut app = app_with(closed(status_of(Protocol::Nuphy)));
+    press(&mut app, 'a');
+    refreshed_with_pairing(&mut app, Protocol::Nuphy, true);
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Pairing open",
+            "Hold Fn+4 on the keyboard for 3 s",
+            "",
+            "esc hides"
+        ]
+    );
+}
+
+#[test]
+fn the_pairing_box_shows_while_the_status_reads_pairing_open_and_goes_after() {
+    for protocol in Protocol::ALL {
+        let mut app = app_with(closed(status_of(protocol)));
+        assert!(boxed(&mut app).is_empty(), "{protocol:?}");
+        refreshed_with_pairing(&mut app, protocol, true);
+        assert_eq!(boxed(&mut app)[0], "Pairing open", "{protocol:?}");
+        refreshed_with_pairing(&mut app, protocol, false);
+        assert!(boxed(&mut app).is_empty(), "{protocol:?}");
+    }
+}
+
+#[test]
+fn esc_hides_the_pairing_box_until_the_next_window() {
+    let mut app = app_with(status_of(Protocol::Nuphy));
+    session(&mut app).pane = Pane::Devices(Vec::new());
+    app.handle(KeyCode::Esc);
+    assert!(boxed(&mut app).is_empty());
+    assert!(matches!(session(&mut app).pane, Pane::Devices(_)));
+    refreshed_with_pairing(&mut app, Protocol::Nuphy, true);
+    assert!(boxed(&mut app).is_empty());
+    refreshed_with_pairing(&mut app, Protocol::Nuphy, false);
+    refreshed_with_pairing(&mut app, Protocol::Nuphy, true);
+    assert_eq!(boxed(&mut app)[0], "Pairing open");
+}
+
+#[test]
+fn keys_act_as_usual_under_the_pairing_box_and_a_question_covers_it() {
+    let mut app = app_with(status_of(Protocol::Nuphy));
+    press(&mut app, 'x');
+    assert_eq!(boxed(&mut app)[0], "Confirm");
+    press(&mut app, 'z');
+    assert_eq!(boxed(&mut app)[0], "Pairing open");
+}
+
+fn closed(mut s: Status) -> Status {
+    s.pairing_window = PairingWindow::Closed;
+    s
+}
+
+fn refreshed_with_pairing(app: &mut App<Fake>, protocol: Protocol, open: bool) {
+    let mut s = status_of(protocol);
+    s.pairing_window = if open && protocol == Protocol::Bluetooth {
+        PairingWindow::Picking
+    } else if open {
+        PairingWindow::Open
+    } else {
+        PairingWindow::Closed
+    };
+    s.minute_next = s.minute_oldest;
+    s.events_total = s.events_oldest;
+    app.refresh(Ok(s));
+}
+
+#[test]
+fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = sent.clone();
+    let mut app = app_on(
+        Device::new(
+            Fake::new(move |req| {
+                seen.borrow_mut().push((req[0], req[6..13].to_vec()));
+                let payload = if req[0] == Command::Heard as u8 {
+                    crate::protocol::tests::fixture("heard.hex")
+                } else {
+                    vec![0]
+                };
+                parts(req[0], req[1], &payload)
+            }),
+            0,
+        ),
+        closed(status_of(Protocol::Bluetooth)),
+    );
+    let mut s = status_of(Protocol::Bluetooth);
+    s.pairing_window = PairingWindow::Picking;
+    s.minute_next = s.minute_oldest;
+    s.events_total = s.events_oldest;
+    app.refresh(Ok(s));
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Pairing open",
+            "Put the keyboard or mouse in Bluetooth pairing mode, then",
+            "pick it",
+            "1  mouse     MX Master 3S · Bolt  -60 dBm",
+            "2  keyboard  MX Keys              -80 dBm",
+            "",
+            "1-2 pick  esc hides"
+        ]
+    );
+    press(&mut app, '1');
+    let mouse = [1, 0x5a, 0x3c, 0x11, 0xe0, 0xf2, 0xc8].to_vec();
+    assert!(
+        sent.borrow().contains(&(Command::PairWith as u8, mouse)),
+        "{:?}",
+        sent.borrow()
+    );
+    assert!(
+        !footer(&mut app).contains("MX Master"),
+        "{}",
+        footer(&mut app)
+    );
+}
+
+#[test]
+fn the_bluetooth_pairing_box_names_the_picked_device() {
+    let mut s = status_of(Protocol::Bluetooth);
+    s.pairing_window = PairingWindow::Picked {
+        name: Some("MX Master 3S".into()),
+    };
+    let mut app = app_with(s);
+    assert_eq!(
+        boxed(&mut app),
+        ["Pairing open", "Pairing MX Master 3S", "", "esc hides"]
+    );
+}
+
+#[test]
+fn the_status_is_polled_faster_while_a_device_is_picked() {
+    let mut s = status_of(Protocol::Bluetooth);
+    s.pairing_window = PairingWindow::Picking;
+    assert_eq!(app_with(s.clone()).poll_every(), crate::cli::PAIRING_POLL);
+    s.pairing_window = PairingWindow::Picked { name: None };
+    assert_eq!(app_with(s.clone()).poll_every(), crate::cli::PAIRING_POLL);
+    s.pairing_window = PairingWindow::Closed;
+    assert_eq!(app_with(s).poll_every(), POLL_EVERY);
+}
+
+fn refreshed_with_events(app: &mut App<Fake>, protocol: Protocol, new: u32) {
+    let mut s = closed(status_of(protocol));
+    s.minute_next = s.minute_oldest;
+    s.events_total += new;
+    app.refresh(Ok(s));
+}
+
+fn app_showing(message: &str) -> App<Fake> {
+    let mut app = app_with(status_of(Protocol::Nuphy));
+    session(&mut app).message = message.into();
+    app
+}
+
+#[test]
+fn another_message_stays_when_the_status_no_longer_reads_pairing() {
+    let mut app = app_showing("done");
+    refreshed_with_pairing(&mut app, Protocol::Unifying, false);
+    assert_eq!(session(&mut app).message, "done");
+}
+
+struct Unplugged;
+
+impl Transport for Unplugged {
+    fn write(&mut self, _: &[u8; REPORT_LEN]) -> Result<(), Lost> {
+        Err(Lost {
+            doing: "writing to the dongle",
+            cause: hidapi::HidError::HidApiError {
+                message: "device disconnected".into(),
+            },
+        })
+    }
+
+    fn read(&mut self, _: &mut [u8; REPORT_LEN], _: Duration) -> Result<bool, Lost> {
+        Ok(false)
+    }
+}
+
+#[test]
+fn a_lost_dongle_disconnects() {
+    let mut app = app_on(Device::new(Unplugged, 0), status_of(Protocol::Nuphy));
+    let status = session(&mut app).device.status();
+    app.refresh(status);
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Disconnected",
+            "writing to the dongle: hidapi error: device disconnected"
+        ]
+    );
+    assert_eq!(footer(&mut app), "q quit");
+    assert!(app.session_mut().is_none());
+}
+
+#[test]
+fn a_failed_action_shows_its_cause() {
+    let mut app = app_on(Device::new(Unplugged, 0), status_of(Protocol::Nuphy));
+    session(&mut app).answer(Prompt::Action(Action::Reboot));
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Failed",
+            "writing to the dongle: hidapi error: device disconnected",
+            "",
+            "any key closes"
+        ]
+    );
+    assert!(
+        footer(&mut app).starts_with("n noise"),
+        "{}",
+        footer(&mut app)
+    );
+}
+
+#[test]
+fn a_failure_box_takes_the_next_key_and_nothing_else() {
+    let mut app = app_on(
+        Device::new(Unplugged, 0),
+        closed(status_of(Protocol::Nuphy)),
+    );
+    session(&mut app).answer(Prompt::Action(Action::Reboot));
+    press(&mut app, 'r');
+    assert!(session(&mut app).overlay.is_none());
+    assert!(boxed(&mut app).is_empty());
+}
+
+#[test]
+fn a_failed_reply_shows_in_a_box_until_a_refresh_succeeds() {
+    let mut app = app_with(closed(status_of(Protocol::Nuphy)));
+    app.refresh(Err(anyhow::anyhow!(
+        "the dongle did not answer Status in time"
+    )));
+    assert_eq!(
+        boxed(&mut app),
+        ["Reply failed", "the dongle did not answer Status in time"]
+    );
+    app.refresh(Ok(closed(status_of(Protocol::Nuphy))));
+    assert!(boxed(&mut app).is_empty());
+}
+
+const NOISE_FIRST: u8 = 2;
+const NOISE_ROWS: u16 = 12;
+
+fn noise_map() -> Terminal<TestBackend> {
+    let status = status_of(Protocol::Nuphy);
+    let noise: Vec<NoiseChannel> = (NOISE_FIRST..=80)
+        .map(|channel| NoiseChannel {
+            channel,
+            loudest: -40,
+            average: -60,
+        })
+        .collect();
+    let mut terminal = Terminal::new(TestBackend::new(80, NOISE_ROWS)).unwrap();
+    terminal
+        .draw(|f| draw_noise(f, f.area(), &noise, &status))
+        .unwrap();
+    terminal
+}
+
+#[test]
+fn the_noise_legend_fits_an_80_column_terminal() {
+    let terminal = noise_map();
+    let rows = screen(&terminal);
+    let text = format!("{}{}", rows[0], rows[10]);
+    for key in [
+        "loudest per channel",
+        "━ current",
+        "━ paired",
+        "▲ BLE advertising",
+        "├─┤ Wi-Fi 1/6/11",
+        "dim: no move reaches",
+    ] {
+        assert!(text.contains(key), "{key} missing from {text}");
+    }
+}
+
+#[test]
+fn the_noise_map_dims_the_channels_no_move_can_reach() {
+    let terminal = noise_map();
+    let bottom_bar_row = NOISE_ROWS - 3;
+    let dimmed = |channel: u8| {
+        terminal.backend().buffer()[(1 + u16::from(channel - NOISE_FIRST), bottom_bar_row)]
+            .modifier
+            .contains(Modifier::DIM)
+    };
+    assert!(dimmed(17));
+    assert!(!dimmed(16));
+}
+
+fn plotted(rows: &[String]) -> Vec<(usize, usize)> {
+    rows.iter()
+        .enumerate()
+        .flat_map(|(y, r)| {
+            r.chars()
+                .enumerate()
+                .filter(|(_, c)| ('\u{2801}'..='\u{28ff}').contains(c))
+                .map(move |(x, _)| (x, y))
+        })
+        .collect()
+}
+
+#[test]
+fn a_minute_sits_in_one_column_across_the_chart_and_the_strips() {
+    let mut marked = with_signal(-60);
+    marked.device.gaps = Some(3);
+    let rows = panel_with(marked, history_min_rows(Some(Protocol::Nuphy)));
+    let gaps = rows
+        .iter()
+        .find(|r| r.starts_with("│gaps"))
+        .expect("a gaps strip");
+    let column = gaps.chars().position(|c| ('▁'..='█').contains(&c)).unwrap();
+    let plotted = plotted(&rows);
+    assert!(!plotted.is_empty());
+    assert!(plotted.iter().all(|(x, _)| *x == column), "{rows:#?}");
+}
+
+#[test]
+fn a_reading_sits_on_its_labeled_row_or_on_the_edge_past_the_chart() {
+    for (dbm, label) in [(-60, "-60"), (-15, "-20"), (-110, "-100")] {
+        for height in
+            history_min_rows(Some(Protocol::Nuphy))..history_min_rows(Some(Protocol::Nuphy)) + 6
+        {
+            let rows = panel_with(with_signal(dbm), height);
+            let labeled = rows.iter().position(|r| r.contains(label)).unwrap();
+            let plotted = plotted(&rows);
+            assert!(!plotted.is_empty(), "{rows:#?}");
+            assert!(plotted.iter().all(|(_, y)| *y == labeled), "{rows:#?}");
+        }
+    }
+}
+
+#[test]
+fn a_full_busy_share_keeps_apart_from_its_name() {
+    let marked = Minute {
+        noise: Some(Noise {
+            peak: -40,
+            busy: 10_000,
+            strong: 10_000,
+        }),
+        ..quiet()
+    };
+    let rows = panel_with(marked, history_min_rows(Some(Protocol::Nuphy)));
+    assert!(
+        rows.iter().any(|r| r.starts_with("│busy 100.00% ")),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn minutes_without_packets_split_the_signal_into_runs() {
+    let mut without = quiet();
+    without.device.packets = 0;
+    let shown = [
+        (10, with_signal(-60)),
+        (11, with_signal(-61)),
+        (12, without),
+        (13, with_signal(-70)),
+    ];
+    assert_eq!(
+        dbm_runs(&shown, |m| m.device.rssi.map(|r| r.avg)),
+        vec![vec![(0.0, -60.0), (1.0, -61.0)], vec![(3.0, -70.0)]]
+    );
+}
+
+fn status_payload(
+    protocol: Protocol,
+    uptime_ms: u64,
+    minute_next: u32,
+    minute_oldest: u32,
+) -> Vec<u8> {
+    crate::protocol::tests::edit(&status_running(protocol as u8), |s| {
+        s.uptime_ms = uptime_ms;
+        s.minute_next = minute_next;
+        s.minute_oldest = minute_oldest;
+        s.events_total = 0;
+        s.events_oldest = 0;
+    })
+}
+
+fn dongle(boot: u8, uptime_ms: u64, next: u32, oldest: u32) -> Device<Fake> {
+    dongle_in(Protocol::Nuphy, boot, uptime_ms, next, oldest)
+}
+
+fn dongle_in(protocol: Protocol, boot: u8, uptime_ms: u64, next: u32, oldest: u32) -> Device<Fake> {
+    Device::new(
+        Fake::new(move |req| {
+            let payload = match req[0] {
+                1 => status_payload(protocol, uptime_ms, next, oldest),
+                2 => {
+                    let from = u32::from_le_bytes(req[2..6].try_into().unwrap()).max(oldest);
+                    let n = next.saturating_sub(from).min(40) as u8;
+                    crate::protocol::tests::minutes_page(from, n.into(), boot.into())
+                }
+                _ => vec![0, 0, 0, 0, 0],
+            };
+            parts(req[0], req[1], &payload)
+        }),
+        0,
+    )
+}
+
+fn fetched(mut dev: Device<Fake>) -> History {
+    let s = dev.status().unwrap();
+    let mut h = History::new(s.clone());
+    h.refresh(&mut dev, s).unwrap();
+    h
+}
+
+fn catch_up(h: &mut History, mut dev: Device<Fake>) -> Result<()> {
+    let s = dev.status()?;
+    h.refresh(&mut dev, s)
+}
+
+#[test]
+fn a_failed_fetch_keeps_the_status_it_followed() {
+    let mut h = fetched(dongle(1, 200 * 60_000, 130, 0));
+    let later = status_payload(Protocol::Nuphy, 201 * 60_000, 131, 0);
+    let mut dev = Device::new(
+        Fake::new(move |req| match req[0] {
+            1 => parts(req[0], req[1], &later),
+            _ => vec![error_part(req[0], req[1], ErrorCode::Radio as u8)],
+        }),
+        0,
+    );
+    let s = dev.status().unwrap();
+    assert!(h.refresh(&mut dev, s).is_err());
+    assert_eq!(h.status.uptime_ms, 201 * 60_000);
+    assert_eq!(h.slots[0].minutes.len(), 130);
+}
+
+fn app_watching(watch: Vec<u8>) -> (App<Fake>, std::rc::Rc<std::cell::Cell<usize>>) {
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    let mut status = closed(status_of(Protocol::Nuphy));
+    status.channel = 41;
+    let app = app_on(
+        Device::new(
+            Fake::new(move |req| {
+                if req[0] == Command::Watch as u8 {
+                    count.set(count.get() + 1);
+                    parts(req[0], req[1], &watch)
+                } else {
+                    parts(req[0], req[1], &[0, 0, 0, 0, 0])
+                }
+            }),
+            0,
+        ),
+        status,
+    );
+    (app, asked)
+}
+
+fn drawn_text<T: Transport>(app: &mut App<T>) -> String {
+    screen(&drawn(app)).join("\n")
+}
+
+#[test]
+fn the_moves_key_shows_the_noise_the_dongle_moves_by() {
+    let (mut app, asked) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    press(&mut app, 'c');
+    assert_eq!(asked.get(), 1);
+    let text = drawn_text(&mut app);
+    assert!(text.contains("noise at -75 dBm or louder counts"), "{text}");
+    assert!(text.contains("2.91%"), "{text}");
+    assert_eq!(app.drawn.plot_width, None);
+}
+
+#[test]
+fn bands_split_the_row_by_share() {
+    assert_eq!(band_cells(&[50, 50, 0, 0, 0, 0], 10), [5, 5, 0, 0, 0, 0]);
+    assert_eq!(band_cells(&[60, 0, 0, 0, 0, 0], 10), [10, 0, 0, 0, 0, 0]);
+    assert_eq!(band_cells(&[0; NOISE_BUCKETS], 10), [0; NOISE_BUCKETS]);
+}
+
+#[test]
+fn a_tiny_band_keeps_one_cell_and_the_row_stays_full() {
+    let cells = band_cells(&[1000, 200, 30, 5, 0, 1], 60);
+    assert_eq!(cells.iter().sum::<usize>(), 60);
+    assert_eq!(cells[4], 0);
+    assert!(cells[5] >= 1 && cells[3] >= 1, "{cells:?}");
+    assert!(cells[0] > cells[1] && cells[1] > cells[2], "{cells:?}");
+}
+
+#[test]
+fn a_row_too_narrow_for_every_band_keeps_the_loudest() {
+    assert_eq!(band_cells(&[10, 10, 10, 10, 10, 10], 4), [0, 0, 1, 1, 1, 1]);
+}
+
+#[test]
+fn each_channel_ends_in_the_color_of_its_loudest_band() {
+    let (mut app, _) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    press(&mut app, 'c');
+    let terminal = drawn(&mut app);
+    assert_eq!(channel_fg(&terminal, 2, 78), Color::DarkGray);
+    assert_eq!(channel_fg(&terminal, 41, 78), Color::Red);
+}
+
+#[test]
+fn the_moves_pane_marks_the_home_it_reports_as_current() {
+    let (mut app, _) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    session(&mut app).history.status.channel = 2;
+    press(&mut app, 'c');
+    let terminal = drawn(&mut app);
+    assert_eq!(
+        channel_fg(&terminal, 41, 3),
+        role_color(ChannelRole::Current)
+    );
+    assert_eq!(channel_fg(&terminal, 2, 3), role_color(ChannelRole::Other));
+}
+
+#[test]
+fn a_poll_rereads_the_moves_while_they_are_shown() {
+    let (mut app, asked) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    let status = session(&mut app).history.status.clone();
+    app.refresh(Ok(status.clone()));
+    assert_eq!(asked.get(), 0);
+    press(&mut app, 'c');
+    app.refresh(Ok(status));
+    assert_eq!(asked.get(), 2);
+}
+
+#[test]
+fn esc_brings_back_the_history_from_the_moves() {
+    let (mut app, _) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    press(&mut app, 'c');
+    app.handle(KeyCode::Esc);
+    drawn_text(&mut app);
+    assert!(app.drawn.plot_width.is_some());
+}
+
+#[test]
+fn a_dongle_without_moves_keeps_the_history_and_says_why() {
+    let mut app = app_on(
+        Device::new(
+            Fake::new(|req| vec![error_part(req[0], req[1], ErrorCode::UnknownCommand as u8)]),
+            0,
+        ),
+        status_of(Protocol::Nuphy),
+    );
+    press(&mut app, 'c');
+    assert!(matches!(session(&mut app).pane, Pane::History));
+    assert_eq!(boxed(&mut app)[0], "Failed");
+}
+
+#[test]
+fn the_chart_width_is_kept_only_while_the_chart_is_drawn() {
+    let mut app = app_with(status_of(Protocol::Nuphy));
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    assert!(app.drawn.plot_width.is_some());
+    session(&mut app).pane = Pane::Noise(Vec::new());
+    terminal.draw(|f| app.draw(f)).unwrap();
+    assert_eq!(app.drawn.plot_width, None);
+}
+
+#[test]
+fn a_prompt_is_answered_after_a_redraw_only_on_y() {
+    let drawn = Drawn::default();
+    let mut app = app_with(status_of(Protocol::Nuphy));
+    let s = session(&mut app);
+    s.handle(KeyCode::Char('r'), Drawn::default());
+    assert!(s.handle(KeyCode::Char('n'), drawn).is_none());
+    assert!(s.overlay.is_none() && s.message.is_empty());
+    s.handle(KeyCode::Char('r'), Drawn::default());
+    let outcome = s.handle(KeyCode::Char('y'), drawn);
+    assert!(matches!(
+        outcome,
+        Some(Outcome::Answer(Prompt::Action(Action::Reboot)))
+    ));
+    assert_eq!(s.message, "working…");
+}
+
+#[test]
+fn the_arrows_scroll_the_chart_only_while_it_is_drawn() {
+    let mut app = app_with(status_of(Protocol::Nuphy));
+    let s = session(&mut app);
+    s.history.slots[0].minutes = (0..130).map(|i| (i, quiet())).collect();
+    let hidden = Drawn::default();
+    s.handle(KeyCode::Left, hidden);
+    assert_eq!(s.history.minutes_back, 0);
+    let shown = Drawn {
+        plot_width: Some(50),
+        ..hidden
+    };
+    s.handle(KeyCode::Left, shown);
+    assert_eq!(s.history.minutes_back, HISTORY_STEP_MINUTES);
+}
+
+#[test]
+fn a_disconnected_view_reads_only_q() {
+    let mut app: App<Fake> = App::new(None);
+    assert!(app.handle(KeyCode::Char('n')).is_none());
+    assert!(matches!(
+        app.handle(KeyCode::Char('q')),
+        Some(Outcome::Quit)
+    ));
+}
+
+#[test]
+fn the_history_scroll_stops_where_the_chart_is_still_full() {
+    let mut h = History::new(status_of(Protocol::Nuphy));
+    h.slots[0].minutes = (0..130).map(|i| (i, quiet())).collect();
+    for _ in 0..20 {
+        h.scroll_older(50);
+    }
+    assert_eq!(h.minutes_back, 80);
+    h.scroll_newer(50);
+    assert_eq!(h.minutes_back, 70);
+    h.slots[0].minutes.truncate(60);
+    h.scroll_newer(50);
+    assert_eq!(h.minutes_back, 0);
+}
+
+#[test]
+fn fetches_all_held_minutes_page_by_page() {
+    let h = fetched(dongle(1, 200 * 60_000, 130, 0));
+    assert_eq!(h.slots[0].minutes.len(), 130);
+    assert_eq!(h.slots[0].minutes.first().map(|m| m.0), Some(0));
+    assert_eq!(h.slots[0].minutes.last().map(|m| m.0), Some(129));
+}
+
+#[test]
+fn a_clear_drops_minutes_before_the_new_oldest() {
+    let mut h = fetched(dongle(1, 200 * 60_000, 130, 0));
+    catch_up(&mut h, dongle(1, 201 * 60_000, 131, 130)).unwrap();
+    assert_eq!(
+        h.slots[0].minutes.iter().map(|m| m.0).collect::<Vec<_>>(),
+        vec![130]
+    );
+}
+
+#[test]
+fn the_boot_time_holds_across_refreshes() {
+    let mut h = fetched(dongle(1, 200 * 60_000, 130, 0));
+    let boot = h.boot;
+    catch_up(&mut h, dongle(1, 200 * 60_000 + 5_000, 130, 0)).unwrap();
+    assert_eq!(h.boot, boot);
+}
+
+#[test]
+fn a_reboot_replaces_the_boot_time() {
+    let mut h = fetched(dongle(1, 200 * 60_000, 130, 0));
+    let boot = h.boot;
+    catch_up(&mut h, dongle(2, 3 * 60_000, 2, 0)).unwrap();
+    assert_ne!(h.boot, boot);
+}
+
+#[test]
+fn a_reboot_starts_the_history_over() {
+    let mut h = fetched(dongle(1, 200 * 60_000, 130, 0));
+    h.events_top = Some(0);
+    h.minutes_back = 30;
+    catch_up(&mut h, dongle(2, 3 * 60_000, 2, 0)).unwrap();
+    assert_eq!(h.events_top, None);
+    assert_eq!(h.minutes_back, 0);
+    assert_eq!(
+        h.slots[0]
+            .minutes
+            .iter()
+            .map(|m| (m.0, m.1.device.packets))
+            .collect::<Vec<_>>(),
+        vec![(0, 2), (1, 2)]
+    );
+}
+
+fn inside_box(row: &str) -> &str {
+    row.trim_end().trim_matches('│').trim_end()
+}
+
+fn status_box(status: &Status) -> Terminal<TestBackend> {
+    drawn(&mut app_with(status.clone()))
+}
+
+#[test]
+fn the_dongle_box_holds_the_dongle_and_channels_and_the_device_box_the_link_and_latency() {
+    let s = status_of(Protocol::Nuphy);
+    let terminal = status_box(&s);
+    let rows = screen(&terminal);
+    assert!(
+        rows[0].starts_with("┌ SpareDongle 1.2.3 · NuPhy ─"),
+        "{}",
+        rows[0]
+    );
+    assert_eq!(
+        inside_box(&rows[1]),
+        format!(
+            "dongle    usb live   up {}   ◉ pairing open",
+            uptime(s.uptime_ms)
+        )
+    );
+    assert_eq!(
+        inside_box(&rows[2]),
+        "channels  16 22 26 30 34 44 48 58 72 78"
+    );
+    assert!(rows[3].starts_with('└'), "{}", rows[3]);
+    assert!(
+        rows[4].starts_with("┌ ⌨ keyboard · MX Keys · 85%, charging ─"),
+        "{}",
+        rows[4]
+    );
+    assert_eq!(inside_box(&rows[5]), "link      ● connected   -71 dBm");
+    assert_eq!(inside_box(&rows[6]), "security  no protection");
+    assert_eq!(inside_box(&rows[7]), "latency   0.9 ms average, 4.2 ms max");
+    assert!(rows[8].starts_with('└'), "{}", rows[8]);
+}
+
+#[test]
+fn a_connected_device_with_no_report_yet_says_so_on_the_latency_row() {
+    let mut s = status_of(Protocol::Unifying);
+    s.device.latency = None;
+    let rows = screen(&status_box(&s));
+    assert!(
+        rows.iter()
+            .any(|r| inside_box(r) == "latency   no report yet"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_bluetooth_status_box_shows_no_signal_or_channels() {
+    let mut s = status_of(Protocol::Bluetooth);
+    s.device.signal = None;
+    let rows = screen(&status_box(&s));
+    let rows = &rows[..CHART_ROW];
+    assert!(rows.iter().any(|r| r.contains("not connected")));
+    assert!(s.device.latency.is_some());
+    for hidden in ["dBm", "channels", "latency"] {
+        assert!(
+            !rows.iter().any(|r| r.contains(hidden)),
+            "{hidden} in {rows:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_connected_bluetooth_status_box_shows_the_signal_interval_and_phy() {
+    let mut s = status_of(Protocol::Bluetooth);
+    s.slots[0].connected = true;
+    s.device.signal = Some(-58);
+    s.device.link = Some(FIXTURE_LINK);
+    let rows = screen(&status_box(&s));
+    assert!(rows[1].starts_with("│dongle"), "{}", rows[1]);
+    assert_eq!(
+        inside_box(&rows[DEVICE_TITLE_ROW + 1]),
+        "link      ● connected   -58 dBm   7.5 ms · 1M"
+    );
+}
+
+#[test]
+fn a_standby_device_is_dimmed_beside_the_active_one() {
+    let link = |active: bool| {
+        let mut s = status_of(Protocol::Bluetooth);
+        s.slots[0].connected = true;
+        s.slots[0].standby = !active;
+        s.device.signal = None;
+        let terminal = status_box(&s);
+        let state = if active { "connected" } else { "standby" };
+        cell_at(
+            &terminal,
+            DEVICE_TITLE_ROW as u16 + 1,
+            &format!("● {state}"),
+        )
+    };
+    let standby = link(false);
+    assert_eq!(standby.fg, Color::Green);
+    assert!(standby.modifier.contains(Modifier::DIM));
+    let active = link(true);
+    assert_eq!(active.fg, Color::Green);
+    assert!(!active.modifier.contains(Modifier::DIM));
+}
+
+#[test]
+fn a_device_not_connected_shows_no_signal() {
+    let mut s = status_of(Protocol::Nuphy);
+    s.slots[0].connected = false;
+    s.device.signal = Some(-85);
+    let rows = screen(&status_box(&s));
+    assert_eq!(
+        inside_box(&rows[CHANNELS_LINK_ROW]),
+        "link      ○ not connected"
+    );
+}
+
+#[test]
+fn a_slot_with_nothing_paired_shows_no_signal() {
+    let mut s = unpaired(Protocol::Nuphy);
+    s.device.signal = Some(-73);
+    let rows = screen(&status_box(&s));
+    assert_eq!(
+        inside_box(&rows[CHANNELS_LINK_ROW]),
+        "link      · not paired"
+    );
+}
+
+#[test]
+fn a_status_box_with_no_reading_shows_only_the_state() {
+    let mut s = status_of(Protocol::Nuphy);
+    s.device.signal = None;
+    let rows = screen(&status_box(&s));
+    assert_eq!(
+        inside_box(&rows[CHANNELS_LINK_ROW]),
+        "link      ● connected"
+    );
+}
+
+#[test]
+fn a_unifying_device_box_names_the_keyboard_in_its_title() {
+    let terminal = status_box(&status_of(Protocol::Unifying));
+    let rows = screen(&terminal);
+    assert!(
+        rows[0].starts_with("┌ SpareDongle 1.2.3 · Unifying ─"),
+        "{}",
+        rows[0]
+    );
+    assert_eq!(
+        inside_box(&rows[2]),
+        "channels  5 8 17 32 35 41 44 62 65 71 74"
+    );
+    let title = &rows[CHANNELS_DEVICE_TITLE_ROW];
+    assert!(
+        title.starts_with("┌ ⌨ keyboard · MX Keys · 85%, charging ─"),
+        "{title}"
+    );
+}
+
+#[test]
+fn the_device_title_marks_a_bolt_device_after_its_name() {
+    let mut s = mouse_status();
+    s.device.pairing = Some(Pairing {
+        secure: true,
+        passkey: true,
+        bolt: true,
+    });
+    let terminal = status_box(&s);
+    let title = &screen(&terminal)[DEVICE_TITLE_ROW];
+    assert!(title.contains(" mouse · MX Master 3S · Bolt "), "{title}");
+    assert_eq!(
+        cell_at(&terminal, DEVICE_TITLE_ROW as u16, "Bolt").fg,
+        BOLT_COLOR
+    );
+}
+
+#[test]
+fn the_device_title_ends_at_the_kind_before_the_keyboard_sent_its_name() {
+    let mut unnamed = status_of(Protocol::Nuphy);
+    unnamed.device.name = None;
+    unnamed.device.battery = None;
+    let rows = screen(&status_box(&unnamed));
+    let title = &rows[CHANNELS_DEVICE_TITLE_ROW];
+    assert!(title.starts_with("┌ ⌨ keyboard ─"), "{title}");
+}
+
+#[test]
+fn an_unpaired_nuphy_dongle_lists_the_fixed_channels_alone() {
+    let mut s = status_of(Protocol::Nuphy);
+    nuphy(&mut s).own = None;
+    s.channel = 16;
+    let terminal = status_box(&s);
+    assert_eq!(
+        inside_box(&screen(&terminal)[2]),
+        "channels  16 22 44 48 58 72 78"
+    );
+}
+
+#[test]
+fn the_channels_row_holds_a_current_channel_the_keyboard_does_not_listen_on() {
+    let mut s = status_of(Protocol::Nuphy);
+    s.channel = 2;
+    let terminal = status_box(&s);
+    assert_eq!(
+        inside_box(&screen(&terminal)[2]),
+        "channels  2 16 22 26 30 34 44 48 58 72 78"
+    );
+    assert_eq!(cell_at(&terminal, 2, "2 ").modifier, Modifier::REVERSED);
+}
+
+fn cell_at(terminal: &Terminal<TestBackend>, row: u16, text: &str) -> ratatui::buffer::Cell {
+    let line = &screen(terminal)[usize::from(row)];
+    let at = line
+        .find(text)
+        .unwrap_or_else(|| panic!("{text} not in {line}"));
+    let col = line[..at].chars().count() as u16;
+    terminal.backend().buffer()[(col, row)].clone()
+}
+
+#[test]
+fn the_channels_row_marks_the_current_channel_and_the_paired_ones() {
+    let terminal = status_box(&status_of(Protocol::Nuphy));
+    assert_eq!(cell_at(&terminal, 2, "26").modifier, Modifier::REVERSED);
+    assert_eq!(cell_at(&terminal, 2, "30").modifier, Modifier::BOLD);
+    assert_eq!(cell_at(&terminal, 2, "16").modifier, Modifier::empty());
+}
+
+#[test]
+fn the_terminal_title_names_the_protocol_and_the_link_state() {
+    assert_eq!(
+        terminal_title(Some(&status_of(Protocol::Nuphy))),
+        "SpareDongle · NuPhy · connected"
+    );
+    assert_eq!(
+        terminal_title(Some(&unpaired(Protocol::Bluetooth))),
+        "SpareDongle · Bluetooth · not paired"
+    );
+    assert_eq!(terminal_title(None), "SpareDongle · disconnected");
+}
+
+#[test]
+fn the_link_state_and_signal_are_colored_by_how_good_they_are() {
+    const LINK: u16 = CHANNELS_LINK_ROW as u16;
+    let terminal = status_box(&status_of(Protocol::Nuphy));
+    assert_eq!(cell_at(&terminal, LINK, "● connected").fg, Color::Green);
+    assert_eq!(cell_at(&terminal, LINK, "-71 dBm").fg, Color::Yellow);
+    let mut weak = status_of(Protocol::Nuphy);
+    weak.device.signal = Some(-80);
+    assert_eq!(cell_at(&status_box(&weak), LINK, "-80 dBm").fg, Color::Red);
+    assert_eq!(cell_at(&terminal, 1, "◉ pairing open").fg, Color::Cyan);
+    let terminal = status_box(&unpaired(Protocol::Unifying));
+    assert_eq!(cell_at(&terminal, LINK, "· not paired").fg, Color::Red);
+}
+
+fn strip_names(protocol: Option<Protocol>) -> String {
+    panel_in(protocol, quiet(), history_min_rows(protocol)).join("\n")
+}
+
+fn every_panel() -> impl Iterator<Item = Option<Protocol>> {
+    [None].into_iter().chain(Protocol::ALL.map(Some))
+}
+
+#[test]
+fn a_panel_leaves_out_the_strips_its_firmware_never_counts() {
+    let nuphy = strip_names(Some(Protocol::Nuphy));
+    for name in ["losses", "gaps", "dropped", "busy"] {
+        assert!(nuphy.contains(name), "{name} missing from {nuphy}");
+    }
+    let unifying = strip_names(Some(Protocol::Unifying));
+    for name in ["dropped", "busy"] {
+        assert!(unifying.contains(name), "{name} missing from {unifying}");
+    }
+    for name in ["losses", "gaps"] {
+        assert!(!unifying.contains(name), "{name} shown in {unifying}");
+    }
+    for shared in [strip_names(Some(Protocol::Bluetooth)), strip_names(None)] {
+        for name in ["dropped", "busy"] {
+            assert!(shared.contains(name), "{name} missing from {shared}");
+        }
+        for name in ["losses", "gaps"] {
+            assert!(!shared.contains(name), "{name} shown in {shared}");
+        }
+    }
+}
+
+#[test]
+fn no_panel_charts_channel_changes() {
+    for protocol in every_panel() {
+        let panel = strip_names(protocol);
+        assert!(!panel.contains("channel"), "channel shown in {panel}");
+    }
+}
+
+#[test]
+fn every_protocol_charts_the_noise_line() {
+    for protocol in every_panel() {
+        let panel = strip_names(protocol);
+        assert!(panel.contains("━ noise peak"), "{panel}");
+    }
+}
+
+#[test]
+fn every_protocol_shows_the_busy_caption_beside_the_busy_strip() {
+    let caption = format!("└ busy: readings at {BUSY_DBM} dBm");
+    for protocol in every_panel() {
+        let panel = strip_names(protocol);
+        assert!(panel.contains(&caption), "{panel}");
+    }
+}

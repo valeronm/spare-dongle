@@ -1,0 +1,826 @@
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use ratatui::{
+    DefaultTerminal, Frame,
+    crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind},
+    layout::{Constraint, Layout},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Paragraph},
+};
+
+mod draw;
+mod history;
+mod modal;
+#[cfg(test)]
+mod tests;
+
+use draw::*;
+use history::*;
+use modal::*;
+
+use crate::device::{self, Device, Lost, Transport};
+use crate::format::{
+    KEYBOARD_PAIRING, LinkHealth, device_at, heard_lines, pairing_how, pairing_picked,
+    passkey_prompt, sentence, slot_health,
+};
+use crate::protocol::{
+    Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, Protocol, ProtocolInfo as _,
+    Status, Step, StoredDevice, Watch, step_channel,
+};
+
+const POLL_EVERY: Duration = Duration::from_secs(1);
+
+#[derive(Clone)]
+enum Key {
+    Ask(Prompt),
+    ChooseProtocol,
+    Pair,
+    Moves,
+    Devices,
+    Info,
+}
+
+/// The key that steps each kind's panel, in the panels' order from left to right.
+const PANEL_KEYS: [(char, DeviceKind, &str); 2] = [
+    ('k', DeviceKind::Keyboard, "keyboard"),
+    ('m', DeviceKind::Mouse, "mouse"),
+];
+
+fn action_keys(protocol: Protocol) -> Vec<(char, &'static str, Key)> {
+    const NOISE: (char, &str, Key) = ('n', "noise", Key::Ask(Prompt::Noise));
+    const MOVES: (char, &str, Key) = ('c', "channels", Key::Moves);
+    const REBOOT: (char, &str, Key) = ('r', "reboot", Key::Ask(Prompt::Action(Action::Reboot)));
+    const BOOTLOADER: (char, &str, Key) = (
+        'b',
+        "bootloader",
+        Key::Ask(Prompt::Action(Action::Bootloader)),
+    );
+    const CLEAR: (char, &str, Key) = ('x', "clear", Key::Ask(Prompt::Action(Action::Clear)));
+    const DEVICES: (char, &str, Key) = ('d', "devices", Key::Devices);
+    const INFO: (char, &str, Key) = ('i', "info", Key::Info);
+    let channels = protocol.has_esb();
+    const PAIR: (char, &str, Key) = ('a', "pair", Key::Pair);
+    const SWITCH: (char, &str, Key) = ('p', "protocol", Key::ChooseProtocol);
+    [
+        channels.then_some(NOISE),
+        channels.then_some(MOVES),
+        Some(PAIR),
+        Some(DEVICES),
+        Some(SWITCH),
+        Some(REBOOT),
+        Some(BOOTLOADER),
+        Some(CLEAR),
+        Some(INFO),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Holds every cause, since the outermost context alone often omits why it failed.
+fn error_text(e: &anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+struct Session<T: Transport> {
+    device: Device<T>,
+    history: History,
+    /// The slot each kind's key stepped its panel to; a kind missing here follows the one the PC
+    /// hears.
+    stepped: Vec<(DeviceKind, u8)>,
+    /// The kind whose panel shows while only one fits.
+    one_kind: DeviceKind,
+    /// The last refresh's error, while the dongle answers but its reply failed.
+    refresh_error: Option<String>,
+    pane: Pane,
+    overlay: Option<Overlay>,
+    message: String,
+    /// Set by esc while the pairing box shows, until the window closes.
+    pairing_hidden: bool,
+    /// The new devices heard while a Bluetooth pairing window is open, for a number to pick.
+    heard: Vec<HeardDevice>,
+}
+
+enum Shown {
+    Overlay,
+    ReplyFailed,
+    Pairing,
+}
+
+/// A box that takes the next key.
+enum Overlay {
+    ChoosingProtocol,
+    Confirming(Prompt),
+    /// Closed by any key.
+    Notice(Modal),
+}
+
+enum Pane {
+    History,
+    Noise(Vec<NoiseChannel>),
+    /// Reread on every poll.
+    Moves(Watch),
+    /// Reread on every poll.
+    Devices(Vec<StoredDevice>),
+}
+
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one Connection lives for the whole run"
+)]
+enum Connection<T: Transport> {
+    /// None until a dongle was lost or could not be opened.
+    Disconnected(Option<String>),
+    Connected(Session<T>),
+}
+
+struct App<T: Transport = device::HidTransport> {
+    serial: Option<String>,
+    connection: Connection<T>,
+    drawn: Drawn,
+}
+
+enum Outcome {
+    Quit,
+    /// Answered after a redraw, since a noise survey blocks for seconds.
+    Answer(Prompt),
+    /// Reads the status before the next draw.
+    Poll,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Drawn {
+    event_rows: usize,
+    /// `None` while the history chart is not on screen.
+    plot_width: Option<usize>,
+    /// Whether a keyboard's or a mouse's panel was left out for want of width.
+    one_panel: bool,
+}
+
+pub fn run(serial: Option<String>) -> Result<()> {
+    use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+    let mut terminal = ratatui::init();
+    // A paste arrives as one paste event, which the loop skips, so pasted text presses no keys.
+    let pasting = ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
+    let mut app: App = App::new(serial);
+    let result = pasting
+        .map_err(anyhow::Error::from)
+        .and_then(|()| app.run(&mut terminal));
+    let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
+    ratatui::restore();
+    result
+}
+
+impl App {
+    fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
+        let mut last_poll: Option<Instant> = None;
+        let mut title = String::new();
+        loop {
+            if last_poll.is_none_or(|t| t.elapsed() >= self.poll_every()) {
+                self.poll();
+                last_poll = Some(Instant::now());
+            }
+            let now = terminal_title(self.connection.status());
+            if now != title {
+                ratatui::crossterm::execute!(
+                    std::io::stdout(),
+                    ratatui::crossterm::terminal::SetTitle(&now)
+                )?;
+                title = now;
+            }
+            terminal.draw(|f| self.draw(f))?;
+            if !event::poll(Duration::from_millis(100))? {
+                continue;
+            }
+            let TermEvent::Key(key) = event::read()? else {
+                continue;
+            };
+            if key.kind != KeyEventKind::Press {
+                continue;
+            }
+            match self.handle(key.code) {
+                Some(Outcome::Quit) => return Ok(()),
+                Some(Outcome::Poll) => last_poll = None,
+                Some(Outcome::Answer(prompt)) => {
+                    terminal.draw(|f| self.draw(f))?;
+                    if let Some(session) = self.session_mut() {
+                        session.answer(prompt);
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
+    fn poll(&mut self) {
+        let status = match self.session_mut() {
+            Some(session) => session.device.status(),
+            None => match device::open(self.serial.as_deref()) {
+                Ok((device, status)) => {
+                    self.connection = Connection::Connected(Session::new(device, status.clone()));
+                    Ok(status)
+                }
+                Err(e) => {
+                    self.disconnect(&e);
+                    return;
+                }
+            },
+        };
+        self.refresh(status);
+    }
+}
+
+/// One kind's panel: the slot it shows and, while its kind has more than one device, its place
+/// among them counted from 1 and their count.
+#[derive(Clone, Copy)]
+struct Panel<'a> {
+    history: &'a SlotHistory,
+    place: Option<(usize, usize)>,
+}
+
+impl<T: Transport> Session<T> {
+    /// The shown slots holding a `kind`, in the order its key steps through them: the one the PC
+    /// hears, then those on standby, then those not connected.
+    fn of_kind(&self, kind: DeviceKind) -> Vec<&SlotHistory> {
+        let status = &self.history.status;
+        let mut slots: Vec<(&SlotHistory, LinkHealth)> = self
+            .history
+            .slots
+            .iter()
+            .filter_map(|h| {
+                let slot = status.slot(h.device.slot)?;
+                (slot.kind == kind).then(|| (h, slot_health(status, slot)))
+            })
+            .collect();
+        slots.sort_by_key(|(_, health)| std::cmp::Reverse(*health));
+        slots.into_iter().map(|(h, _)| h).collect()
+    }
+
+    /// `of_kind`, and the place in it of the slot `kind`'s panel shows: the one its key stepped to
+    /// while that is still shown, and otherwise the first.
+    fn place(&self, kind: DeviceKind) -> (Vec<&SlotHistory>, usize) {
+        let slots = self.of_kind(kind);
+        let stepped = self
+            .stepped
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, slot)| *slot);
+        let at = slots
+            .iter()
+            .position(|h| Some(h.device.slot) == stepped)
+            .unwrap_or(0);
+        (slots, at)
+    }
+
+    fn panel(&self, kind: DeviceKind) -> Option<Panel<'_>> {
+        let (slots, at) = self.place(kind);
+        Some(Panel {
+            history: slots.get(at)?,
+            place: (slots.len() > 1).then_some((at + 1, slots.len())),
+        })
+    }
+
+    /// One panel per kind that has a device, in `PANEL_KEYS` order.
+    fn kind_panels(&self) -> Vec<Panel<'_>> {
+        PANEL_KEYS
+            .iter()
+            .filter_map(|(_, kind, _)| self.panel(*kind))
+            .collect()
+    }
+
+    /// The panels the view draws at `width`, left to right.
+    fn panels(&self, width: u16) -> Vec<Panel<'_>> {
+        let all = self.kind_panels();
+        if all.len() <= panels_fitting(width) {
+            return all;
+        }
+        self.panel(self.one_kind)
+            .or_else(|| all.into_iter().next())
+            .into_iter()
+            .collect()
+    }
+
+    /// Whether `width` leaves out some kind's panel.
+    fn one_panel(&self, width: u16) -> bool {
+        self.kind_panels().len() > panels_fitting(width)
+    }
+
+    /// Whether `kind`'s key has anything to do at `width`.
+    fn steps(&self, kind: DeviceKind, width: u16) -> bool {
+        let count = self.of_kind(kind).len();
+        count > 1 || (count == 1 && self.one_panel(width))
+    }
+
+    /// Brings `kind`'s panel into view while only one panel fits, and otherwise steps it to the
+    /// next of `of_kind`, following the one the PC hears again once it wraps.
+    fn step_panel(&mut self, kind: DeviceKind, one_panel: bool) {
+        if one_panel && self.one_kind != kind {
+            self.one_kind = kind;
+            return;
+        }
+        let (slots, at) = self.place(kind);
+        let next = slots.get(at + 1).map(|h| h.device.slot);
+        self.stepped.retain(|(k, _)| *k != kind);
+        self.stepped.extend(next.map(|slot| (kind, slot)));
+    }
+
+    fn new(device: Device<T>, status: Status) -> Self {
+        Session {
+            device,
+            history: History::new(status),
+            stepped: Vec::new(),
+            one_kind: DeviceKind::Keyboard,
+            refresh_error: None,
+            pane: Pane::History,
+            overlay: None,
+            message: String::new(),
+            pairing_hidden: false,
+            heard: Vec::new(),
+        }
+    }
+
+    fn protocol(&self) -> Protocol {
+        self.history.status.protocol()
+    }
+
+    fn handle(&mut self, key: KeyCode, drawn: Drawn) -> Option<Outcome> {
+        self.message.clear();
+        match self.overlay.take() {
+            Some(Overlay::ChoosingProtocol) => {
+                self.overlay =
+                    chosen(self.protocol(), key).map(|to| Overlay::Confirming(Prompt::Switch(to)));
+                return None;
+            }
+            Some(Overlay::Confirming(prompt)) => {
+                return (key == KeyCode::Char('y')).then(|| {
+                    self.message = "working…".into();
+                    Outcome::Answer(prompt)
+                });
+            }
+            Some(Overlay::Notice(_)) => return None,
+            None => {}
+        }
+        if key == KeyCode::Esc && matches!(self.shown(), Some(Shown::Pairing)) {
+            self.pairing_hidden = true;
+            return None;
+        }
+        if matches!(self.shown(), Some(Shown::Pairing))
+            && let KeyCode::Char(c) = key
+            && let Some(place) = c.to_digit(10)
+            && let Some(device) = device_at(&self.heard, place as usize).cloned()
+        {
+            return self.pick(device);
+        }
+        let rows = drawn.event_rows;
+        let history = &mut self.history;
+        match key {
+            KeyCode::Char('q') => return Some(Outcome::Quit),
+            KeyCode::Char('[') => self.step(Step::Down),
+            KeyCode::Char(']') => self.step(Step::Up),
+            KeyCode::Char(c) if let Some((_, kind, _)) = PANEL_KEYS.iter().find(|p| p.0 == c) => {
+                self.step_panel(*kind, drawn.one_panel);
+            }
+            KeyCode::Char(c)
+                if let Pane::Devices(devices) = &self.pane
+                    && let Some(place) = c.to_digit(10)
+                    && let Some(device) = device_at(devices, place as usize) =>
+            {
+                self.overlay = Some(Overlay::Confirming(Prompt::Forget(device.clone())));
+            }
+            KeyCode::Char(c) => match self.key(c) {
+                Some(Key::Ask(prompt)) => self.overlay = Some(Overlay::Confirming(prompt)),
+                Some(Key::ChooseProtocol) => self.overlay = Some(Overlay::ChoosingProtocol),
+                Some(Key::Pair) => return self.pair(),
+                Some(Key::Moves) => self.show_moves(),
+                Some(Key::Devices) => self.show_devices(),
+                Some(Key::Info) => {
+                    self.overlay = Some(Overlay::Notice(info_modal(&self.history.status)));
+                }
+                None => {}
+            },
+            KeyCode::Esc => self.pane = Pane::History,
+            KeyCode::Left if let Some(width) = drawn.plot_width => history.scroll_older(width),
+            KeyCode::Right if let Some(width) = drawn.plot_width => history.scroll_newer(width),
+            KeyCode::Up => history.scroll_events(EventsMove::Newer(1), rows),
+            KeyCode::Down => history.scroll_events(EventsMove::Older(1), rows),
+            KeyCode::PageUp => history.scroll_events(EventsMove::Newer(rows), rows),
+            KeyCode::PageDown => history.scroll_events(EventsMove::Older(rows), rows),
+            KeyCode::Home => history.scroll_events(EventsMove::Newest, rows),
+            KeyCode::End => history.scroll_events(EventsMove::Oldest, rows),
+            _ => {}
+        }
+        None
+    }
+
+    fn key(&self, c: char) -> Option<Key> {
+        action_keys(self.protocol())
+            .into_iter()
+            .find(|(k, _, _)| *k == c)
+            .map(|(_, _, key)| key)
+    }
+
+    fn show_devices(&mut self) {
+        match self.device.devices() {
+            Ok(devices) => self.pane = Pane::Devices(devices),
+            Err(e) => self.fail(&e),
+        }
+    }
+
+    fn show_moves(&mut self) {
+        match self.device.watch() {
+            Ok(w) => self.pane = Pane::Moves(w),
+            Err(e) => self.fail(&e),
+        }
+    }
+
+    fn pair(&mut self) -> Option<Outcome> {
+        match self.device.pair() {
+            Ok(()) => {
+                self.pairing_hidden = false;
+                Some(Outcome::Poll)
+            }
+            Err(e) => {
+                self.fail(&e);
+                None
+            }
+        }
+    }
+
+    fn step(&mut self, step: Step) {
+        let status = &mut self.history.status;
+        let Some(to) = step_channel(&status.keyboard_channels(), status.channel, step) else {
+            return;
+        };
+        match crate::cli::move_link(&mut self.device, status, to) {
+            Ok(line) => {
+                status.channel = to;
+                self.message = line;
+            }
+            Err(e) => self.fail(&e),
+        }
+    }
+
+    fn fail(&mut self, e: &anyhow::Error) {
+        self.message.clear();
+        self.overlay = Some(Overlay::Notice(Modal::trouble(
+            "Failed",
+            &error_text(e),
+            Some("any key closes"),
+        )));
+    }
+
+    /// Returns the error that lost the dongle.
+    fn refresh(&mut self, status: Result<Status>) -> Result<()> {
+        let refreshed = status
+            .and_then(|s| self.history.refresh(&mut self.device, s))
+            .and_then(|()| self.reread_pane())
+            .and_then(|()| self.reread_heard());
+        match refreshed {
+            Ok(()) => self.refresh_error = None,
+            Err(e) if e.is::<Lost>() => return Err(e),
+            Err(e) => self.refresh_error = Some(error_text(&e)),
+        }
+        if !self.history.status.pairing_window.is_open() {
+            self.pairing_hidden = false;
+        }
+        Ok(())
+    }
+
+    fn reread_heard(&mut self) -> Result<()> {
+        self.heard = if self.history.status.pairing_window == PairingWindow::Picking {
+            self.device.heard()?
+        } else {
+            Vec::new()
+        };
+        Ok(())
+    }
+
+    fn pick(&mut self, device: HeardDevice) -> Option<Outcome> {
+        match self.device.pair_with(&device) {
+            Ok(()) => {
+                self.heard.clear();
+                Some(Outcome::Poll)
+            }
+            Err(e) => {
+                self.fail(&e);
+                None
+            }
+        }
+    }
+
+    fn reread_pane(&mut self) -> Result<()> {
+        match &mut self.pane {
+            Pane::Moves(w) => *w = self.device.watch()?,
+            Pane::Devices(devices) => *devices = self.device.devices()?,
+            Pane::History | Pane::Noise(_) => {}
+        }
+        Ok(())
+    }
+
+    fn answer(&mut self, prompt: Prompt) {
+        let result = match prompt {
+            Prompt::Noise => self.device.noise().map(|n| {
+                self.pane = Pane::Noise(n);
+                "done".to_string()
+            }),
+            Prompt::Action(c) => self.device.action(c).map(|()| "done".to_string()),
+            Prompt::Forget(stored) => self
+                .device
+                .forget(&stored)
+                .map(|()| "forgotten".to_string()),
+            Prompt::Switch(to) => self.device.protocol(Some(to)).map(|(_, rebooting)| {
+                if rebooting {
+                    format!("switching to {}; the dongle reboots", to.name())
+                } else {
+                    format!("the dongle already runs {}", to.name())
+                }
+            }),
+        };
+        match result {
+            Ok(line) => self.message = line,
+            Err(e) => self.fail(&e),
+        }
+    }
+
+    /// An overlay covers a failed reply, which covers the pairing box; the overlay takes keys first.
+    fn shown(&self) -> Option<Shown> {
+        if self.overlay.is_some() {
+            Some(Shown::Overlay)
+        } else if self.refresh_error.is_some() {
+            Some(Shown::ReplyFailed)
+        } else if self.history.status.pairing_window.is_open() && !self.pairing_hidden {
+            Some(Shown::Pairing)
+        } else {
+            None
+        }
+    }
+
+    fn modal(&self) -> Option<Modal> {
+        match self.shown()? {
+            Shown::Overlay => self.overlay_modal(),
+            Shown::ReplyFailed => self
+                .refresh_error
+                .as_ref()
+                .map(|e| Modal::trouble("Reply failed", e, None)),
+            Shown::Pairing => self.pairing_modal(),
+        }
+    }
+
+    fn pairing_modal(&self) -> Option<Modal> {
+        let mut keys = Vec::new();
+        let (title, body) = match &self.history.status.pairing_window {
+            PairingWindow::Closed => return None,
+            PairingWindow::Pairing => ("Pairing", vec![paragraph(&sentence(KEYBOARD_PAIRING))]),
+            PairingWindow::Open | PairingWindow::Picking => {
+                let how = paragraph(&sentence(pairing_how(self.protocol())));
+                let lines = heard_lines(&self.heard)
+                    .into_iter()
+                    .map(|line| vec![toned_line(line)]);
+                if !self.heard.is_empty() {
+                    keys.push((format!("1-{}", self.heard.len()), "pick".to_string()));
+                }
+                ("Pairing open", std::iter::once(how).chain(lines).collect())
+            }
+            PairingWindow::Picked { name } => (
+                "Pairing open",
+                vec![paragraph(&sentence(&pairing_picked(name.as_deref())))],
+            ),
+            PairingWindow::PasskeyAwaited(a) => {
+                let prompt = passkey_prompt(a);
+                let entered = usize::from(a.entered);
+                let next = BOLD.add_modifier(Modifier::REVERSED);
+                let style = |i: usize| {
+                    if !a.clicked || i > entered {
+                        BOLD
+                    } else if i < entered {
+                        Style::new().add_modifier(Modifier::DIM)
+                    } else {
+                        next
+                    }
+                };
+                let close = prompt.close.map(|c| {
+                    if a.clicks_done() {
+                        Span::styled(c, next)
+                    } else {
+                        Span::raw(c)
+                    }
+                });
+                let body = words(&sentence(prompt.verb))
+                    .into_iter()
+                    .chain(
+                        prompt
+                            .entries
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, e)| Span::styled(e, style(i))),
+                    )
+                    .chain(words(&prompt.after))
+                    .chain(close)
+                    .map(Line::from)
+                    .collect();
+                ("Passkey", vec![body])
+            }
+        };
+        Some(Modal {
+            title,
+            body,
+            keys,
+            note: Some("esc hides"),
+            color: Color::Yellow,
+        })
+    }
+
+    fn overlay_modal(&self) -> Option<Modal> {
+        Some(match self.overlay.as_ref()? {
+            Overlay::ChoosingProtocol => protocol_choice(self.protocol()),
+            Overlay::Confirming(p) => Modal::question(
+                "Confirm",
+                &p.question(self.protocol()),
+                vec![("y".into(), "yes".into())],
+            ),
+            Overlay::Notice(m) => m.clone(),
+        })
+    }
+
+    fn help(&self, width: usize) -> Vec<Line<'static>> {
+        if !self.message.is_empty() {
+            return flow(words(&self.message), " ", width);
+        }
+        let mut hints: Vec<(String, &str)> = action_keys(self.protocol())
+            .into_iter()
+            .map(|(key, label, _)| (key.to_string(), label))
+            .collect();
+        let width_cells = u16::try_from(width).unwrap_or(u16::MAX);
+        for (key, kind, does) in PANEL_KEYS {
+            if self.steps(kind, width_cells) {
+                hints.push((key.into(), does));
+            }
+        }
+        if self.protocol().has_esb() {
+            hints.push(("[/]".into(), "channel"));
+        }
+        hints.extend(
+            [
+                ("←/→", "history"),
+                ("↑/↓", "events"),
+                ("esc", "back"),
+                ("q", "quit"),
+            ]
+            .map(|(key, does)| (key.to_string(), does)),
+        );
+        let hints = hints
+            .into_iter()
+            .map(|(key, does)| key_hint(key, does, HINT_COLOR));
+        flow(hints, "  ", width)
+    }
+}
+
+impl<T: Transport> App<T> {
+    fn new(serial: Option<String>) -> Self {
+        App {
+            serial,
+            connection: Connection::Disconnected(None),
+            drawn: Drawn::default(),
+        }
+    }
+
+    fn poll_every(&self) -> Duration {
+        let Connection::Connected(session) = &self.connection else {
+            return POLL_EVERY;
+        };
+        match session.history.status.pairing_window {
+            PairingWindow::PasskeyAwaited(_)
+            | PairingWindow::Picking
+            | PairingWindow::Picked { .. } => crate::cli::PAIRING_POLL,
+            PairingWindow::Closed | PairingWindow::Open | PairingWindow::Pairing => POLL_EVERY,
+        }
+    }
+
+    fn session_mut(&mut self) -> Option<&mut Session<T>> {
+        match &mut self.connection {
+            Connection::Connected(session) => Some(session),
+            Connection::Disconnected(_) => None,
+        }
+    }
+
+    fn handle(&mut self, key: KeyCode) -> Option<Outcome> {
+        let drawn = self.drawn;
+        match self.session_mut() {
+            Some(session) => session.handle(key, drawn),
+            None => (key == KeyCode::Char('q')).then_some(Outcome::Quit),
+        }
+    }
+
+    fn refresh(&mut self, status: Result<Status>) {
+        if let Some(session) = self.session_mut()
+            && let Err(e) = session.refresh(status)
+        {
+            self.disconnect(&e);
+        }
+    }
+
+    fn disconnect(&mut self, reason: &anyhow::Error) {
+        self.connection = Connection::Disconnected(Some(error_text(reason)));
+    }
+
+    fn draw(&mut self, f: &mut Frame) {
+        let width = f.area().width;
+        let (session, help) = self.connection.view(usize::from(width));
+        let history = session.map(|s| &s.history);
+        let status = self.connection.status();
+        let protocol = status.map(Status::protocol);
+        let dongle_rows = dongle_lines(status);
+        let [dongle, top, middle, bottom, footer] = Layout::vertical([
+            Constraint::Length(dongle_rows.len() as u16 + 2),
+            Constraint::Length(device_rows(protocol) + 2),
+            Constraint::Min(history_min_rows(protocol)),
+            Constraint::Max(EVENT_ROWS as u16 + 2),
+            Constraint::Length(help.len() as u16),
+        ])
+        .areas(f.area());
+        let mut panels: Vec<Option<Panel>> = session
+            .map_or(Vec::new(), |s| s.panels(width))
+            .into_iter()
+            .map(Some)
+            .collect();
+        if panels.is_empty() {
+            panels.push(None);
+        }
+        let one_panel = session.is_some_and(|s| s.one_panel(width));
+        f.render_widget(
+            Paragraph::new(dongle_rows)
+                .block(Block::bordered().title(padded(dongle_title(status)))),
+            dongle,
+        );
+        let columns = Layout::horizontal(vec![Constraint::Fill(1); panels.len()]);
+        for (area, panel) in columns.split(top).iter().zip(&panels) {
+            let device = panel.map(|p| &p.history.device);
+            let mut block = Block::bordered();
+            if let Some((s, d)) = status.zip(device) {
+                let place = panel.and_then(|p| p.place);
+                block = block.title(padded(device_title(s, d, place)));
+            }
+            f.render_widget(
+                Paragraph::new(slot_lines(status, device)).block(block),
+                *area,
+            );
+        }
+        let plot_width = match session.map(|s| (&s.pane, &s.history)) {
+            Some((Pane::Noise(noise), history)) => {
+                draw_noise(f, middle, noise, &history.status);
+                None
+            }
+            Some((Pane::Moves(watch), history)) => {
+                draw_moves(f, middle, watch, &history.status);
+                None
+            }
+            Some((Pane::Devices(devices), history)) => {
+                draw_devices(f, middle, devices, &history.status);
+                None
+            }
+            Some((Pane::History, _)) | None => columns
+                .split(middle)
+                .iter()
+                .zip(&panels)
+                .map(|(area, panel)| draw_history(f, *area, history, panel.map(|p| p.history)))
+                .min(),
+        };
+        let event_rows = draw_events(f, bottom, history);
+        f.render_widget(Paragraph::new(help), footer);
+        if let Some(modal) = self.connection.modal() {
+            draw_modal(f, modal);
+        }
+        self.drawn = Drawn {
+            event_rows,
+            plot_width,
+            one_panel,
+        };
+    }
+}
+
+impl<T: Transport> Connection<T> {
+    fn status(&self) -> Option<&Status> {
+        match self {
+            Connection::Connected(session) => Some(&session.history.status),
+            Connection::Disconnected(_) => None,
+        }
+    }
+
+    fn view(&self, width: usize) -> (Option<&Session<T>>, Vec<Line<'static>>) {
+        match self {
+            Connection::Connected(session) => (Some(session), session.help(width)),
+            Connection::Disconnected(_) => (None, vec![key_hint("q".into(), "quit", HINT_COLOR)]),
+        }
+    }
+
+    fn modal(&self) -> Option<Modal> {
+        match self {
+            Connection::Connected(session) => session.modal(),
+            Connection::Disconnected(why) => why
+                .as_deref()
+                .map(|why| Modal::trouble("Disconnected", why, None)),
+        }
+    }
+}
