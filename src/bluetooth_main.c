@@ -20,15 +20,6 @@
 #define HIDPP_DEVICE_INDEX 0xff
 #define HIDPP_RETRY_MS 1000
 
-static int no_home(void)
-{
-	return CHANMOVE_NO_HOME;
-}
-
-static void nothing(void)
-{
-}
-
 static uint8_t map_bytes[BLE_MAP_MAX];
 static struct hidmap maps[DEVICE_SLOTS];
 static struct btpolicy policy;
@@ -140,21 +131,6 @@ static void fill_status(struct diag_status *st, uint8_t slot)
 	}
 }
 
-static size_t no_candidates(const uint8_t **channels)
-{
-	static const uint8_t none[1];
-
-	*channels = none;
-	return 0;
-}
-
-static enum chanmove_result no_move(uint8_t channel, uint8_t *from)
-{
-	ARG_UNUSED(channel);
-	*from = 0;
-	return CHANMOVE_NOT_MOVABLE;
-}
-
 /* Losing its link is the only notice of a suspend some keyboards act on. */
 static void host_suspended(bool suspended)
 {
@@ -175,16 +151,10 @@ static bool pairing(void)
 }
 
 static const struct core_loop loop = {
-	.home = no_home,
 	.take_noise = ble_take_noise,
-	.radio_resumed = nothing,
 	.slot_count = DEVICE_SLOTS,
 	.slots = slots,
 	.fill_status = fill_status,
-	.movable = no_home,
-	.candidates = no_candidates,
-	.replies_dropped = nothing,
-	.move = no_move,
 	.host_suspended = host_suspended,
 	.pairing = pairing,
 };

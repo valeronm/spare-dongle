@@ -16,8 +16,8 @@
 /* Must outlast one radio_survey call, which blocks for about 1.5 s. */
 #define WATCHDOG_TIMEOUT_MS 3000
 
-const uint8_t core_firmware_version[3] = {FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR,
-					  FIRMWARE_VERSION_PATCH};
+static const uint8_t core_firmware_version[3] = {FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR,
+						 FIRMWARE_VERSION_PATCH};
 
 K_MSGQ_DEFINE(rx_queue, sizeof(struct rx_item), 64, 4);
 static K_MUTEX_DEFINE(reports_lock);
@@ -78,7 +78,7 @@ void core_watchdog_feed(void)
 	}
 }
 
-void core_on_radio_rx(const uint8_t *data, size_t len, uint8_t pipe, int8_t rssi)
+static void on_radio_rx(const uint8_t *data, size_t len, uint8_t pipe, int8_t rssi)
 {
 	struct rx_item item = {.received_us = clock_now_us(), .len = len, .pipe = pipe, .rssi = rssi};
 
@@ -92,7 +92,7 @@ void core_start_radio(const struct radio_config *rc)
 {
 	int err;
 
-	while ((err = radio_start(rc, core_on_radio_rx)) != 0) {
+	while ((err = radio_start(rc, on_radio_rx)) != 0) {
 		radio_failed = true;
 		core_show_state();
 		printk("radio start failed: %d\n", err);
@@ -169,17 +169,12 @@ void core_release_device(enum device_kind kind, bool holds_consumer)
 	unlock_reports(changed);
 }
 
-uint32_t core_usb_retries(void)
-{
-	return (uint32_t)atomic_get(&usb_retries);
-}
-
 static struct history_totals totals(void)
 {
 	struct history_totals t = {
 		.invalid = counts[CORE_INVALID],
 		.dropped = core_rx_dropped(),
-		.usb_retries = core_usb_retries(),
+		.usb_retries = (uint32_t)atomic_get(&usb_retries),
 	};
 
 	memcpy(t.packets, packets, sizeof(t.packets));
@@ -212,7 +207,7 @@ bool core_take_radio_noise(struct noise_tally *t, int *home)
 {
 	uint8_t channel = radio_noise_take(t);
 
-	*home = loop->home();
+	*home = loop->home ? loop->home() : CHANMOVE_NO_HOME;
 	if (*home != channel) {
 		*home = CHANMOVE_NO_HOME;
 	}
@@ -271,21 +266,11 @@ void core_log_pairing_opened(void)
 	core_log(DEVICE_NO_SLOT, (struct diag_detail){.tag = DIAG_DETAIL_PAIRING_OPENED});
 }
 
-bool core_forget_matches(const struct diag_request *req, const struct diag_device *listed,
-			 bool paired)
-{
-	if (!paired || memcmp(req->data, listed->addr, sizeof(listed->addr)) != 0) {
-		diag_reply_error(req, DIAG_ERROR_NO_SUCH_DEVICE, 0);
-		return false;
-	}
-	return true;
-}
-
 #define SAME_ADDR(body) (offsetof(struct diag_detail, body.addr) == \
 			 offsetof(struct diag_detail, BT_CONNECTED.addr))
 BUILD_ASSERT(SAME_ADDR(BT_PAIRED) && SAME_ADDR(BT_BOND_LOST) && SAME_ADDR(BT_FORGOTTEN) &&
-	     SAME_ADDR(BT_PASSKEY_AWAITED) && SAME_ADDR(KEYBOARD_FORGOTTEN) &&
-	     SAME_ADDR(UNIFYING_ACTIVE));
+	     SAME_ADDR(BT_NOT_FORGOTTEN) && SAME_ADDR(BT_PASSKEY_AWAITED) &&
+	     SAME_ADDR(BT_ACTIVE) && SAME_ADDR(KEYBOARD_FORGOTTEN) && SAME_ADDR(UNIFYING_ACTIVE));
 BUILD_ASSERT(DIAG_ADDR_LEN == 1 + DIAG_EVENT_ADDR_LEN);
 
 void core_log_address(uint8_t slot, struct diag_detail d, const uint8_t addr[DIAG_ADDR_LEN])
@@ -346,9 +331,9 @@ static void scan(void)
 		return;
 	}
 	last_scan_ms = now;
-	n = loop->candidates(&channels);
+	n = loop->candidates ? loop->candidates(&channels) : 0;
 	chanwatch_set_channels(&watch, channels, n, (uint64_t)now);
-	home = loop->movable();
+	home = loop->movable ? loop->movable() : CHANMOVE_NO_HOME;
 	if (home == CHANMOVE_NO_HOME || watch.count == 0) {
 		return;
 	}
@@ -357,7 +342,9 @@ static void scan(void)
 	if (radio_sample(watch.channels, watch.count, dbm) != 0) {
 		return;
 	}
-	loop->replies_dropped();
+	if (loop->replies_dropped) {
+		loop->replies_dropped();
+	}
 	chanwatch_round(&watch, dbm, (uint8_t)home, (uint64_t)now);
 	chanwatch_decide(&watch, (uint8_t)home, threshold_bucket(), (uint64_t)now);
 }
@@ -375,7 +362,12 @@ static bool keys_held(void)
 static enum diag_error apply_move(uint8_t to, uint8_t reason, const struct chanwatch_move *m,
 				  uint8_t *from)
 {
-	enum chanmove_result result = loop->move(to, from);
+	enum chanmove_result result;
+
+	if (!loop->move) {
+		return DIAG_ERROR_NOT_MOVABLE;
+	}
+	result = loop->move(to, from);
 
 	if (result == CHANMOVE_NOT_A_CHANNEL) {
 		return DIAG_ERROR_BAD_CHANNELS;
@@ -447,7 +439,9 @@ void core_poll(void)
 							     : DIAG_DETAIL_USB_RESUME});
 		}
 		usb_was_suspended = suspended;
-		loop->host_suspended(suspended);
+		if (loop->host_suspended) {
+			loop->host_suspended(suspended);
+		}
 	}
 	take_noise();
 	scan();
@@ -466,7 +460,7 @@ int core_set_channel(uint8_t channel)
 	}
 	take_noise();
 	err = radio_set_channel(channel);
-	if (err == 0) {
+	if (err == 0 && loop->replies_dropped) {
 		loop->replies_dropped();
 	}
 	return err;
@@ -482,7 +476,9 @@ int core_listen(uint8_t pipes)
 	take_noise();
 	err = radio_listen(pipes);
 	/* radio_listen drops the queued replies before the step that can fail. */
-	loop->replies_dropped();
+	if (loop->replies_dropped) {
+		loop->replies_dropped();
+	}
 	return err;
 }
 
@@ -501,10 +497,12 @@ const struct chan_survey *core_survey(void)
 	take_noise();
 	core_watchdog_feed();
 	err = radio_survey(&survey);
-	if (err == 0) {
+	if (err == 0 && loop->replies_dropped) {
 		loop->replies_dropped();
 	}
-	loop->radio_resumed();
+	if (loop->radio_resumed) {
+		loop->radio_resumed();
+	}
 	return err == 0 ? &survey : NULL;
 }
 
@@ -585,12 +583,13 @@ static void serve_noise(const struct diag_request *req, uint8_t *payload)
 
 static void serve_watch(const struct diag_request *req, uint8_t *payload)
 {
-	int home = loop->home();
+	int home = loop->home ? loop->home() : CHANMOVE_NO_HOME;
+	int movable = loop->movable ? loop->movable() : CHANMOVE_NO_HOME;
 	uint8_t threshold = threshold_bucket();
 	const struct diag_watch_head head = {
 		.home = home == CHANMOVE_NO_HOME ? 0 : (uint8_t)home,
 		.threshold = threshold,
-		.paused = loop->movable() == CHANMOVE_NO_HOME,
+		.paused = movable == CHANMOVE_NO_HOME,
 		.hold_left_ms = chanwatch_hold_left(&watch, (uint64_t)k_uptime_get()),
 	};
 	size_t n = chanwatch_report(&watch, threshold, page.watch);

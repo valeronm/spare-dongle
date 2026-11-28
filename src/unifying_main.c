@@ -347,18 +347,15 @@ static void send_devices(const struct diag_request *req, uint64_t now)
 	core_reply_devices(req, devices, n);
 }
 
-static void forget_keyboard(const struct diag_request *req, uint64_t now)
+static void forget_keyboard(const struct diag_request *req)
 {
-	struct diag_device device = {0};
 	struct unifying_out out;
 	uint8_t place = unifying_find_place(&session.pairing, req->data);
 	int radio_err = 0;
 	int listen_err;
 
-	if (place != UNIFYING_NO_PLACE) {
-		listed(&device, place, now);
-	}
-	if (!core_forget_matches(req, &device, place != UNIFYING_NO_PLACE)) {
+	if (place == UNIFYING_NO_PLACE) {
+		diag_reply_error(req, DIAG_ERROR_NO_SUCH_DEVICE, 0);
 		return;
 	}
 	if (store_delete_unifying(place) != 0) {
@@ -386,7 +383,7 @@ static void serve_diag(const struct diag_request *req, uint64_t now)
 		send_devices(req, now);
 		break;
 	case DIAG_COMMAND_FORGET:
-		forget_keyboard(req, now);
+		forget_keyboard(req);
 		break;
 	case DIAG_COMMAND_PAIR:
 		if (!unifying_session_open_pairing(&session, now)) {
@@ -403,11 +400,6 @@ static void serve_diag(const struct diag_request *req, uint64_t now)
 	}
 }
 
-static void ignore_host(bool suspended)
-{
-	ARG_UNUSED(suspended);
-}
-
 static const struct core_loop loop = {
 	.home = home,
 	.take_noise = core_take_radio_noise,
@@ -419,7 +411,6 @@ static const struct core_loop loop = {
 	.candidates = unifying_session_channels,
 	.replies_dropped = replies_dropped,
 	.move = move_on_request,
-	.host_suspended = ignore_host,
 	.pairing = pairing,
 };
 

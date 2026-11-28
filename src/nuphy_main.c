@@ -297,7 +297,9 @@ static void forget_keyboard(const struct diag_request *req)
 	struct diag_device keyboard;
 	struct link_out out = {0};
 
-	if (!core_forget_matches(req, &keyboard, listed_keyboard(&keyboard))) {
+	if (!listed_keyboard(&keyboard) ||
+	    memcmp(req->data, keyboard.addr, sizeof(keyboard.addr)) != 0) {
+		diag_reply_error(req, DIAG_ERROR_NO_SUCH_DEVICE, 0);
 		return;
 	}
 	if (store_delete_nuphy() != 0) {

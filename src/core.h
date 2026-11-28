@@ -19,14 +19,15 @@ enum core_counter {
 	CORE_COUNTERS,
 };
 
-/* What the core asks of the running protocol loop. */
+/* What the core asks of the running protocol loop. Optional and ESB-only hooks may be NULL. */
 struct core_loop {
-	/* The channel the channel watch follows, or CHANMOVE_NO_HOME. */
+	/* ESB-only: the channel the channel watch follows, or CHANMOVE_NO_HOME. */
 	int (*home)(void);
 	/* Takes the noise read since the last call and returns whether it counts toward the
 	 * minute; *home is the home channel it was read on, or CHANMOVE_NO_HOME. */
 	bool (*take_noise)(struct noise_tally *t, int *home);
-	/* Runs after each survey, which keeps the receiver off and releases the host's keys. */
+	/* ESB-only: runs after each survey, which keeps the receiver off and releases the host's
+	 * keys. */
 	void (*radio_resumed)(void);
 	/* At most DEVICE_SLOTS. */
 	uint8_t slot_count;
@@ -34,17 +35,18 @@ struct core_loop {
 	void (*slots)(struct diag_slot *out);
 	/* Fills the protocol's link-wide fields and the slot's signal, last packet and name. */
 	void (*fill_status)(struct diag_status *st, uint8_t slot);
-	/* The home channel while a noise move is allowed, or CHANMOVE_NO_HOME. */
+	/* ESB-only: the home channel while a noise move is allowed, or CHANMOVE_NO_HOME. */
 	int (*movable)(void);
-	/* Points *channels at the channels a noise move may go to and returns how many; a change
-	 * in them drops the noise heard so far. */
+	/* ESB-only: points *channels at the channels a noise move may go to and returns how many;
+	 * a change in them drops the noise heard so far. */
 	size_t (*candidates)(const uint8_t **channels);
-	/* Runs after each channel change, change of pipes, scan round or survey, which drops the
-	 * replies queued on the radio. */
+	/* ESB-only: runs after each channel change, change of pipes, scan round or survey, which
+	 * drops the replies queued on the radio. */
 	void (*replies_dropped)(void);
-	/* Moves the protocol state for a requested or noise move; *from is the channel before it. */
+	/* ESB-only: moves the protocol state for a requested or noise move; *from is the channel
+	 * before it. */
 	enum chanmove_result (*move)(uint8_t channel, uint8_t *from);
-	/* Runs on each change of the USB suspend state, which starts as awake. */
+	/* Optional: runs on each change of the USB suspend state, which starts as awake. */
 	void (*host_suspended)(bool suspended);
 	/* Whether pairing is open or an attempt is in progress. */
 	bool (*pairing)(void);
@@ -58,12 +60,9 @@ struct rx_item {
 	uint8_t data[RADIO_MAX_PAYLOAD];
 };
 
-extern const uint8_t core_firmware_version[3];
-
 /* Starts USB, the report senders and the watchdog for the protocol this boot runs. */
 void core_start(enum protocol active, const struct bootinfo *boot);
 uint32_t core_reset_cause(void);
-void core_on_radio_rx(const uint8_t *data, size_t len, uint8_t pipe, int8_t rssi);
 /* Blocks until the radio starts, retrying each second. */
 void core_start_radio(const struct radio_config *rc);
 bool core_take_rx(struct rx_item *out, k_timeout_t wait);
@@ -78,7 +77,6 @@ void core_release_keys(void);
 /* Releases what the host sees of this device kind's reports without waking it or counting as
  * input. */
 void core_release_device(enum device_kind kind, bool holds_consumer);
-uint32_t core_usb_retries(void);
 /* Returns true once after each host LED change; *leds always receives the current LEDs. */
 bool core_take_leds(uint8_t *leds);
 void core_watchdog_feed(void);
@@ -103,10 +101,6 @@ void core_log(uint8_t slot, struct diag_detail d);
 /* Logs d, a detail with an addr field, about the device whose list address is addr. */
 void core_log_address(uint8_t slot, struct diag_detail d, const uint8_t addr[DIAG_ADDR_LEN]);
 void core_log_pairing_opened(void);
-/* Replies that there is no such device, and returns false, unless paired and the request names
- * listed. */
-bool core_forget_matches(const struct diag_request *req, const struct diag_device *listed,
-			 bool paired);
 /* Logs the forget of the keyboard req names, then replies, with error unless it is 0; the caller
  * releases held keys. */
 void core_keyboard_forgotten(const struct diag_request *req, enum diag_error error);
