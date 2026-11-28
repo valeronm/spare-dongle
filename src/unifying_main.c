@@ -140,7 +140,7 @@ static void log_hidpp_event(const struct hidpp_event *e)
 	}
 }
 
-static void apply_frame(const struct unifying_out *out, const struct rx_item *item)
+static void apply_frame(const struct unifying_frame_out *out, const struct rx_item *item)
 {
 	if (out->invalid) {
 		core_count(CORE_INVALID);
@@ -197,7 +197,7 @@ static void apply_frame(const struct unifying_out *out, const struct rx_item *it
 	log_hidpp_event(&out->hidpp_event);
 }
 
-static void apply_tick(const struct unifying_out *out)
+static void apply_tick(const struct unifying_tick_out *out)
 {
 	uint8_t pipe;
 
@@ -349,7 +349,7 @@ static void send_devices(const struct diag_request *req, uint64_t now)
 
 static void forget_keyboard(const struct diag_request *req)
 {
-	struct unifying_out out;
+	struct unifying_forget_out out;
 	uint8_t place = unifying_find_place(&session.pairing, req->data);
 	int radio_err = 0;
 	int listen_err;
@@ -442,7 +442,8 @@ FUNC_NORETURN void unifying_run(int store_err)
 	print_hex("unifying receiver, base address", receiver.base, sizeof(receiver.base));
 
 	for (;;) {
-		struct unifying_out out;
+		struct unifying_frame_out frame_out;
+		struct unifying_tick_out tick_out;
 		struct diag_request req;
 		struct rx_item item;
 		uint32_t dropped;
@@ -452,14 +453,14 @@ FUNC_NORETURN void unifying_run(int store_err)
 		uint64_t now = (uint64_t)k_uptime_get();
 
 		if (got && unifying_session_frame(&session, item.pipe, item.data, item.len, item.rssi,
-						  now, next_nonce, aes_ecb, &out)) {
-			apply_frame(&out, &item);
+						  now, next_nonce, aes_ecb, &frame_out)) {
+			apply_frame(&frame_out, &item);
 		}
 		changed = core_take_leds(&leds);
 		core_poll();
 		unifying_session_tick(&session, now, changed, leds, radio_replies_taken(),
-				      &out);
-		apply_tick(&out);
+				      &tick_out);
+		apply_tick(&tick_out);
 		while (core_take_request(&req)) {
 			serve_diag(&req, now);
 		}

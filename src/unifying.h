@@ -155,14 +155,40 @@ enum unifying_heard {
 	UNIFYING_HEARD_WOKE,
 };
 
-/* What the caller must do after a session call; zeroed by the call. */
-struct unifying_out {
+/* What the caller must do after a frame; zeroed by the call. */
+struct unifying_frame_out {
 	enum unifying_rx_event event;
 	uint8_t reply_pipe;
 	size_t reply_len;
 	uint8_t reply[UNIFYING_FRAME_MAX];
+	/* Meaningful only for UNIFYING_RX_PAIRED. */
+	uint8_t paired_place;
 	size_t reports;
 	struct report report[UNIFYING_KEYSTROKE_REPORTS];
+	bool release_all;
+	/* A device-address frame that fails its checksum or a refused keystroke. */
+	bool invalid;
+	/* The frame came from the active keyboard and counts as its packet. */
+	bool from_active;
+	enum unifying_heard heard;
+	/* The clock reading at the frame for UNIFYING_HEARD_FIRST; otherwise the time since the
+	 * silence was noticed. */
+	uint32_t down_ms;
+	bool reconnected;
+	bool attack_started;
+	/* The active keyboard was heard for the first time or took over from another. */
+	bool active_identified;
+	/* Listening on pipes drops the queued replies, so it precedes any reply this call queues. */
+	bool listen;
+	uint8_t pipes;
+	struct hidpp_event hidpp_event;
+};
+
+/* What the caller must do after a tick; zeroed by the call. */
+struct unifying_tick_out {
+	bool went_silent;
+	/* Time since the last frame when the silence was noticed. */
+	uint32_t silent_ms;
 	bool release_all;
 	bool send_led;
 	uint8_t leds;
@@ -170,31 +196,21 @@ struct unifying_out {
 	uint8_t hidpp[UNIFYING_FRAME_MAX];
 	struct hidpp_event hidpp_event;
 	bool attempt_expired;
-	bool set_channel;
-	uint8_t channel;
-	bool went_silent;
-	/* Time since the last frame when the silence was noticed. */
-	uint32_t silent_ms;
-	enum unifying_heard heard;
-	/* The clock reading at the frame for UNIFYING_HEARD_FIRST; otherwise the time since the
-	 * silence was noticed. */
-	uint32_t down_ms;
-	bool reconnected;
-	bool attack_started;
-	/* A device-address frame that fails its checksum or a refused keystroke. */
-	bool invalid;
-	bool window_closed;
 	/* The handshake step an expired attempt had answered, 1 or 2. */
 	uint8_t expired_step;
-	/* The frame came from the active keyboard and counts as its packet. */
-	bool from_active;
-	/* Listening on pipes drops the queued replies, so it precedes any reply this call queues. */
+	bool window_closed;
+	bool set_channel;
+	uint8_t channel;
 	bool listen;
 	uint8_t pipes;
-	/* Meaningful only for UNIFYING_RX_PAIRED. */
-	uint8_t paired_place;
-	/* The active keyboard was heard for the first time or took over from another. */
-	bool active_identified;
+};
+
+struct unifying_forget_out {
+	bool release_all;
+	bool window_closed;
+	bool set_channel;
+	uint8_t channel;
+	uint8_t pipes;
 };
 
 void unifying_session_init(struct unifying_session *s, const struct unifying_receiver *r);
@@ -204,17 +220,19 @@ void unifying_session_restore(struct unifying_session *s, uint8_t place,
 /* Drops the place's keyboard and keeps the pairing window unless it cuts a pairing short; out tells
  * the caller to release the keys when it was the active one, to set the channel when it changed, to
  * log a closed window, and to listen on pipes. */
-void unifying_session_forget(struct unifying_session *s, uint8_t place, struct unifying_out *out);
+void unifying_session_forget(struct unifying_session *s, uint8_t place,
+			     struct unifying_forget_out *out);
 
 /* False for a frame the session ignores. Frames on a place's pipe come from that place's
  * keyboard. */
 bool unifying_session_frame(struct unifying_session *s, uint8_t pipe, const uint8_t *frame,
 			    size_t len, int8_t rssi, uint64_t now_ms,
 			    const uint8_t nonce[UNIFYING_NONCE_LEN], unifying_aes_fn aes,
-			    struct unifying_out *out);
+			    struct unifying_frame_out *out);
 
 void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool leds_changed,
-			   uint8_t host_leds, uint32_t taken_count, struct unifying_out *out);
+			   uint8_t host_leds, uint32_t taken_count,
+			   struct unifying_tick_out *out);
 
 /* Moves a paired session with pairing closed to channel, one of the pairing channels; the caller
  * retunes the radio. */

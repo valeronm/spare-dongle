@@ -311,19 +311,14 @@ static bool quiet_too_long(const struct unifying_session *s, uint64_t now_ms)
 	return now_ms - since >= 2 * (uint64_t)s->links[s->active].keepalive_ms;
 }
 
-static void take_hidpp_event(struct unifying_session *s, struct unifying_out *out)
+/* True when the old keyboard held keys. */
+static bool activate(struct unifying_session *s, uint8_t place)
 {
-	hidpp_take_event(&s->hidpp, &out->hidpp_event);
-}
+	bool held = s->active != UNIFYING_NO_PLACE && any_held(active_link(s));
 
-static void activate(struct unifying_session *s, uint8_t place, struct unifying_out *out)
-{
-	if (s->active != UNIFYING_NO_PLACE && any_held(active_link(s))) {
+	if (held) {
 		forget_held(active_link(s));
-		out->release_all = true;
 	}
-	/* A reply still queued would be taken by the old keyboard and counted as this one's. */
-	out->listen = s->queue.frame != UNIFYING_QUEUED_NONE;
 	s->active = place;
 	s->connect_in_silence = false;
 	s->search_until_ms = 0;
@@ -331,6 +326,7 @@ static void activate(struct unifying_session *s, uint8_t place, struct unifying_
 	hidpp_init(&s->hidpp, DEVICE_KIND_KEYBOARD);
 	hidpp_start(&s->hidpp);
 	unifying_led_resend(&s->led);
+	return held;
 }
 
 void unifying_session_init(struct unifying_session *s, const struct unifying_receiver *r)
@@ -358,12 +354,13 @@ void unifying_session_restore(struct unifying_session *s, uint8_t place,
 	}
 }
 
-void unifying_session_forget(struct unifying_session *s, uint8_t place, struct unifying_out *out)
+void unifying_session_forget(struct unifying_session *s, uint8_t place,
+			     struct unifying_forget_out *out)
 {
 	bool was_active = place == s->active;
 	uint8_t channel = s->channel;
 
-	*out = (struct unifying_out){0};
+	*out = (struct unifying_forget_out){0};
 	out->pipes = unifying_listen_pipes(&s->pairing);
 	if (place >= UNIFYING_PLACES) {
 		return;
@@ -378,14 +375,13 @@ void unifying_session_forget(struct unifying_session *s, uint8_t place, struct u
 		s->pairing.window = window;
 		out->window_closed = pairwin_end_attempt(&s->pairing.window, 0);
 	} else if (was_active) {
-		activate(s, unifying_first_stored(&s->pairing), out);
+		activate(s, unifying_first_stored(&s->pairing));
 		s->heard = false;
 		s->silent = false;
 	}
 	out->release_all = was_active;
 	out->set_channel = s->channel != channel;
 	out->channel = s->channel;
-	out->listen = true;
 	out->pipes = unifying_listen_pipes(&s->pairing);
 }
 
@@ -394,9 +390,11 @@ bool unifying_session_open_pairing(struct unifying_session *s, uint64_t now_ms)
 	return unifying_pairing_open(&s->pairing, now_ms);
 }
 
-static void take_over(struct unifying_session *s, uint8_t place, struct unifying_out *out)
+static void take_over(struct unifying_session *s, uint8_t place, struct unifying_frame_out *out)
 {
-	activate(s, place, out);
+	/* A reply still queued would be taken by the old keyboard and counted as this one's. */
+	out->listen = s->queue.frame != UNIFYING_QUEUED_NONE;
+	out->release_all = activate(s, place);
 	out->active_identified = true;
 	/* A gap in the host's link began with the old keyboard. */
 	if (s->heard && !s->silent) {
@@ -406,7 +404,7 @@ static void take_over(struct unifying_session *s, uint8_t place, struct unifying
 }
 
 static void mark_heard(struct unifying_session *s, int8_t rssi, uint64_t now_ms,
-		       struct unifying_out *out)
+		       struct unifying_frame_out *out)
 {
 	out->from_active = true;
 	if (!s->heard) {
@@ -431,7 +429,8 @@ static void mark_heard(struct unifying_session *s, int8_t rssi, uint64_t now_ms,
 
 /* f is NULL for a frame that failed its checksum. */
 static bool place_frame(struct unifying_session *s, uint8_t place, const struct unifying_frame *f,
-			int8_t rssi, uint64_t now_ms, unifying_aes_fn aes, struct unifying_out *out)
+			int8_t rssi, uint64_t now_ms, unifying_aes_fn aes,
+			struct unifying_frame_out *out)
 {
 	struct unifying_link *l = &s->links[place];
 	uint32_t refused = l->refused;
@@ -476,7 +475,7 @@ static bool place_frame(struct unifying_session *s, uint8_t place, const struct 
 
 /* f is NULL for a frame that failed its checksum. */
 static bool receiver_frame(struct unifying_session *s, const struct unifying_frame *f,
-			   struct unifying_out *out)
+			   struct unifying_frame_out *out)
 {
 	uint8_t place = f ? unifying_octet_place(f->bytes[0]) : UNIFYING_NO_PLACE;
 
@@ -501,7 +500,7 @@ static bool receiver_frame(struct unifying_session *s, const struct unifying_fra
 bool unifying_session_frame(struct unifying_session *s, uint8_t pipe, const uint8_t *frame,
 			    size_t len, int8_t rssi, uint64_t now_ms,
 			    const uint8_t nonce[UNIFYING_NONCE_LEN], unifying_aes_fn aes,
-			    struct unifying_out *out)
+			    struct unifying_frame_out *out)
 {
 	uint8_t pipes = unifying_listen_pipes(&s->pairing);
 	uint8_t place = unifying_pipe_place(pipe);
@@ -510,7 +509,7 @@ bool unifying_session_frame(struct unifying_session *s, uint8_t pipe, const uint
 		unifying_frame_checked(frame, len, &checked) ? &checked : NULL;
 	bool handled = true;
 
-	*out = (struct unifying_out){0};
+	*out = (struct unifying_frame_out){0};
 	if (f) {
 		out->reply_len = unifying_pairing_rx(&s->pairing, &s->receiver, nonce, f, now_ms,
 						     out->reply, &out->event);
@@ -530,18 +529,19 @@ bool unifying_session_frame(struct unifying_session *s, uint8_t pipe, const uint
 	}
 	out->pipes = unifying_listen_pipes(&s->pairing);
 	out->listen |= out->pipes != pipes;
-	take_hidpp_event(s, out);
+	hidpp_take_event(&s->hidpp, &out->hidpp_event);
 	return handled;
 }
 
 void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool leds_changed,
-			   uint8_t host_leds, uint32_t taken_count, struct unifying_out *out)
+			   uint8_t host_leds, uint32_t taken_count,
+			   struct unifying_tick_out *out)
 {
 	uint8_t step = (uint8_t)s->pairing.attempt.state;
 	uint8_t pipes = unifying_listen_pipes(&s->pairing);
 	uint8_t next;
 
-	*out = (struct unifying_out){0};
+	*out = (struct unifying_tick_out){0};
 	if (s->heard && !s->silent && unifying_has_device(&s->pairing) &&
 	    quiet_too_long(s, now_ms)) {
 		s->silent = true;
@@ -571,7 +571,7 @@ void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool led
 							 now_ms, 2U * active_link(s)->keepalive_ms,
 							 out->hidpp);
 	}
-	take_hidpp_event(s, out);
+	hidpp_take_event(&s->hidpp, &out->hidpp_event);
 	out->attempt_expired = unifying_pairing_expired(&s->pairing, now_ms);
 	if (out->attempt_expired) {
 		_Static_assert(UNIFYING_ANSWERED_1 == 1 && UNIFYING_ANSWERED_2 == 2,
