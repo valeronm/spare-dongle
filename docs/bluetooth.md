@@ -75,11 +75,12 @@ Solaar 1.1.20. So patched, it shows the dongle in Bluetooth mode as a Logi Bolt 
 - It cannot pair or unpair, and its pairing button is grayed out.
 
 The dongle still sets a mouse's wheel and diverts a keyboard's brightness keys at each connect. A
-wheel resolution Solaar sets holds until the mouse reconnects, whatever the PC's high-resolution
-switch does, and scrolling speed stays right. In NuPhy and Unifying mode a patched Solaar shows an
-empty receiver. Without the patch, Solaar shows the dongle, in every mode, as an unrecognized
-device, "Unknown device 4E44", with nothing to configure. The patched Solaar was tried on Linux
-only, and forgetting a device while it runs was not tried.
+wheel resolution Solaar sets overrides the PC's high-resolution switch, and scrolling speed stays
+right. A reconnect ends the override only if the setting is set to be ignored in Solaar: otherwise
+Solaar sets its saved resolution again at every connect, for as long as it runs. In NuPhy and
+Unifying mode a patched Solaar shows an empty receiver. Without the patch, Solaar shows the dongle,
+in every mode, as an unrecognized device, "Unknown device 4E44", with nothing to configure. The
+patched Solaar was tried on Linux only, and forgetting a device while it runs was not tried.
 
 When the PC sleeps the dongle drops every link, and the Air75 V2 turns its lights off. A device
 that reconnects while the PC sleeps, as the Air75 V2 does within seconds, wakes it only with a key
@@ -229,8 +230,9 @@ unit IDs and the following of a wheel mode in `src/hidpp.c`.
 What the code does not show:
 
 - Solaar knows a receiver by its USB ID alone, so it needs a table entry for the dongle's, of the
-  Bolt kind with unpairing off. It takes any other HID++ interface for one directly attached device,
-  which cannot list paired devices that are away. Both are read from Solaar 1.1.20's source.
+  Bolt kind with unpairing off and six devices: Solaar's Bolt receiver takes the number from the
+  entry. It takes any other HID++ interface for one directly attached device, which cannot list
+  paired devices that are away. All of this is read from Solaar 1.1.20's source.
 - Solaar signs its requests with software ID `0x0B`, apart from the dongle's own.
 - A Bluetooth device takes long HID++ reports only, so the dongle pads a short request to a long
   one.
