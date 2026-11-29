@@ -7,6 +7,7 @@
 #include <zephyr/usb/class/usbd_hid.h>
 #include <zephyr/usb/usbd.h>
 #include <hal/nrf_power.h>
+#include "hidpp.h"
 #include "store.h"
 #include "usb.h"
 
@@ -177,11 +178,36 @@ static const uint8_t diag_desc[] = {
 	HID_END_COLLECTION,
 };
 
+/* Not usage page 0xff00, which the tool takes as the diagnostic interface. */
+static const uint8_t hidpp_desc[] = {
+	HID_USAGE_PAGE16(0xff01),
+	HID_USAGE(0x01),
+	HID_COLLECTION(HID_COLLECTION_APPLICATION),
+	HID_LOGICAL_MIN8(0),
+	HID_LOGICAL_MAX16(0xff, 0x00),
+	HID_REPORT_SIZE(8),
+	HID_REPORT_ID(HIDPP_SHORT_REPORT_ID),
+	HID_REPORT_COUNT(RECEIVER_SHORT_LEN - 1),
+	HID_USAGE(0x01),
+	HID_INPUT(0x00),
+	HID_USAGE(0x01),
+	HID_OUTPUT(0x00),
+	HID_REPORT_ID(HIDPP_LONG_REPORT_ID),
+	HID_REPORT_COUNT(RECEIVER_LONG_LEN - 1),
+	HID_USAGE(0x02),
+	HID_INPUT(0x00),
+	HID_USAGE(0x02),
+	HID_OUTPUT(0x00),
+	HID_END_COLLECTION,
+};
+
 static const struct device *const keyboard_dev = DEVICE_DT_GET(DT_NODELABEL(hid_keyboard));
 static const struct device *const extra_dev = DEVICE_DT_GET(DT_NODELABEL(hid_extra));
 static const struct device *const mouse_dev = DEVICE_DT_GET(DT_NODELABEL(hid_mouse));
 static const struct device *const diag_dev = DEVICE_DT_GET(DT_NODELABEL(hid_diag));
+static const struct device *const hidpp_dev = DEVICE_DT_GET(DT_NODELABEL(hid_hidpp));
 UDC_STATIC_BUF_DEFINE(diag_buf, DIAG_REPORT_LEN);
+UDC_STATIC_BUF_DEFINE(hidpp_buf, RECEIVER_LONG_LEN);
 UDC_STATIC_BUF_DEFINE(keyboard_buf, REPORT_USB_MAX_LEN);
 UDC_STATIC_BUF_DEFINE(extra_buf, REPORT_USB_MAX_LEN);
 UDC_STATIC_BUF_DEFINE(mouse_buf, REPORT_USB_MAX_LEN);
@@ -190,6 +216,9 @@ BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_extra), in_report_size) == REPORT_EXTRA_LE
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_mouse), in_report_size) == REPORT_MOUSE_LEN);
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_diag), in_report_size) == DIAG_REPORT_LEN);
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_diag), out_report_size) == DIAG_REPORT_LEN);
+BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_hidpp), in_report_size) == RECEIVER_LONG_LEN);
+BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_hidpp), out_report_size) == RECEIVER_LONG_LEN);
+K_MSGQ_DEFINE(hidpp_out, sizeof(struct receiver_msg), 16, 4);
 
 static const struct usb_callbacks *callbacks;
 static atomic_t ready_mask;
@@ -340,6 +369,36 @@ static const struct hid_device_ops diag_ops = {
 	.output_report = diag_output,
 };
 
+void usb_hidpp_send(const struct receiver_msg *m)
+{
+	k_msgq_put(&hidpp_out, m, K_NO_WAIT);
+}
+
+/* The submit blocks until the host reads the report or a reset or disable cancels it. */
+static void hidpp_thread(void *a, void *b, void *c)
+{
+	for (;;) {
+		struct receiver_msg m;
+
+		k_msgq_get(&hidpp_out, &m, K_FOREVER);
+		memcpy(hidpp_buf, m.bytes, m.len);
+		hid_device_submit_report(hidpp_dev, m.len, hidpp_buf);
+	}
+}
+
+K_THREAD_DEFINE(hidpp_tid, 1024, hidpp_thread, NULL, NULL, NULL, 7, 0, 0);
+
+static void hidpp_output(const struct device *dev, const uint16_t len, const uint8_t *const buf)
+{
+	callbacks->on_hidpp(buf, len);
+}
+
+static const struct hid_device_ops hidpp_ops = {
+	.get_report = no_get_report,
+	.set_report = no_set_report,
+	.output_report = hidpp_output,
+};
+
 void usb_reboot_to_bootloader(void)
 {
 	nrf_power_gpregret_set(NRF_POWER, 0, BOOTLOADER_DFU_MAGIC);
@@ -393,6 +452,10 @@ int usb_start(const struct usb_callbacks *cb)
 		return err;
 	}
 	err = hid_device_register(diag_dev, diag_desc, sizeof(diag_desc), &diag_ops);
+	if (err) {
+		return err;
+	}
+	err = hid_device_register(hidpp_dev, hidpp_desc, sizeof(hidpp_desc), &hidpp_ops);
 	if (err) {
 		return err;
 	}

@@ -1,4 +1,5 @@
 #include <string.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/drivers/watchdog.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
@@ -46,6 +47,9 @@ static bool radio_failed;
 static bool usb_seen_live;
 static struct chanwatch watch;
 static int64_t last_scan_ms;
+K_MSGQ_DEFINE(hidpp_requests, sizeof(struct receiver_msg), 8, 4);
+static struct receiver receiver;
+
 /* The keyboard sends a release on the channel a move leaves, so a key down at a move stays down on
  * the host until the keyboard finds the new one. */
 #define MOVE_KEY_WAIT_MS 1000
@@ -426,11 +430,54 @@ static void poll_move_request(void)
 	}
 }
 
+static void on_usb_hidpp(const uint8_t *report, size_t len)
+{
+	struct receiver_msg r = {.len = MIN(len, sizeof(r.bytes))};
+
+	memcpy(r.bytes, report, r.len);
+	k_msgq_put(&hidpp_requests, &r, K_NO_WAIT);
+}
+
+static void receiver_view_now(struct receiver_view *v)
+{
+	*v = (struct receiver_view){0};
+	hwinfo_get_device_id(v->serial, sizeof(v->serial));
+	memcpy(v->version, core_firmware_version, sizeof(v->version));
+	if (loop->receiver_view) {
+		loop->receiver_view(v);
+	}
+}
+
+static void send_all(const struct receiver_out *out)
+{
+	for (size_t i = 0; i < out->count; i++) {
+		usb_hidpp_send(&out->msgs[i]);
+	}
+}
+
+static void poll_receiver(void)
+{
+	static struct receiver_view view;
+	static struct receiver_out out;
+	struct receiver_msg r;
+
+	receiver_view_now(&view);
+	if (!usb_suspended()) {
+		receiver_sync(&receiver, &view, &out);
+		send_all(&out);
+	}
+	while (k_msgq_get(&hidpp_requests, &r, K_NO_WAIT) == 0) {
+		receiver_from_host(&receiver, &view, r.bytes, r.len, &out);
+		send_all(&out);
+	}
+}
+
 void core_poll(void)
 {
 	bool suspended = usb_suspended();
 	struct history_totals t;
 
+	poll_receiver();
 	usb_seen_live |= usb_live();
 	if (suspended != usb_was_suspended) {
 		if (usb_seen_live) {
@@ -695,6 +742,7 @@ void core_start(enum protocol protocol, const struct bootinfo *boot)
 		.on_live = on_usb_live,
 		.on_leds = on_usb_leds,
 		.on_diag_request = diag_on_request,
+		.on_hidpp = on_usb_hidpp,
 	};
 	int err;
 

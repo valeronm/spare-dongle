@@ -32,4 +32,14 @@
 		out-report-size = <64>;
 		out-polling-period-us = <1000>;
 	};
+
+	hid_hidpp: hid_hidpp {
+		compatible = "zephyr,hid-device";
+		label = "HID++";
+		protocol-code = "none";
+		in-report-size = <20>;
+		in-polling-period-us = <1000>;
+		out-report-size = <20>;
+		out-polling-period-us = <1000>;
+	};
 };

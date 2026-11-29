@@ -11,6 +11,7 @@
 #include "history.h"
 #include "protocol.h"
 #include "radio.h"
+#include "receiver.h"
 #include "reports.h"
 
 enum core_counter {
@@ -50,6 +51,8 @@ struct core_loop {
 	void (*host_suspended)(bool suspended);
 	/* Whether pairing is open or an attempt is in progress. */
 	bool (*pairing)(void);
+	/* Optional: fills the devices the receiver lists. */
+	void (*receiver_view)(struct receiver_view *v);
 };
 
 struct rx_item {
