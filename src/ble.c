@@ -19,7 +19,8 @@
 #include "core.h"
 #include "store.h"
 
-K_MSGQ_DEFINE(ble_events, sizeof(struct ble_event), 16, 4);
+K_MSGQ_DEFINE(ble_events, sizeof(struct ble_event), 17, 4);
+K_SEM_DEFINE(ble_woken, 0, 1);
 
 #define UUID_LOGITECH 0xfd72
 
@@ -1009,7 +1010,26 @@ int ble_start(void)
 
 bool ble_take_event(struct ble_event *ev, k_timeout_t wait)
 {
-	return k_msgq_get(&ble_events, ev, wait) == 0;
+	struct k_poll_event waits[] = {
+		K_POLL_EVENT_STATIC_INITIALIZER(K_POLL_TYPE_MSGQ_DATA_AVAILABLE,
+						K_POLL_MODE_NOTIFY_ONLY, &ble_events, 0),
+		K_POLL_EVENT_STATIC_INITIALIZER(K_POLL_TYPE_SEM_AVAILABLE, K_POLL_MODE_NOTIFY_ONLY,
+						&ble_woken, 0),
+	};
+
+	if (k_msgq_get(&ble_events, ev, K_NO_WAIT) == 0) {
+		return true;
+	}
+	if (K_TIMEOUT_EQ(wait, K_NO_WAIT) || k_poll(waits, ARRAY_SIZE(waits), wait) != 0) {
+		return false;
+	}
+	k_sem_take(&ble_woken, K_NO_WAIT);
+	return k_msgq_get(&ble_events, ev, K_NO_WAIT) == 0;
+}
+
+void ble_wake(void)
+{
+	k_sem_give(&ble_woken);
 }
 
 size_t ble_copy_map(uint8_t slot, uint8_t *out, size_t cap)

@@ -203,6 +203,7 @@ static const struct core_loop loop = {
 	.pairing = pairing,
 	.receiver_view = receiver_view,
 	.receiver_forward = receiver_forward,
+	.wake = ble_wake,
 };
 
 static const char *map_fault(enum hidmap_result result)

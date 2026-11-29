@@ -436,6 +436,9 @@ static void on_usb_hidpp(const uint8_t *report, size_t len)
 
 	memcpy(r.bytes, report, r.len);
 	k_msgq_put(&hidpp_requests, &r, K_NO_WAIT);
+	if (loop && loop->wake) {
+		loop->wake();
+	}
 }
 
 static void receiver_view_now(struct receiver_view *v)

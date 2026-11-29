@@ -115,7 +115,12 @@ uint8_t ble_stored(uint8_t addrs[][BTPOLICY_ADDR_LEN], uint8_t cap);
  * reports BLE_FORGOTTEN; the device's adverts are dropped until then. Returns -ENOMEM while too
  * many deletes wait. */
 int ble_forget(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], uint8_t tag);
+/* Returns false when the wait ran out or ble_wake cut it short, and never blocks while an event
+ * waits. */
 bool ble_take_event(struct ble_event *ev, k_timeout_t wait);
+/* Ends the wait in ble_take_event, now or at its next call, without an event; calls made before
+ * that one count once. Safe from any thread. */
+void ble_wake(void);
 /* Copies the report map read at the slot's connection and returns its length, 0 before its
  * BLE_MAP_READ. */
 size_t ble_copy_map(uint8_t slot, uint8_t *out, size_t cap);

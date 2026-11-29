@@ -56,6 +56,9 @@ struct core_loop {
 	/* Optional: sends the request to the device with this receiver number. Returns 0 once sent,
 	 * -EBUSY to be called again, and anything else when the device cannot be reached. */
 	int (*receiver_forward)(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN]);
+	/* Optional: ends the loop's wait so core_poll runs now. Called on the USB stack thread when
+	 * a receiver request arrives, possibly before the loop has started. */
+	void (*wake)(void);
 };
 
 struct rx_item {
