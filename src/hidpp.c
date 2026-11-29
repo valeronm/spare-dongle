@@ -9,6 +9,7 @@
 #define HIDPP_HIRES_WHEEL 0x2121
 #define HIDPP_DEVICE_INFO 0x0003
 #define HIDPP_REQUEST(function) (((function) << 4) | HIDPP_SOFTWARE_ID)
+#define HIDPP_FUNCTION(f) ((f) & 0xf0)
 #define HIDPP_GET_FEATURE HIDPP_REQUEST(0)
 #define HIDPP_SET_CID_REPORTING HIDPP_REQUEST(3)
 #define HIDPP_GET_BATTERY HIDPP_REQUEST(0)
@@ -23,8 +24,9 @@
 #define HIDPP_WHEEL_MODE_HIRES_BIT 0x02
 #define HIDPP_BATTERY_EVENT 0x00
 #define HIDPP_DIVERTED_EVENT 0x00
+#define HIDPP_DIVERT_VALID 0x02
 /* The divert bit and the bit that says it is valid; the persist bits stay clear. */
-#define HIDPP_DIVERT_FLAGS 0x03
+#define HIDPP_DIVERT_FLAGS (HIDPP_DIVERT_VALID | 0x01)
 
 /* Logitech's control IDs mean the same key on every device; one a device lacks is refused. */
 static const struct {
@@ -65,6 +67,11 @@ void hidpp_msg_write(const struct hidpp_msg *m, uint8_t *bytes, size_t len)
 	bytes[1] = m->feature;
 	bytes[2] = m->function;
 	memcpy(&bytes[HIDPP_HEADER_LEN], m->params, params_len(len));
+}
+
+static uint16_t be16(const uint8_t *p)
+{
+	return (uint16_t)(p[0] << 8 | p[1]);
 }
 
 static uint16_t diverted_usage(uint16_t cid)
@@ -323,7 +330,7 @@ static void read_ids(struct hidpp *x, const struct hidpp_msg *m)
 	size_t at = both ? 9 : 7;
 
 	memcpy(x->unit_id, &m->params[1], sizeof(x->unit_id));
-	x->product = (uint16_t)(m->params[at] << 8 | m->params[at + 1]);
+	x->product = be16(&m->params[at]);
 }
 
 static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct hidpp_msg *m)
@@ -377,7 +384,7 @@ static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct 
 		}
 	} else if (x->step == HIDPP_DIVERT && feature == x->controls &&
 		   function == HIDPP_SET_CID_REPORTING &&
-		   (error || (m->params[0] << 8 | m->params[1]) == diverted[x->control_index].cid)) {
+		   (error || be16(m->params) == diverted[x->control_index].cid)) {
 		if (error) {
 			x->refused++;
 		} else {
@@ -406,7 +413,7 @@ static void follow_wheel_set(struct hidpp *x, const struct hidpp_msg *m)
 	bool changed;
 
 	if (x->wheel == 0 || m->feature != x->wheel ||
-	    (m->function & 0xf0) != (HIDPP_SET_WHEEL_MODE & 0xf0) || software == 0 ||
+	    HIDPP_FUNCTION(m->function) != HIDPP_FUNCTION(HIDPP_SET_WHEEL_MODE) || software == 0 ||
 	    software == HIDPP_SOFTWARE_ID) {
 		return;
 	}
@@ -428,6 +435,12 @@ static void follow_wheel_set(struct hidpp *x, const struct hidpp_msg *m)
 	}
 }
 
+static bool diverted_event(const struct hidpp *x, const struct hidpp_msg *m)
+{
+	return x->controls != 0 && m->feature == x->controls && m->function == HIDPP_DIVERTED_EVENT &&
+	       m->is_long;
+}
+
 bool hidpp_rx(struct hidpp *x, struct device_battery *b, const struct hidpp_msg *m,
 	      uint16_t *usage)
 {
@@ -439,14 +452,12 @@ bool hidpp_rx(struct hidpp *x, struct device_battery *b, const struct hidpp_msg 
 		read_battery(b, m);
 		return false;
 	}
-	if (x->controls == 0 || m->feature != x->controls ||
-	    m->function != HIDPP_DIVERTED_EVENT || !m->is_long) {
+	if (!diverted_event(x, m)) {
 		return false;
 	}
 	*usage = 0;
-	/* The event lists up to four held controls. */
-	for (size_t i = 0; i < 8 && *usage == 0; i += 2) {
-		*usage = diverted_usage((uint16_t)(m->params[i] << 8 | m->params[i + 1]));
+	for (size_t i = 0; i < HIDPP_HELD_LEN && *usage == 0; i += 2) {
+		*usage = diverted_usage(be16(&m->params[i]));
 	}
 	return true;
 }
@@ -480,4 +491,45 @@ uint8_t hidpp_wheel_steps(const struct hidpp *x)
 void hidpp_want_ids(struct hidpp *x)
 {
 	x->ids_wanted = true;
+}
+
+bool hidpp_answered(const struct hidpp *x, const struct hidpp_msg *request, struct hidpp_msg *reply)
+{
+	uint8_t flags = request->params[2];
+
+	if (x->controls == 0 || request->feature != x->controls ||
+	    HIDPP_FUNCTION(request->function) != HIDPP_FUNCTION(HIDPP_SET_CID_REPORTING) ||
+	    diverted_usage(be16(request->params)) == 0 ||
+	    (flags & HIDPP_DIVERT_FLAGS) != HIDPP_DIVERT_VALID) {
+		return false;
+	}
+	/* Solaar applies its saved diverts in one batch that an error would end, leaving the keys
+	 * after these unset. */
+	*reply = *request;
+	reply->is_long = true;
+	return true;
+}
+
+bool hidpp_shown(struct hidpp *x, struct hidpp_msg *m)
+{
+	uint8_t kept[HIDPP_HELD_LEN] = {0};
+	size_t n = 0;
+
+	if (!diverted_event(x, m)) {
+		return true;
+	}
+	for (size_t i = 0; i < sizeof(kept); i += 2) {
+		uint16_t cid = be16(&m->params[i]);
+
+		if (cid != 0 && diverted_usage(cid) == 0) {
+			kept[n++] = m->params[i];
+			kept[n++] = m->params[i + 1];
+		}
+	}
+	memcpy(m->params, kept, sizeof(kept));
+	if (memcmp(kept, x->host_held, sizeof(kept)) == 0) {
+		return false;
+	}
+	memcpy(x->host_held, kept, sizeof(kept));
+	return true;
 }

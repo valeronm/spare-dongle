@@ -846,8 +846,239 @@ static void test_a_second_start_on_the_first_request_leaves_the_run_unfinished(v
 	CHECK(!hidpp_finished(&x));
 }
 
+#define CONTROLS_AT 0x08
+/* setCidReporting with Solaar's software ID. */
+#define SET_CID_REPORTING 0x3a
+#define DIVERT_VALID 0x02
+#define DIVERT 0x01
+
+static void keyboard_with_controls(struct hidpp *x)
+{
+	struct device_battery b = DEVICE_BATTERY_UNKNOWN;
+
+	hidpp_init(x, DEVICE_KIND_KEYBOARD);
+	hidpp_start(x);
+	request(x, 0);
+	reply(x, &b, 0x00, 0x01, CONTROLS_AT, 0x00, 0x00);
+}
+
+static struct hidpp_msg set_cid_reporting(uint16_t cid, uint8_t flags)
+{
+	return (struct hidpp_msg){.device = DEVICE,
+				  .feature = CONTROLS_AT,
+				  .function = SET_CID_REPORTING,
+				  .params = {(uint8_t)(cid >> 8), (uint8_t)cid, flags},
+				  .is_long = true};
+}
+
+static void test_clearing_a_diverted_brightness_keys_divert_is_answered_as_done(void)
+{
+	struct hidpp x;
+	struct hidpp_msg asked = set_cid_reporting(0x00c7, DIVERT_VALID);
+	struct hidpp_msg answer = {0};
+
+	asked.params[4] = 0xc8;
+	keyboard_with_controls(&x);
+	CHECK(hidpp_answered(&x, &asked, &answer));
+	CHECK_EQ(answer.device, DEVICE);
+	CHECK_EQ(answer.feature, CONTROLS_AT);
+	CHECK_EQ(answer.function, SET_CID_REPORTING);
+	CHECK_MEM(answer.params, asked.params, HIDPP_PARAMS_MAX);
+	CHECK(answer.is_long);
+}
+
+static void test_clearing_either_brightness_keys_divert_is_answered_whatever_else_it_sets(void)
+{
+	struct hidpp x;
+	struct hidpp_msg answer;
+	struct hidpp_msg up = set_cid_reporting(0x00c8, DIVERT_VALID);
+	struct hidpp_msg with_persist = set_cid_reporting(0x00c7, DIVERT_VALID | 0x0c);
+	struct hidpp_msg with_remap = set_cid_reporting(0x00c7, DIVERT_VALID);
+
+	with_remap.params[4] = 0xc8;
+	keyboard_with_controls(&x);
+	CHECK(hidpp_answered(&x, &up, &answer));
+	CHECK(hidpp_answered(&x, &with_persist, &answer));
+	CHECK(hidpp_answered(&x, &with_remap, &answer));
+}
+
+static void test_a_request_that_keeps_or_leaves_the_divert_is_forwarded(void)
+{
+	struct hidpp x;
+	struct hidpp_msg answer;
+	struct hidpp_msg keeps = set_cid_reporting(0x00c7, DIVERT_VALID | DIVERT);
+	struct hidpp_msg divert_bit_alone = set_cid_reporting(0x00c7, DIVERT);
+	struct hidpp_msg persist_only = set_cid_reporting(0x00c7, 0x08);
+	struct hidpp_msg raw_xy_only = set_cid_reporting(0x00c8, 0x20);
+	struct hidpp_msg remap_only = set_cid_reporting(0x00c8, 0x00);
+
+	remap_only.params[4] = 0xc7;
+	keyboard_with_controls(&x);
+	CHECK(!hidpp_answered(&x, &keeps, &answer));
+	CHECK(!hidpp_answered(&x, &divert_bit_alone, &answer));
+	CHECK(!hidpp_answered(&x, &persist_only, &answer));
+	CHECK(!hidpp_answered(&x, &raw_xy_only, &answer));
+	CHECK(!hidpp_answered(&x, &remap_only, &answer));
+}
+
+static void test_undiverting_another_control_or_another_function_is_forwarded(void)
+{
+	struct hidpp x;
+	struct hidpp_msg answer;
+	struct hidpp_msg other_control = set_cid_reporting(0x00c9, DIVERT_VALID);
+	struct hidpp_msg no_control = set_cid_reporting(0x0000, DIVERT_VALID);
+	struct hidpp_msg get_reporting = set_cid_reporting(0x00c7, DIVERT_VALID);
+	struct hidpp_msg other_feature = set_cid_reporting(0x00c7, DIVERT_VALID);
+
+	get_reporting.function = 0x2a;
+	other_feature.feature = CONTROLS_AT + 1;
+	keyboard_with_controls(&x);
+	CHECK(!hidpp_answered(&x, &other_control, &answer));
+	CHECK(!hidpp_answered(&x, &no_control, &answer));
+	CHECK(!hidpp_answered(&x, &get_reporting, &answer));
+	CHECK(!hidpp_answered(&x, &other_feature, &answer));
+}
+
+static void test_nothing_is_answered_before_the_controls_index_is_known(void)
+{
+	struct hidpp x;
+	struct device_battery b = DEVICE_BATTERY_UNKNOWN;
+	struct hidpp_msg answer;
+	struct hidpp_msg asked = set_cid_reporting(0x00c7, DIVERT_VALID);
+
+	hidpp_init(&x, DEVICE_KIND_KEYBOARD);
+	hidpp_start(&x);
+	request(&x, 0);
+	CHECK(!hidpp_answered(&x, &asked, &answer));
+	reply(&x, &b, 0x00, 0x01, 0x00, 0x00, 0x00);
+	asked.feature = 0x00;
+	CHECK(!hidpp_answered(&x, &asked, &answer));
+}
+
+static struct hidpp_msg held(uint16_t a, uint16_t b, uint16_t c, uint16_t d)
+{
+	return (struct hidpp_msg){.device = DEVICE,
+				  .feature = CONTROLS_AT,
+				  .function = 0x00,
+				  .params = {(uint8_t)(a >> 8), (uint8_t)a, (uint8_t)(b >> 8), (uint8_t)b,
+					     (uint8_t)(c >> 8), (uint8_t)c, (uint8_t)(d >> 8), (uint8_t)d},
+				  .is_long = true};
+}
+
+static bool shown_as(struct hidpp *x, struct hidpp_msg m, struct hidpp_msg want)
+{
+	bool shown = hidpp_shown(x, &m);
+
+	if (shown) {
+		CHECK_EQ(m.device, want.device);
+		CHECK_EQ(m.feature, want.feature);
+		CHECK_EQ(m.function, want.function);
+		CHECK_MEM(m.params, want.params, HIDPP_PARAMS_MAX);
+	}
+	return shown;
+}
+
+static void test_a_held_list_is_shown_without_the_brightness_keys_in_its_order(void)
+{
+	struct hidpp x;
+
+	keyboard_with_controls(&x);
+	CHECK(shown_as(&x, held(0x00c7, 0x00d4, 0, 0), held(0x00d4, 0, 0, 0)));
+	CHECK(shown_as(&x, held(0x00d4, 0x00c8, 0x00e0, 0x00c7), held(0x00d4, 0x00e0, 0, 0)));
+	CHECK(shown_as(&x, held(0x00d4, 0x00e0, 0x00e1, 0x00e2),
+		       held(0x00d4, 0x00e0, 0x00e1, 0x00e2)));
+}
+
+static void test_a_brightness_key_alone_shows_nothing_down_or_up(void)
+{
+	struct hidpp x;
+	struct hidpp_msg none = held(0, 0, 0, 0);
+
+	keyboard_with_controls(&x);
+	CHECK(!shown_as(&x, held(0x00c7, 0, 0, 0), none));
+	CHECK(!shown_as(&x, held(0x00c7, 0x00c8, 0, 0), none));
+	CHECK(!shown_as(&x, none, none));
+}
+
+static void test_the_release_of_another_held_control_is_shown(void)
+{
+	struct hidpp x;
+	struct hidpp_msg none = held(0, 0, 0, 0);
+
+	keyboard_with_controls(&x);
+	CHECK(shown_as(&x, held(0x00d4, 0, 0, 0), held(0x00d4, 0, 0, 0)));
+	CHECK(shown_as(&x, none, none));
+	CHECK(!shown_as(&x, none, none));
+}
+
+static void test_releasing_another_control_while_a_brightness_key_stays_held_is_shown(void)
+{
+	struct hidpp x;
+	struct hidpp_msg none = held(0, 0, 0, 0);
+
+	keyboard_with_controls(&x);
+	CHECK(shown_as(&x, held(0x00d4, 0x00c7, 0, 0), held(0x00d4, 0, 0, 0)));
+	CHECK(shown_as(&x, held(0x00c7, 0, 0, 0), none));
+	CHECK(!shown_as(&x, none, none));
+	CHECK(!shown_as(&x, held(0x00c8, 0, 0, 0), none));
+}
+
+static void test_a_brightness_key_pressed_while_another_control_is_held_shows_nothing_more(void)
+{
+	struct hidpp x;
+	struct hidpp_msg other = held(0x00d4, 0, 0, 0);
+	struct hidpp_msg none = held(0, 0, 0, 0);
+
+	keyboard_with_controls(&x);
+	CHECK(shown_as(&x, other, other));
+	CHECK(!shown_as(&x, held(0x00d4, 0x00c7, 0, 0), other));
+	CHECK(!shown_as(&x, other, other));
+	CHECK(shown_as(&x, none, none));
+}
+
+static void test_a_reconnect_keeps_what_the_host_last_saw_held(void)
+{
+	struct hidpp x;
+	struct hidpp_msg other = held(0x00d4, 0, 0, 0);
+	struct hidpp_msg none = held(0, 0, 0, 0);
+
+	keyboard_with_controls(&x);
+	CHECK(shown_as(&x, other, other));
+	hidpp_start(&x);
+	CHECK(shown_as(&x, held(0x00c7, 0, 0, 0), none));
+	hidpp_start(&x);
+	CHECK(!shown_as(&x, none, none));
+}
+
+static void test_other_messages_and_events_before_the_index_is_known_are_shown_unchanged(void)
+{
+	struct hidpp x;
+	struct hidpp_msg battery = held(0x00c7, 0, 0, 0);
+	struct hidpp_msg answer = held(0x00c7, 0, 0, 0);
+
+	battery.feature = CONTROLS_AT + 1;
+	answer.function = 0x0a;
+	hidpp_init(&x, DEVICE_KIND_KEYBOARD);
+	CHECK(shown_as(&x, held(0x00c7, 0, 0, 0), held(0x00c7, 0, 0, 0)));
+	keyboard_with_controls(&x);
+	CHECK(shown_as(&x, battery, battery));
+	CHECK(shown_as(&x, answer, answer));
+}
+
 int main(void)
 {
+	RUN(test_clearing_a_diverted_brightness_keys_divert_is_answered_as_done);
+	RUN(test_clearing_either_brightness_keys_divert_is_answered_whatever_else_it_sets);
+	RUN(test_a_request_that_keeps_or_leaves_the_divert_is_forwarded);
+	RUN(test_undiverting_another_control_or_another_function_is_forwarded);
+	RUN(test_nothing_is_answered_before_the_controls_index_is_known);
+	RUN(test_a_held_list_is_shown_without_the_brightness_keys_in_its_order);
+	RUN(test_a_brightness_key_alone_shows_nothing_down_or_up);
+	RUN(test_the_release_of_another_held_control_is_shown);
+	RUN(test_releasing_another_control_while_a_brightness_key_stays_held_is_shown);
+	RUN(test_a_brightness_key_pressed_while_another_control_is_held_shows_nothing_more);
+	RUN(test_a_reconnect_keeps_what_the_host_last_saw_held);
+	RUN(test_other_messages_and_events_before_the_index_is_known_are_shown_unchanged);
 	RUN(test_another_requesters_wheel_mode_is_followed_and_kept);
 	RUN(test_a_new_connect_applies_the_dongles_wheel_mode_again);
 	RUN(test_a_wheel_message_that_is_not_another_requesters_set_is_ignored);

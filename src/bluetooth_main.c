@@ -183,13 +183,31 @@ static void receiver_view(struct receiver_view *v)
 	rcvtable_view(&numbers, &list, connected, v);
 }
 
+static void relay_to_host(uint8_t number, const struct hidpp_msg *m)
+{
+	uint8_t data[RECEIVER_DATA_LEN] = {0};
+	struct receiver_msg msg;
+
+	hidpp_msg_write(m, data, sizeof(data));
+	if (receiver_from_device(number, data, &msg)) {
+		usb_hidpp_send(&msg);
+	}
+}
+
 static int receiver_forward(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN])
 {
 	const uint8_t *addr = rcvtable_address(&numbers, number);
 	uint8_t slot = addr ? btpolicy_slot_of(&policy, addr) : DEVICE_NO_SLOT;
+	struct hidpp_msg request;
+	struct hidpp_msg answer;
 
 	if (slot == DEVICE_NO_SLOT || !btpolicy_is_ready(&policy, slot)) {
 		return -ENOTCONN;
+	}
+	hidpp_msg_read(data, RECEIVER_DATA_LEN, true, &request);
+	if (maps[slot].has_hidpp && hidpp_answered(&runs[slot].hidpp, &request, &answer)) {
+		relay_to_host(number, &answer);
+		return 0;
 	}
 	return ble_write_report(slot, HIDPP_LONG_REPORT_ID, data, RECEIVER_DATA_LEN);
 }
@@ -532,13 +550,13 @@ static void on_hidpp_report(const struct ble_event *ev)
 	struct hidpp_msg m;
 	uint16_t usage;
 	uint8_t number = rcvtable_number(&numbers, btpolicy_peer(&policy, slot));
-	struct receiver_msg relayed;
+	struct hidpp_msg shown;
 
-	if (number != 0 && reported_online(slot) &&
-	    receiver_from_device(number, ev->report.data, &relayed)) {
-		usb_hidpp_send(&relayed);
-	}
 	hidpp_msg_read(ev->report.data, ev->report.len, true, &m);
+	shown = m;
+	if (number != 0 && reported_online(slot) && hidpp_shown(&runs[slot].hidpp, &shown)) {
+		relay_to_host(number, &shown);
+	}
 	if (hidpp_rx(&runs[slot].hidpp, &c->battery, &m, &usage) && usage != c->divert_usage) {
 		const struct report out = reports_consumer(usage, c->media_usage);
 

@@ -19,6 +19,7 @@
 #define HIDPP_SOFTWARE_ID 0x01
 #define HIDPP_BRIGHTNESS_DOWN 0x70
 #define HIDPP_BRIGHTNESS_UP 0x6f
+#define HIDPP_HELD_LEN 8
 
 /* A HID++ 2.0 message without its report ID; a short one carries the first parameters only. */
 struct hidpp_msg {
@@ -110,6 +111,9 @@ struct hidpp {
 	uint8_t info;
 	uint16_t product;
 	uint8_t unit_id[4];
+	/* The held controls of the last diverted-controls event the host was shown, without the
+	 * dongle's own; the event lists up to four. */
+	uint8_t host_held[HIDPP_HELD_LEN];
 	struct hidpp_event event;
 };
 
@@ -138,6 +142,12 @@ void hidpp_taken(struct hidpp *x, uint64_t now_ms);
  * held control in the table, or 0. */
 bool hidpp_rx(struct hidpp *x, struct device_battery *b, const struct hidpp_msg *m,
 	      uint16_t *usage);
+/* Whether to answer a request from the host as done instead of sending it to the device, because
+ * it would clear the divert of a control the dongle diverts; writes the reply to send the host. */
+bool hidpp_answered(const struct hidpp *x, const struct hidpp_msg *request, struct hidpp_msg *reply);
+/* Takes a message from the device for the host, removing the controls the dongle diverts from a
+ * diverted-controls event. Returns false when the host is not to see it. */
+bool hidpp_shown(struct hidpp *x, struct hidpp_msg *m);
 /* Sets the wheel resolution the host wants; the run sets the mouse's wheel to it. */
 void hidpp_want_hires(struct hidpp *x, bool on);
 /* Makes the run also read the device's product and unit IDs, until the next hidpp_init. */

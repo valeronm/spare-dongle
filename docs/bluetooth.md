@@ -74,13 +74,15 @@ Solaar 1.1.20. So patched, it shows the dongle in Bluetooth mode as a Logi Bolt 
 - It configures the connected ones; DPI and scroll resolution were checked.
 - It cannot pair or unpair, and its pairing button is grayed out.
 
-The dongle still sets a mouse's wheel and diverts a keyboard's brightness keys at each connect. A
-wheel resolution Solaar sets overrides the PC's high-resolution switch, and scrolling speed stays
-right. A reconnect ends the override only if the setting is set to be ignored in Solaar: otherwise
-Solaar sets its saved resolution again at every connect, for as long as it runs. In NuPhy and
-Unifying mode a patched Solaar shows an empty receiver. Without the patch, Solaar shows the dongle,
-in every mode, as an unrecognized device, "Unknown device 4E44", with nothing to configure. The
-patched Solaar was tried on Linux only, and forgetting a device while it runs was not tried.
+The dongle still sets a mouse's wheel and diverts a keyboard's brightness keys at each connect.
+Solaar cannot change what the brightness keys send: their setting in Solaar has no effect, and they
+keep changing the screen brightness. A wheel resolution Solaar sets overrides the PC's
+high-resolution switch, and scrolling speed stays right. A reconnect ends the override only if the
+setting is set to be ignored in Solaar: otherwise Solaar sets its saved resolution again at every
+connect, for as long as it runs. In NuPhy and Unifying mode a patched Solaar shows an empty
+receiver. Without the patch, Solaar shows the dongle, in every mode, as an unrecognized device,
+"Unknown device 4E44", with nothing to configure. The patched Solaar was tried on Linux only, and
+forgetting a device while it runs was not tried.
 
 When the PC sleeps the dongle drops every link, and the Air75 V2 turns its lights off. A device
 that reconnects while the PC sleeps, as the Air75 V2 does within seconds, wakes it only with a key
@@ -225,7 +227,8 @@ request for a listed device to that device's link and its replies and events bac
 
 The interface is in `src/usb.c`, the receiver's queries and the relaying in `src/receiver.c`, the
 device numbers in `src/rcvtable.c`, the link side in `src/bluetooth_main.c`, and the product and
-unit IDs and the following of a wheel mode in `src/hidpp.c`.
+unit IDs, the following of a wheel mode, the undivert of the brightness keys answered in the
+device's place and the filtering of their held-controls events in `src/hidpp.c`.
 
 What the code does not show:
 
@@ -237,6 +240,9 @@ What the code does not show:
 - A Bluetooth device takes long HID++ reports only, so the dongle pads a short request to a long
   one.
 - Solaar sends a few hundred requests to read one device.
+- With the brightness keys set to Regular in Solaar they went dead, and set to Diverted each press
+  gave both the dongle's and Solaar's brightness events, and a lagging Solaar added a wrong step.
+  Solaar sets its saved diverts at connect in one batch and stops at the first error.
 
 [^hidpp-driver]: Linux [`hid-logitech-hidpp.c`](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c):
     reports a HID++ device's battery level and charging state, and turns on a Logitech mouse's
