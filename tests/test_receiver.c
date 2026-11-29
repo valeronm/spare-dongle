@@ -212,6 +212,21 @@ static void test_the_firmware_registers_give_the_version(void)
 	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x81, 0xf1, 0x02, 0, 1);
 }
 
+static void test_the_firmware_version_is_sent_as_decimal_digits_in_hex(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_mouse(false);
+	struct receiver_out out;
+
+	v.version[0] = 1;
+	v.version[1] = 10;
+	v.version[2] = 12;
+	out = ASK(&r, &v, 0x10, 0xff, 0x81, 0xf1, 0x01, 0, 0);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x81, 0xf1, 0x01, 0x01, 0x10);
+	out = ASK(&r, &v, 0x10, 0xff, 0x81, 0xf1, 0x02, 0, 0);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x81, 0xf1, 0x02, 0x00, 0x12);
+}
+
 static void test_a_pending_write_is_acknowledged(void)
 {
 	struct receiver r = {0};
@@ -336,6 +351,7 @@ int main(void)
 	RUN(test_sync_tells_only_changes_once_notices_are_on);
 	RUN(test_a_name_part_other_than_the_first_is_invalid);
 	RUN(test_the_firmware_registers_give_the_version);
+	RUN(test_the_firmware_version_is_sent_as_decimal_digits_in_hex);
 	RUN(test_a_pending_write_is_acknowledged);
 	RUN(test_a_long_request_is_forwarded_whole);
 	RUN(test_a_long_request_to_an_offline_device_is_unreachable);

@@ -40,6 +40,12 @@ _Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same 
 /* In the flags' middle byte. */
 #define FLAG_WIRELESS 0x01
 
+/* Version bytes read as decimal when printed in hex; above 99 only the last two digits fit. */
+static uint8_t bcd(uint8_t n)
+{
+	return (uint8_t)(((n / 10 % 10) << 4) | (n % 10));
+}
+
 static struct receiver_msg message(uint8_t report, uint8_t device, uint8_t subid, uint8_t address)
 {
 	struct receiver_msg m = {
@@ -155,11 +161,11 @@ static void receiver_register(struct receiver *r, const struct receiver_view *v,
 		/* Nothing is ever pending; the write is only acknowledged. */
 	} else if (subid == GET_SHORT && address == REG_FIRMWARE && params[0] == 0x01) {
 		m.bytes[4] = params[0];
-		m.bytes[5] = v->version[0];
-		m.bytes[6] = v->version[1];
+		m.bytes[5] = bcd(v->version[0]);
+		m.bytes[6] = bcd(v->version[1]);
 	} else if (subid == GET_SHORT && address == REG_FIRMWARE && params[0] == 0x02) {
 		m.bytes[4] = params[0];
-		m.bytes[6] = v->version[2];
+		m.bytes[6] = bcd(v->version[2]);
 	} else if (subid == GET_LONG && address == REG_UNIQUE_ID) {
 		m = message(HIDPP_LONG_REPORT_ID, RECEIVER_INDEX, subid, address);
 		memcpy(&m.bytes[4], v->serial, sizeof(v->serial));
