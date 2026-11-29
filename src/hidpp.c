@@ -103,7 +103,7 @@ static bool wanted(const struct hidpp *x, enum hidpp_step step)
 	case HIDPP_READ_WHEEL:
 		return x->wheel != 0 && x->wheel_multiplier == 0;
 	case HIDPP_SET_WHEEL:
-		return x->wheel != 0 && x->wheel_multiplier != 0 &&
+		return x->wheel != 0 && x->wheel_multiplier != 0 && !x->wheel_set_by_other &&
 		       x->wheel_mode != (x->hires_wanted ? HIDPP_WHEEL_HIRES : HIDPP_WHEEL_NOTCHES);
 	case HIDPP_FIND_INFO:
 		return x->ids_wanted && !x->info_known;
@@ -138,12 +138,13 @@ static void divert_end(struct hidpp *x, enum history_divert outcome, uint16_t ci
 
 static void wheel_end(struct hidpp *x, enum history_wheel outcome)
 {
+	bool hires = outcome == HISTORY_WHEEL_HIRES ||
+		     (outcome == HISTORY_WHEEL_BY_OTHER && x->wheel_mode == HIDPP_WHEEL_HIRES);
+
 	x->event = (struct hidpp_event){
 		.pending = true,
 		.detail = {.tag = DIAG_DETAIL_WHEEL_SET,
-			   .WHEEL_SET = {.outcome = outcome,
-					 .steps = outcome == HISTORY_WHEEL_HIRES ? x->wheel_multiplier
-										 : 0}}};
+			   .WHEEL_SET = {.outcome = outcome, .steps = hires ? x->wheel_multiplier : 0}}};
 }
 
 void hidpp_init(struct hidpp *x, enum device_kind kind)
@@ -160,6 +161,7 @@ void hidpp_start(struct hidpp *x)
 	x->diverted = 0;
 	x->refused = 0;
 	x->wheel_mode = HIDPP_WHEEL_UNKNOWN;
+	x->wheel_set_by_other = false;
 	x->step = HIDPP_IDLE;
 	if (x->controls_known && x->controls == 0) {
 		divert_end(x, HISTORY_DIVERT_NO_FEATURE, 0);
@@ -353,6 +355,9 @@ static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct 
 			wheel_end(x, HISTORY_WHEEL_REFUSED);
 		} else {
 			x->wheel_multiplier = m->params[0];
+			if (x->wheel_set_by_other && x->wheel_mode == HIDPP_WHEEL_HIRES) {
+				wheel_end(x, HISTORY_WHEEL_BY_OTHER);
+			}
 		}
 	} else if (x->step == HIDPP_SET_WHEEL && feature == x->wheel &&
 		   function == HIDPP_SET_WHEEL_MODE) {
@@ -387,12 +392,42 @@ static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct 
 	return true;
 }
 
+static void follow_wheel_set(struct hidpp *x, const struct hidpp_msg *m)
+{
+	uint8_t software = m->function & 0x0f;
+	enum hidpp_wheel_mode mode;
+	bool changed;
+
+	if (x->wheel == 0 || m->feature != x->wheel ||
+	    (m->function & 0xf0) != (HIDPP_SET_WHEEL_MODE & 0xf0) || software == 0 ||
+	    software == HIDPP_SOFTWARE_ID) {
+		return;
+	}
+	/* The reply to the dongle's own request in flight settles the mode, since the device applies
+	 * the two in the order their replies come. */
+	if (x->step == HIDPP_SET_WHEEL && x->awaiting) {
+		return;
+	}
+	mode = m->params[0] & HIDPP_WHEEL_MODE_HIRES_BIT ? HIDPP_WHEEL_HIRES : HIDPP_WHEEL_NOTCHES;
+	changed = mode != x->wheel_mode;
+	x->wheel_mode = mode;
+	if (changed && !(mode == HIDPP_WHEEL_HIRES && x->wheel_multiplier == 0)) {
+		wheel_end(x, HISTORY_WHEEL_BY_OTHER);
+	}
+	x->wheel_set_by_other = true;
+	x->at_start = false;
+	if (x->step == HIDPP_SET_WHEEL) {
+		hidpp_next(x);
+	}
+}
+
 bool hidpp_rx(struct hidpp *x, struct device_battery *b, const struct hidpp_msg *m,
 	      uint16_t *usage)
 {
 	if (hidpp_reply(x, b, m)) {
 		return false;
 	}
+	follow_wheel_set(x, m);
 	if (x->battery != 0 && m->feature == x->battery && m->function == HIDPP_BATTERY_EVENT) {
 		read_battery(b, m);
 		return false;
@@ -432,7 +467,7 @@ void hidpp_want_hires(struct hidpp *x, bool on)
 
 uint8_t hidpp_wheel_steps(const struct hidpp *x)
 {
-	return x->wheel_mode == HIDPP_WHEEL_HIRES ? x->wheel_multiplier : 1;
+	return x->wheel_mode == HIDPP_WHEEL_HIRES && x->wheel_multiplier != 0 ? x->wheel_multiplier : 1;
 }
 
 void hidpp_want_ids(struct hidpp *x)

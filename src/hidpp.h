@@ -89,6 +89,8 @@ struct hidpp {
 	bool hires_sent;
 	/* The mode the mouse last confirmed; a mouse can come back from a disconnect in either. */
 	enum hidpp_wheel_mode wheel_mode;
+	/* Another requester set the wheel since this connect. */
+	bool wheel_set_by_other;
 	/* Requests the device took without answering. */
 	uint8_t tries;
 	bool awaiting;
@@ -126,8 +128,9 @@ bool hidpp_request(struct hidpp *x, uint8_t device, uint64_t now_ms, uint32_t re
 		   struct hidpp_msg *out);
 /* Records that the device took the request hidpp_request wrote. */
 void hidpp_taken(struct hidpp *x, uint64_t now_ms);
-/* Takes a message from the device, updating the battery it reports. Returns true for a
- * diverted-controls event, with the usage of the first held control in the table, or 0. */
+/* Takes a message from the device, updating the battery it reports and following a wheel mode
+ * another requester set. Returns true for a diverted-controls event, with the usage of the first
+ * held control in the table, or 0. */
 bool hidpp_rx(struct hidpp *x, struct device_battery *b, const struct hidpp_msg *m,
 	      uint16_t *usage);
 /* Sets the wheel resolution the host wants; the run sets the mouse's wheel to it. */

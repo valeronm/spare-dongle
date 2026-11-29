@@ -313,7 +313,8 @@ pub enum EventType {
     /// Byte a is a `Divert`; b and c count the controls diverted and refused, and value holds an
     /// unanswered control, or 0 for an unanswered feature lookup.
     KeysDiverted,
-    /// Byte a is a `Wheel`; b holds the steps per notch in high resolution.
+    /// Byte a is a `Wheel`; b holds the steps per notch in high resolution, or 0 for `ByOther`
+    /// in notches.
     WheelSet,
     BtPasskeyAwaited,
     KeyboardForgotten,
@@ -377,6 +378,8 @@ pub enum Wheel {
     NoFeature,
     Unanswered,
     Refused,
+    /// Another program changed the resolution; the steps tell high resolution from notches.
+    ByOther,
 }
 
 codes!(Wheel {
@@ -384,7 +387,8 @@ codes!(Wheel {
     Notches,
     NoFeature,
     Unanswered,
-    Refused
+    Refused,
+    ByOther
 });
 
 /// Byte a of `EventType::BtRefused`.
@@ -743,7 +747,7 @@ pub enum Detail {
     WheelSet {
         /// A `Wheel`.
         outcome: u8,
-        /// The steps per notch in high resolution.
+        /// The steps per notch in high resolution; 0 for notches after `ByOther`.
         steps: u8,
     },
     BtPasskeyAwaited {

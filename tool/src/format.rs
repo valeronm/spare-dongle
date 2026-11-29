@@ -1092,6 +1092,12 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
                 "mouse wheel left in notches: HID++ request unanswered".into()
             }
             Some(Wheel::Refused) => "mouse wheel left in notches: HID++ request refused".into(),
+            Some(Wheel::ByOther) if steps > 0 => {
+                format!(
+                    "mouse wheel in high resolution, {steps} steps per notch, set by another program"
+                )
+            }
+            Some(Wheel::ByOther) => "mouse wheel in notches, set by another program".into(),
             None => format!("mouse wheel setting ended with outcome {outcome}"),
         },
         Err(t) => format!("unknown event {t}"),
@@ -2002,6 +2008,14 @@ mod tests {
         assert_eq!(
             d(event(EventType::WheelSet, 4, 0, 0, 0)),
             "mouse wheel left in notches: HID++ request refused"
+        );
+        assert_eq!(
+            d(event(EventType::WheelSet, 5, 8, 0, 0)),
+            "mouse wheel in high resolution, 8 steps per notch, set by another program"
+        );
+        assert_eq!(
+            d(event(EventType::WheelSet, 5, 0, 0, 0)),
+            "mouse wheel in notches, set by another program"
         );
     }
 

@@ -495,8 +495,285 @@ static void test_a_wheel_change_during_the_id_steps_sets_the_wheel_before_the_id
 	CHECK(x.ids_known);
 }
 
+static void mouse_past_no_battery(struct hidpp *x, struct device_battery *b)
+{
+	hidpp_init(x, DEVICE_KIND_MOUSE);
+	*b = DEVICE_BATTERY_UNKNOWN;
+	hidpp_start(x);
+	request(x, 0);
+	reply(x, b, 0x00, 0x01, 0x00, 0x00, 0x00);
+	request(x, 10);
+	reply(x, b, 0x00, 0x01, 0x00, 0x00, 0x00);
+}
+
+static void mouse_run_done(struct hidpp *x, struct device_battery *b)
+{
+	mouse_past_no_battery(x, b);
+	request(x, 20);
+	reply(x, b, 0x00, 0x01, WHEEL_AT, 0x00, 0x00);
+	request(x, 30);
+	reply(x, b, WHEEL_AT, 0x01, 8, 0x00, 0x00);
+	request(x, 40);
+	reply(x, b, WHEEL_AT, 0x21, 0x00, 0x00, 0x00);
+}
+
+#define SOLAAR_SET 0x2b
+
+static void heard(struct hidpp *x, uint8_t feature, uint8_t function, uint8_t mode)
+{
+	struct device_battery b = DEVICE_BATTERY_UNKNOWN;
+
+	reply(x, &b, feature, function, mode, 0x00, 0x00);
+}
+
+static void test_another_requesters_wheel_mode_is_followed_and_kept(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_run_done(&x, &b);
+	CHECK_EQ(hidpp_wheel_steps(&x), 1);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	CHECK_EQ(hidpp_wheel_steps(&x), 8);
+	hidpp_want_hires(&x, false);
+	CHECK(!hidpp_request(&x, DEVICE, 50, 1000, &m));
+}
+
+static void test_a_new_connect_applies_the_dongles_wheel_mode_again(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_run_done(&x, &b);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	hidpp_start(&x);
+	m = request(&x, 100);
+	CHECK_EQ(m.feature, WHEEL_AT);
+	CHECK_EQ(m.function, 0x21);
+	CHECK_EQ(m.params[0], 0x00);
+}
+
+static void test_a_wheel_message_that_is_not_another_requesters_set_is_ignored(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+
+	mouse_run_done(&x, &b);
+	heard(&x, WHEEL_AT, 0x1b, 0x02);
+	heard(&x, WHEEL_AT, 0x20, 0x02);
+	heard(&x, WHEEL_AT, 0x00, 0x02);
+	heard(&x, WHEEL_AT, 0x21, 0x02);
+	heard(&x, 0xff, WHEEL_AT, 0x2b);
+	heard(&x, WHEEL_AT + 1, SOLAAR_SET, 0x02);
+	CHECK_EQ(hidpp_wheel_steps(&x), 1);
+}
+
+static void test_a_set_before_the_wheel_feature_is_known_is_ignored(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_past_no_battery(&x, &b);
+	request(&x, 20);
+	heard(&x, 0, SOLAAR_SET, 0x02);
+	reply(&x, &b, 0x00, 0x01, WHEEL_AT, 0x00, 0x00);
+	m = request(&x, 30);
+	CHECK_EQ(m.feature, WHEEL_AT);
+	CHECK_EQ(m.function, 0x01);
+}
+
+static void test_a_set_before_the_multiplier_is_read_never_makes_the_steps_zero(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_past_no_battery(&x, &b);
+	request(&x, 20);
+	reply(&x, &b, 0x00, 0x01, WHEEL_AT, 0x00, 0x00);
+	request(&x, 30);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	CHECK(hidpp_wheel_steps(&x) >= 1);
+	reply(&x, &b, WHEEL_AT, 0x01, 8, 0x00, 0x00);
+	CHECK_EQ(hidpp_wheel_steps(&x), 8);
+	CHECK(!hidpp_request(&x, DEVICE, 40, 1000, &m));
+}
+
+static void test_a_set_while_the_dongles_own_is_in_flight_leaves_the_decision_to_its_reply(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_run_done(&x, &b);
+	hidpp_start(&x);
+	request(&x, 100);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	reply(&x, &b, WHEEL_AT, 0x21, 0x00, 0x00, 0x00);
+	CHECK_EQ(hidpp_wheel_steps(&x), 1);
+	CHECK(!hidpp_request(&x, DEVICE, 110, 1000, &m));
+}
+
+static void test_a_set_before_the_dongles_own_is_sent_replaces_it_and_the_next_connect_restarts(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_run_done(&x, &b);
+	hidpp_start(&x);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	CHECK(!hidpp_request(&x, DEVICE, 100, 1000, &m));
+	CHECK_EQ(hidpp_wheel_steps(&x), 8);
+	hidpp_start(&x);
+	m = request(&x, 200);
+	CHECK_EQ(m.feature, WHEEL_AT);
+	CHECK_EQ(m.function, 0x21);
+}
+
+static void test_a_set_heard_on_the_first_request_does_not_survive_a_reconnect(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_with_wheel(&x, &b);
+	request(&x, 40);
+	reply(&x, &b, WHEEL_AT, 0x21, 0x00, 0x00, 0x00);
+	hidpp_start(&x);
+	request(&x, 100);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	hidpp_start(&x);
+	request(&x, 110);
+	reply(&x, &b, 0x04, 0x01, 80, 0x00, 0x00);
+	m = request(&x, 120);
+	CHECK_EQ(m.feature, WHEEL_AT);
+	CHECK_EQ(m.function, 0x21);
+}
+
+static void test_a_wheel_the_pc_asks_for_after_another_requesters_set_waits_for_the_next_connect(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_run_done(&x, &b);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	hidpp_want_hires(&x, true);
+	hidpp_want_hires(&x, false);
+	CHECK(!hidpp_request(&x, DEVICE, 100, 1000, &m));
+	CHECK_EQ(hidpp_wheel_steps(&x), 8);
+	hidpp_start(&x);
+	m = request(&x, 200);
+	CHECK_EQ(m.feature, WHEEL_AT);
+	CHECK_EQ(m.params[0], 0x00);
+}
+
+static void test_a_resolution_another_requester_set_is_reported_once(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_event event;
+
+	mouse_run_done(&x, &b);
+	hidpp_take_event(&x, &event);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	check_wheel_event(&x, HISTORY_WHEEL_BY_OTHER, 8);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x06);
+	CHECK(!hidpp_take_event(&x, &event));
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x00);
+	check_wheel_event(&x, HISTORY_WHEEL_BY_OTHER, 0);
+}
+
+static void test_a_set_that_leaves_the_resolution_reports_nothing(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_event event;
+
+	mouse_run_done(&x, &b);
+	hidpp_take_event(&x, &event);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x05);
+	CHECK(!hidpp_take_event(&x, &event));
+}
+
+static void mouse_at_wheel_read(struct hidpp *x, struct device_battery *b)
+{
+	mouse_past_no_battery(x, b);
+	request(x, 20);
+	reply(x, b, 0x00, 0x01, WHEEL_AT, 0x00, 0x00);
+	request(x, 30);
+}
+
+static void test_a_high_resolution_set_before_the_multiplier_is_reported_once_it_is_read(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_event event;
+
+	mouse_at_wheel_read(&x, &b);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	CHECK(!hidpp_take_event(&x, &event));
+	reply(&x, &b, WHEEL_AT, 0x01, 8, 0x00, 0x00);
+	check_wheel_event(&x, HISTORY_WHEEL_BY_OTHER, 8);
+}
+
+static void test_a_notches_set_before_the_multiplier_is_reported_at_once(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+
+	mouse_at_wheel_read(&x, &b);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x00);
+	check_wheel_event(&x, HISTORY_WHEEL_BY_OTHER, 0);
+	reply(&x, &b, WHEEL_AT, 0x01, 8, 0x00, 0x00);
+	CHECK(!hidpp_take_event(&x, &(struct hidpp_event){0}));
+}
+
+static void test_a_high_resolution_set_then_notches_before_the_multiplier_reports_notches_only(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+
+	mouse_at_wheel_read(&x, &b);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x00);
+	check_wheel_event(&x, HISTORY_WHEEL_BY_OTHER, 0);
+	reply(&x, &b, WHEEL_AT, 0x01, 8, 0x00, 0x00);
+	CHECK(!hidpp_take_event(&x, &(struct hidpp_event){0}));
+}
+
+static void test_a_failed_capability_read_after_a_high_resolution_set_reports_only_the_refusal(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+
+	mouse_at_wheel_read(&x, &b);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	reply(&x, &b, 0xff, WHEEL_AT, 0x01, 0x00, 0x00);
+	check_wheel_event(&x, HISTORY_WHEEL_REFUSED, 0);
+}
+
 int main(void)
 {
+	RUN(test_another_requesters_wheel_mode_is_followed_and_kept);
+	RUN(test_a_new_connect_applies_the_dongles_wheel_mode_again);
+	RUN(test_a_wheel_message_that_is_not_another_requesters_set_is_ignored);
+	RUN(test_a_set_before_the_wheel_feature_is_known_is_ignored);
+	RUN(test_a_set_before_the_multiplier_is_read_never_makes_the_steps_zero);
+	RUN(test_a_set_while_the_dongles_own_is_in_flight_leaves_the_decision_to_its_reply);
+	RUN(test_a_set_before_the_dongles_own_is_sent_replaces_it_and_the_next_connect_restarts);
+	RUN(test_a_set_heard_on_the_first_request_does_not_survive_a_reconnect);
+	RUN(test_a_wheel_the_pc_asks_for_after_another_requesters_set_waits_for_the_next_connect);
+	RUN(test_a_resolution_another_requester_set_is_reported_once);
+	RUN(test_a_set_that_leaves_the_resolution_reports_nothing);
+	RUN(test_a_high_resolution_set_before_the_multiplier_is_reported_once_it_is_read);
+	RUN(test_a_notches_set_before_the_multiplier_is_reported_at_once);
+	RUN(test_a_high_resolution_set_then_notches_before_the_multiplier_reports_notches_only);
+	RUN(test_a_failed_capability_read_after_a_high_resolution_set_reports_only_the_refusal);
 	RUN(test_wanted_ids_are_read_after_the_rest_of_the_run);
 	RUN(test_an_error_reading_the_ids_leaves_them_unknown_until_the_next_start);
 	RUN(test_a_run_that_did_not_ask_for_ids_sends_no_info_request);
