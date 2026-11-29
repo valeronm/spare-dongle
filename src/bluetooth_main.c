@@ -11,6 +11,7 @@
 #include "hidkeys.h"
 #include "hidmap.h"
 #include "hidpp.h"
+#include "rcvtable.h"
 #include "store.h"
 #include "usb.h"
 
@@ -24,6 +25,7 @@ static uint8_t map_bytes[BLE_MAP_MAX];
 static struct hidmap maps[DEVICE_SLOTS];
 static struct btpolicy policy;
 static struct btlist list;
+static struct rcvtable numbers;
 static struct btpair pair;
 
 /* What the dongle learns of a connected device; it starts over at each connection. */
@@ -153,6 +155,21 @@ static bool pairing(void)
 	return btpair_is_open(&pair, k_uptime_get_32());
 }
 
+static void connected_addresses(const uint8_t *connected[DEVICE_SLOTS])
+{
+	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+		connected[s] = btpolicy_is_ready(&policy, s) ? btpolicy_peer(&policy, s) : NULL;
+	}
+}
+
+static void receiver_view(struct receiver_view *v)
+{
+	const uint8_t *connected[DEVICE_SLOTS];
+
+	connected_addresses(connected);
+	rcvtable_view(&numbers, &list, connected, v);
+}
+
 static const struct core_loop loop = {
 	.take_noise = ble_take_noise,
 	.slot_count = DEVICE_SLOTS,
@@ -160,6 +177,7 @@ static const struct core_loop loop = {
 	.fill_status = fill_status,
 	.host_suspended = host_suspended,
 	.pairing = pairing,
+	.receiver_view = receiver_view,
 };
 
 static const char *map_fault(enum hidmap_result result)
@@ -179,10 +197,18 @@ static const char *map_fault(enum hidmap_result result)
 	return "usable";
 }
 
+static void reconcile_numbers(void)
+{
+	if (rcvtable_reconcile(&numbers, &list)) {
+		store_save_receiver(&numbers);
+	}
+}
+
 static void save_list(bool changed)
 {
 	if (changed) {
 		store_save_bluetooth(&list);
+		reconcile_numbers();
 	}
 }
 
@@ -196,7 +222,11 @@ static void load_list(void)
 	if (!store_load_bluetooth(&list) || list.count > BTPOLICY_STORED_MAX) {
 		list = (struct btlist){0};
 	}
+	if (!store_load_receiver(&numbers)) {
+		numbers = (struct rcvtable){0};
+	}
 	save_list(btlist_reconcile(&list, bonded, MIN(n, BTPOLICY_STORED_MAX)));
+	reconcile_numbers();
 }
 
 /* The cause is a HISTORY_FORGOTTEN_* value, logged once the bond is deleted. */
@@ -372,6 +402,7 @@ static void on_map_read(uint8_t slot)
 
 		if (memcmp(runs[slot].addr, peer, BTPOLICY_ADDR_LEN) != 0) {
 			hidpp_init(&runs[slot].hidpp, kind);
+			hidpp_want_ids(&runs[slot].hidpp);
 			memcpy(runs[slot].addr, peer, BTPOLICY_ADDR_LEN);
 		}
 		hidpp_start(&runs[slot].hidpp);
@@ -618,9 +649,7 @@ static void send_devices(const struct diag_request *req)
 	const uint8_t *connected[DEVICE_SLOTS];
 	size_t n;
 
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
-		connected[s] = btpolicy_is_ready(&policy, s) ? btpolicy_peer(&policy, s) : NULL;
-	}
+	connected_addresses(connected);
 	n = btlist_devices(&list, connected, ble_bond_secure, devices);
 	core_reply_devices(req, devices, n);
 }
@@ -720,6 +749,10 @@ static void run_hidpp(uint8_t slot, uint32_t now)
 	}
 	if (hidpp_take_event(x, &event)) {
 		core_log(slot, event.detail);
+	}
+	if (x->ids_known && rcvtable_learned(&numbers, &list, btpolicy_peer(&policy, slot),
+					     x->product, x->unit_id)) {
+		store_save_receiver(&numbers);
 	}
 }
 

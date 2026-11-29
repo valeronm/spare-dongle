@@ -19,7 +19,7 @@ target_sources(app PRIVATE
   src/link.c src/store.c src/diag.c src/history.c src/pairwin.c src/chanwatch.c
   src/ble.c src/bluetooth_main.c src/hidmap.c src/hidkeys.c src/hidpp.c
   src/btpolicy.c src/btpair.c src/btlist.c src/btseen.c src/bootinfo.c src/blink.c
-  src/receiver.c)
+  src/receiver.c src/rcvtable.c)
 
 include(ffi/diagwire.cmake)
 # CONFIG_FPU is off, so the firmware uses the soft-float ABI.

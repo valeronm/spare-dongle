@@ -42,6 +42,7 @@ target_compile_definitions(test_hidkeys PRIVATE
   FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 suite(btpolicy ../src/btpolicy.c)
 suite(btlist ../src/btlist.c)
+suite(rcvtable ../src/rcvtable.c ../src/btlist.c)
 suite(btseen ../src/btseen.c)
 suite(btpair ../src/btpair.c ../src/btpolicy.c ../src/btseen.c ../src/pairwin.c)
 suite(bootinfo ../src/bootinfo.c)

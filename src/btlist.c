@@ -142,6 +142,16 @@ enum device_kind btlist_kind(const struct btlist *l, const uint8_t *addr)
 	return e ? e->kind : DEVICE_NO_KIND;
 }
 
+uint8_t btlist_slot(const uint8_t *const connected[DEVICE_SLOTS], const uint8_t *addr)
+{
+	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+		if (connected[s] && memcmp(addr, connected[s], BTPOLICY_ADDR_LEN) == 0) {
+			return s;
+		}
+	}
+	return DEVICE_NO_SLOT;
+}
+
 _Static_assert(BTPOLICY_ADDR_LEN == DIAG_ADDR_LEN, "a device list carries the whole address");
 _Static_assert(BTPOLICY_STORED_MAX <= DIAG_STORED_MAX, "a device list carries every device");
 
@@ -161,15 +171,10 @@ size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[DEV
 		out[i] = (struct diag_device){
 			.kind = e->kind,
 			.pairing = btlist_pairing(e, secure(e->addr)),
-			.slot = DEVICE_NO_SLOT,
+			.slot = btlist_slot(connected, e->addr),
 		};
 		memcpy(out[i].addr, e->addr, sizeof(out[i].addr));
 		memcpy(out[i].name, e->name, sizeof(out[i].name));
-		for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
-			if (connected[s] && memcmp(e->addr, connected[s], BTPOLICY_ADDR_LEN) == 0) {
-				out[i].slot = s;
-			}
-		}
 	}
 	return l->count;
 }

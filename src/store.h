@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 struct btlist;
+struct rcvtable;
 struct k_work;
 
 int store_init(void);
@@ -33,6 +34,9 @@ bool store_load_bluetooth(struct btlist *out);
 /* Writes through store_run, the latest list when several wait, and reports a failure on the
  * console. */
 void store_save_bluetooth(const struct btlist *list);
+bool store_load_receiver(struct rcvtable *out);
+/* Writes as store_save_bluetooth does. */
+void store_save_receiver(const struct rcvtable *t);
 bool store_load_protocol(uint8_t *out);
 int store_save_protocol(uint8_t value);
 

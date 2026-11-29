@@ -4,6 +4,7 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/printk.h>
 #include "btlist.h"
+#include "rcvtable.h"
 #include "store.h"
 
 #define NUPHY_KEY "dongle/channels"
@@ -13,6 +14,7 @@
 #define UNIFYING_SINGLE_KEY "dongle/unifying"
 #define PROTOCOL_KEY "dongle/protocol"
 #define BLUETOOTH_KEY "dongle/bluetooth"
+#define RECEIVER_KEY "dongle/receiver"
 
 static bool load_exact(const char *key, void *out, size_t len)
 {
@@ -164,4 +166,35 @@ void store_save_bluetooth(const struct btlist *list)
 	list_pending = *list;
 	k_mutex_unlock(&pending_lock);
 	store_run(&list_save);
+}
+
+bool store_load_receiver(struct rcvtable *out)
+{
+	return load_exact(RECEIVER_KEY, out, sizeof(*out));
+}
+
+static struct rcvtable table_pending;
+
+static void save_receiver(struct k_work *work)
+{
+	static struct rcvtable table;
+	int err;
+
+	k_mutex_lock(&pending_lock, K_FOREVER);
+	table = table_pending;
+	k_mutex_unlock(&pending_lock);
+	err = settings_save_one(RECEIVER_KEY, &table, sizeof(table));
+	if (err) {
+		printk("receiver table not saved: %d\n", err);
+	}
+}
+
+static K_WORK_DEFINE(receiver_save, save_receiver);
+
+void store_save_receiver(const struct rcvtable *t)
+{
+	k_mutex_lock(&pending_lock, K_FOREVER);
+	table_pending = *t;
+	k_mutex_unlock(&pending_lock);
+	store_run(&receiver_save);
 }

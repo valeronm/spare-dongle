@@ -50,6 +50,9 @@ bool btlist_has(const struct btlist *l, const uint8_t *addr);
 /* DEVICE_NO_KIND for an address not in the list. */
 enum device_kind btlist_kind(const struct btlist *l, const uint8_t *addr);
 
+/* The slot whose connected address is addr, or DEVICE_NO_SLOT. */
+uint8_t btlist_slot(const uint8_t *const connected[DEVICE_SLOTS], const uint8_t *addr);
+
 /* secure tells whether the entry paired with LE Secure Connections. */
 uint8_t btlist_pairing(const struct btlist_entry *e, bool secure);
 
