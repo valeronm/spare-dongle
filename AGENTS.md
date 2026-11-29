@@ -5,7 +5,7 @@
 - `src/nuphy.*`, `src/reports.*`, `src/chanpick.*`, `src/noise.*`, `src/link.*`,
   `src/history.*`, `src/protocol.*`, `src/pairwin.*`, `src/unifying.*`, `src/unifying_pairing.*`,
   `src/chanwatch.*`, `src/hidmap.*`, `src/hidkeys.*`, `src/hidpp.*`, `src/btpolicy.*`,
-  `src/btpair.*`, `src/btlist.*`, `src/btseen.*`, `src/bootinfo.*`, `src/blink.*`,
+  `src/btpair.*`, `src/receiver.*`, `src/btlist.*`, `src/btseen.*`, `src/bootinfo.*`, `src/blink.*`,
   `src/chanmove.h` and `src/device.h` include only the C standard library, each other and the
   header `ffi` generates. Their tests build them with the host compiler, where no Zephyr, nrfx or
   ESB header exists.

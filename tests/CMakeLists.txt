@@ -31,6 +31,7 @@ target_compile_definitions(test_history PRIVATE
   FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tool/fixtures")
 suite(unifying ../src/unifying.c ../src/unifying_pairing.c ../src/hidpp.c ../src/pairwin.c ../src/reports.c)
 suite(hidpp ../src/hidpp.c)
+suite(receiver ../src/receiver.c)
 suite(protocol ../src/protocol.c)
 suite(pairwin ../src/pairwin.c)
 suite(hidmap ../src/hidmap.c)

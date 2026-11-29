@@ -1,0 +1,253 @@
+#include <string.h>
+
+#include "hidpp.h"
+#include "receiver.h"
+
+_Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same length in both");
+
+#define RECEIVER_INDEX 0xff
+#define DEVICE_INDEX 0xff
+
+#define SET_SHORT 0x80
+#define GET_SHORT 0x81
+#define GET_LONG 0x83
+#define ERROR_REPLY 0x8f
+#define HIDPP2_ERROR 0xff
+
+#define REG_NOTIFICATIONS 0x00
+#define REG_CONNECTION 0x02
+#define REG_PENDING 0x03
+#define REG_FIRMWARE 0xf1
+#define REG_INFO 0xb5
+#define REG_UNIQUE_ID 0xfb
+#define INFO_PAIRING 0x50
+#define INFO_NAME 0x60
+#define LIST_DEVICES 0x02
+#define NAME_PART 0x01
+
+#define ERR_INVALID_SUBID 0x01
+#define ERR_INVALID_ADDRESS 0x02
+#define ERR_INVALID_VALUE 0x03
+#define ERR_UNKNOWN_DEVICE 0x08
+#define ERR_RESOURCE 0x09
+
+#define NOTICE_UNPAIRED 0x40
+#define NOTICE_CONNECTION 0x41
+#define UNPAIRED_ADDRESS 0x02
+#define BOLT_PROTOCOL 0x10
+#define LINK_ENCRYPTED 0x20
+#define LINK_DOWN 0x40
+/* In the flags' middle byte. */
+#define FLAG_WIRELESS 0x01
+
+static struct receiver_msg message(uint8_t report, uint8_t device, uint8_t subid, uint8_t address)
+{
+	struct receiver_msg m = {
+		.len = report == HIDPP_LONG_REPORT_ID ? RECEIVER_LONG_LEN : RECEIVER_SHORT_LEN,
+		.bytes = {report, device, subid, address},
+	};
+
+	return m;
+}
+
+static void push(struct receiver_out *out, struct receiver_msg m)
+{
+	if (out->count < RECEIVER_OUT_MAX) {
+		out->msgs[out->count++] = m;
+	}
+}
+
+static struct receiver_msg error(uint8_t device, uint8_t subid, uint8_t address, uint8_t code)
+{
+	struct receiver_msg m = message(HIDPP_SHORT_REPORT_ID, device, ERROR_REPLY, subid);
+
+	m.bytes[4] = address;
+	m.bytes[5] = code;
+	return m;
+}
+
+static uint8_t bolt_kind(enum device_kind kind)
+{
+	return kind == DEVICE_KIND_MOUSE ? 0x02 : 0x01;
+}
+
+static struct receiver_msg connection_notice(uint8_t number, const struct receiver_device *d)
+{
+	struct receiver_msg m = message(HIDPP_SHORT_REPORT_ID, number, NOTICE_CONNECTION, BOLT_PROTOCOL);
+
+	m.bytes[4] = bolt_kind(d->kind) | (d->online ? LINK_ENCRYPTED : LINK_DOWN);
+	m.bytes[5] = (uint8_t)d->wpid;
+	m.bytes[6] = (uint8_t)(d->wpid >> 8);
+	return m;
+}
+
+static void tell(struct receiver *r, uint8_t i, const struct receiver_device *d)
+{
+	r->told[i].listed = d->listed;
+	r->told[i].online = d->online;
+	r->told[i].kind = d->kind;
+	r->told[i].wpid = d->wpid;
+}
+
+static const struct receiver_device *listed(const struct receiver_view *v, uint8_t number)
+{
+	if (number < 1 || number > RECEIVER_SLOTS || !v->devices[number - 1].listed) {
+		return NULL;
+	}
+	return &v->devices[number - 1];
+}
+
+static void read_info(const struct receiver_view *v, const uint8_t *params, struct receiver_out *out)
+{
+	uint8_t param = params[0];
+	uint8_t group = param & 0xf0;
+	const struct receiver_device *d = listed(v, param & 0x0f);
+	struct receiver_msg m = message(HIDPP_LONG_REPORT_ID, RECEIVER_INDEX, GET_LONG, REG_INFO);
+	uint8_t *p = &m.bytes[4];
+
+	if (d == NULL || (group != INFO_PAIRING && group != INFO_NAME) ||
+	    (group == INFO_NAME && params[1] != NAME_PART)) {
+		bool known = group == INFO_PAIRING || group == INFO_NAME;
+
+		push(out, error(RECEIVER_INDEX, GET_LONG, REG_INFO,
+				known && d == NULL ? ERR_UNKNOWN_DEVICE : ERR_INVALID_VALUE));
+		return;
+	}
+	p[0] = param;
+	if (group == INFO_PAIRING) {
+		p[1] = bolt_kind(d->kind);
+		p[2] = (uint8_t)d->wpid;
+		p[3] = (uint8_t)(d->wpid >> 8);
+		memcpy(&p[4], d->unit_id, sizeof(d->unit_id));
+	} else {
+		size_t len = strlen(d->name);
+
+		p[1] = NAME_PART;
+		p[2] = (uint8_t)len;
+		memcpy(&p[3], d->name, len);
+	}
+	push(out, m);
+}
+
+static void receiver_register(struct receiver *r, const struct receiver_view *v, uint8_t subid,
+			      uint8_t address, const uint8_t *params, struct receiver_out *out)
+{
+	struct receiver_msg m = message(HIDPP_SHORT_REPORT_ID, RECEIVER_INDEX, subid, address);
+
+	if (subid == SET_SHORT && address == REG_NOTIFICATIONS) {
+		memcpy(r->flags, params, sizeof(r->flags));
+	} else if (subid == GET_SHORT && address == REG_NOTIFICATIONS) {
+		memcpy(&m.bytes[4], r->flags, sizeof(r->flags));
+	} else if (subid == GET_SHORT && address == REG_CONNECTION) {
+		for (uint8_t i = 0; i < RECEIVER_SLOTS; i++) {
+			m.bytes[5] += v->devices[i].listed;
+		}
+	} else if (subid == SET_SHORT && address == REG_CONNECTION && params[0] == LIST_DEVICES) {
+		push(out, m);
+		for (uint8_t i = 0; i < RECEIVER_SLOTS; i++) {
+			if (v->devices[i].listed) {
+				push(out, connection_notice(i + 1, &v->devices[i]));
+			}
+			tell(r, i, &v->devices[i]);
+		}
+		return;
+	} else if (subid == SET_SHORT && address == REG_PENDING) {
+		/* Nothing is ever pending; the write is only acknowledged. */
+	} else if (subid == GET_SHORT && address == REG_FIRMWARE && params[0] == 0x01) {
+		m.bytes[4] = params[0];
+		m.bytes[5] = v->version[0];
+		m.bytes[6] = v->version[1];
+	} else if (subid == GET_SHORT && address == REG_FIRMWARE && params[0] == 0x02) {
+		m.bytes[4] = params[0];
+		m.bytes[6] = v->version[2];
+	} else if (subid == GET_LONG && address == REG_UNIQUE_ID) {
+		m = message(HIDPP_LONG_REPORT_ID, RECEIVER_INDEX, subid, address);
+		memcpy(&m.bytes[4], v->serial, sizeof(v->serial));
+	} else if (subid == GET_LONG && address == REG_INFO) {
+		read_info(v, params, out);
+		return;
+	} else {
+		m = error(RECEIVER_INDEX, subid, address,
+			  subid < SET_SHORT ? ERR_INVALID_SUBID : ERR_INVALID_ADDRESS);
+	}
+	push(out, m);
+}
+
+void receiver_from_host(struct receiver *r, const struct receiver_view *v, const uint8_t *report,
+			size_t len, struct receiver_out *out)
+{
+	uint8_t data[RECEIVER_DATA_LEN] = {0};
+	const struct receiver_device *d;
+	uint8_t number;
+	size_t want;
+
+	*out = (struct receiver_out){0};
+	if (len < 1 || (report[0] != HIDPP_SHORT_REPORT_ID && report[0] != HIDPP_LONG_REPORT_ID)) {
+		return;
+	}
+	want = report[0] == HIDPP_LONG_REPORT_ID ? RECEIVER_LONG_LEN : RECEIVER_SHORT_LEN;
+	if (len < want) {
+		return;
+	}
+	memcpy(data, &report[1], want - 1);
+	number = data[0];
+	if (number == RECEIVER_INDEX) {
+		receiver_register(r, v, data[1], data[2], &data[3], out);
+		return;
+	}
+	d = listed(v, number);
+	if (d == NULL || !d->online) {
+		push(out, error(number, data[1], data[2], d ? ERR_RESOURCE : ERR_UNKNOWN_DEVICE));
+		return;
+	}
+	if ((data[2] & 0x0f) == HIDPP_SOFTWARE_ID) {
+		push(out, error(number, data[1], data[2], ERR_INVALID_VALUE));
+		return;
+	}
+	out->forward_number = number;
+	memcpy(out->forward, data, sizeof(data));
+	out->forward[0] = DEVICE_INDEX;
+}
+
+void receiver_unreachable(uint8_t number, const uint8_t forward[RECEIVER_DATA_LEN],
+			  struct receiver_msg *out)
+{
+	*out = error(number, forward[1], forward[2], ERR_RESOURCE);
+}
+
+bool receiver_from_device(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],
+			  struct receiver_msg *out)
+{
+	uint8_t function = data[1] == HIDPP2_ERROR ? data[3] : data[2];
+
+	if ((function & 0x0f) == HIDPP_SOFTWARE_ID) {
+		return false;
+	}
+	*out = (struct receiver_msg){.len = RECEIVER_LONG_LEN, .bytes = {HIDPP_LONG_REPORT_ID}};
+	memcpy(&out->bytes[1], data, RECEIVER_DATA_LEN);
+	out->bytes[1] = number;
+	return true;
+}
+
+void receiver_sync(struct receiver *r, const struct receiver_view *v, struct receiver_out *out)
+{
+	bool notices = r->flags[1] & FLAG_WIRELESS;
+
+	*out = (struct receiver_out){0};
+	for (uint8_t i = 0; i < RECEIVER_SLOTS; i++) {
+		const struct receiver_device *d = &v->devices[i];
+		bool same = r->told[i].listed == d->listed &&
+			    (!d->listed || (r->told[i].online == d->online &&
+					    r->told[i].kind == d->kind && r->told[i].wpid == d->wpid));
+
+		if (same) {
+			continue;
+		}
+		if (notices) {
+			push(out, d->listed ? connection_notice(i + 1, d)
+					    : message(HIDPP_SHORT_REPORT_ID, i + 1, NOTICE_UNPAIRED,
+						      UNPAIRED_ADDRESS));
+		}
+		tell(r, i, d);
+	}
+}

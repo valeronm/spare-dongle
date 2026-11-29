@@ -15,6 +15,8 @@
 /* The bytes after the report ID: device, feature and function, then the parameters. */
 #define HIDPP_HEADER_LEN 3
 #define HIDPP_LONG_LEN (HIDPP_HEADER_LEN + HIDPP_PARAMS_MAX)
+/* The software ID of the dongle's own requests. */
+#define HIDPP_SOFTWARE_ID 0x01
 #define HIDPP_BRIGHTNESS_DOWN 0x70
 #define HIDPP_BRIGHTNESS_UP 0x6f
 
