@@ -30,6 +30,14 @@
   PHY, and what the device asked for, and the live view shows the interval and PHY on its link row.
 - A Bluetooth mouse whose report flags disagree with its report types, such as the Mi Silent Mouse,
   connects instead of dropping its link after every setup.
+- In Bluetooth mode Solaar, once patched to know the dongle with a patch not yet published, lists up
+  to six paired Logitech devices, connected or not, and configures the connected ones, while pairing
+  and forgetting stay in the tool.
+- Without that patch, Solaar shows the dongle, in every mode, as an unrecognized device, "Unknown
+  device 4E44", with nothing to configure.
+- Any program running as the user can now change a connected Logitech device's settings through the
+  dongle, including what its keys send, as through a Logitech receiver.
+- The events record a Logitech mouse's wheel resolution set by another program, such as Solaar.
 - The diagnostic protocol is now 7, so the 0.7.0 tool and earlier can only `flash` new firmware.
 
 ## [0.7.0] - 2026-11-26

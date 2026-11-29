@@ -54,7 +54,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Events | no | connects, disconnects, pairings, refused pairings and switches of the keyboard and mouse used last | 🟢 |
 | **[Logitech HID++](unifying.md#hid)** | | | |
 | HID++ used by the dongle | no: left to software on the PC | brightness keys, battery and wheel resolution ([Reports](#reports)) | 🟢 |
-| HID++ passed to Logitech Options and Solaar | yes | no | 🔴 |
+| HID++ passed to Logitech Options and Solaar | yes | to Solaar patched to know the dongle; Logitech Options not tried | 🔴 |
 | **Bluetooth only** | | | |
 | PCs without Bluetooth | no | yes | 🟢 |
 | Logi Bolt mice pair with a passkey | no | yes, entered as clicks ([Logi Bolt](bolt.md#security)) | 🟢 |
@@ -65,11 +65,27 @@ keyboard in it or a mouse's map with no relative pointer, such as a tablet's.
 The dongle switches a Logitech mouse's vertical wheel to high resolution when the PC turns on the
 dongle's high-resolution wheel, and the thumb wheel stays in notches.
 
+Solaar needs a patch to know the dongle; no patch is published yet, and it was tried locally on
+Solaar 1.1.20. So patched, it shows the dongle in Bluetooth mode as a Logi Bolt receiver:
+
+- It lists up to six paired Logitech devices, connected or not, and no other makers' devices. A
+  device paired with firmware 0.7.0 or earlier appears after its next connection. A device that
+  pairs again under a new address is listed twice until the tool forgets the old one.
+- It configures the connected ones; DPI and scroll resolution were checked.
+- It cannot pair or unpair, and its pairing button is grayed out.
+
+The dongle still sets a mouse's wheel and diverts a keyboard's brightness keys at each connect. A
+wheel resolution Solaar sets holds until the mouse reconnects, whatever the PC's high-resolution
+switch does, and scrolling speed stays right. In NuPhy and Unifying mode a patched Solaar shows an
+empty receiver. Without the patch, Solaar shows the dongle, in every mode, as an unrecognized
+device, "Unknown device 4E44", with nothing to configure. The patched Solaar was tried on Linux
+only, and forgetting a device while it runs was not tried.
+
 When the PC sleeps the dongle drops every link, and the Air75 V2 turns its lights off. A device
 that reconnects while the PC sleeps, as the Air75 V2 does within seconds, wakes it only with a key
 press or mouse movement. Whether input wakes the PC depends on its Bluetooth settings for its own
-Bluetooth and on its USB settings for the dongle. On the PC, Logitech Options, Solaar or Linux's
-HID++ driver[^hidpp-driver] speaks HID++.
+Bluetooth and on its USB settings for the dongle. Over the PC's own Bluetooth, Logitech Options,
+Solaar or Linux's HID++ driver[^hidpp-driver] speaks HID++.
 
 ## Reliability
 
@@ -80,6 +96,9 @@ which the Mi Silent Mouse does often. After the dongle restarts, the stored devi
 most recently connected, show as not connected until they return, and the MX Keys can come back only
 at its next key press, which reaches the PC a second or two late. Pairing a new device with four
 connected drops the device used longest ago, never the keyboard or mouse used last.
+
+A patched Solaar shows a device online about 0.5 to 1.5 s after it reconnects, and its first read of
+the MX Keys takes about 6 s. Mouse input was unaffected while Solaar read the devices.
 
 ## Security
 
@@ -111,6 +130,9 @@ in the events and in `spare-dongle devices`.
 The MX Master 3S, a Logi Bolt mouse, pairs with LE Secure Connections and a passkey of ten clicks,
 one of only 1024 ([Logi Bolt](bolt.md#security)). The Air75 V2 pairs legacy with no passkey step,
 and the MX Keys legacy with the passkey typed. Pairing again does not change a device's way.
+
+Any program running as the user can change a connected Logitech device's settings through the
+dongle, including what its keys send, as it can through a Logitech receiver.
 
 | | PC's Bluetooth | SpareDongle |  |
 |---|---|---|---|
@@ -194,6 +216,25 @@ What the code does not show:
 - The MX Master 3S's vertical wheel reports notches until high resolution is switched on over HID++
   feature `0x2121`, which reports 15 steps per notch.
 - The MX Master 3S's Battery Service carries only the level; its charging state comes over HID++.
+
+### Solaar
+
+The dongle answers HID++ on a USB interface of its own as a Logi Bolt receiver does, and relays a
+request for a listed device to that device's link and its replies and events back.
+
+The interface is in `src/usb.c`, the receiver's queries and the relaying in `src/receiver.c`, the
+device numbers in `src/rcvtable.c`, the link side in `src/bluetooth_main.c`, and the product and
+unit IDs and the following of a wheel mode in `src/hidpp.c`.
+
+What the code does not show:
+
+- Solaar knows a receiver by its USB ID alone, so it needs a table entry for the dongle's, of the
+  Bolt kind with unpairing off. It takes any other HID++ interface for one directly attached device,
+  which cannot list paired devices that are away. Both are read from Solaar 1.1.20's source.
+- Solaar signs its requests with software ID `0x0B`, apart from the dongle's own.
+- A Bluetooth device takes long HID++ reports only, so the dongle pads a short request to a long
+  one.
+- Solaar sends a few hundred requests to read one device.
 
 [^hidpp-driver]: Linux [`hid-logitech-hidpp.c`](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c):
     reports a HID++ device's battery level and charging state, and turns on a Logitech mouse's

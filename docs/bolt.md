@@ -52,7 +52,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Events | no | connects, disconnects, pairings and refused pairings | 🟢 |
 | **[Logitech HID++](unifying.md#hid)** | | | |
 | HID++ used by the dongle | no: left to software on the PC | brightness keys, battery and wheel resolution | 🟢 |
-| HID++ passed to Logitech Options and Solaar | yes | no | 🔴 |
+| HID++ passed to Logitech Options and Solaar | yes | to Solaar patched to know the dongle; Logitech Options not tried | 🔴 |
 | **Bolt only** | | | |
 | Devices that are not Bolt | no[^white-paper] | yes, in the same list | 🟢 |
 | Bolt keyboards | yes | not tried | |
@@ -61,7 +61,8 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 
 Logitech names three devices in use at once, but the Linux input maintainers read the receiver as
 unable to tell its devices' input apart, and Linux's HID++ driver does not take it[^linux-bolt].
-The mouse, its wheel and its battery behave as on the [Bluetooth page](bluetooth.md#features).
+The mouse, its wheel, its battery and what a patched Solaar does with it are as on the
+[Bluetooth page](bluetooth.md#features).
 
 ## Reliability
 

@@ -96,8 +96,9 @@ devices hop over, leaving out the three advertising channels, where nearby devic
 time. Each device's signal is its connection's, read from the radio once a second while it is
 connected. The events record each device's connects, disconnects with their reason, pairings and
 refused pairings, each device forgotten, on request or for a report map it cannot use, a device that
-lost its pairing, which has to be forgotten and paired again, and each switch of the active keyboard
-or mouse from one device to another.
+lost its pairing, which has to be forgotten and paired again, each switch of the active keyboard or
+mouse from one device to another, and how a Logitech mouse's wheel was set, by the dongle or by
+another program such as Solaar.
 
 Every connected device's key presses, clicks and movements reach the PC. Per kind, the device used
 last is active, and only its keys and buttons stay held; another connected device of the kind shows
