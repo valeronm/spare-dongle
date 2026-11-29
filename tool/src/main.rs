@@ -56,6 +56,8 @@ enum Cmd {
     Status,
     /// Per-minute counters and signal, oldest first
     History {
+        /// The device's number in the list `devices` prints; without it, what the devices share
+        place: Option<usize>,
         /// How many minutes back to show
         #[arg(long, default_value_t = 60)]
         minutes: u32,
@@ -126,9 +128,9 @@ fn main() -> Result<()> {
             let (mut dev, s) = device::open(serial)?;
             cli::status(&mut dev, &s)
         }
-        Cmd::History { minutes } => {
+        Cmd::History { place, minutes } => {
             let (mut dev, s) = device::open(serial)?;
-            cli::history(&mut dev, &s, minutes)
+            cli::history(&mut dev, &s, place, minutes)
         }
         Cmd::Events { count } => {
             let (mut dev, s) = device::open(serial)?;

@@ -50,6 +50,14 @@ fn device_name(d: &StoredDevice) -> &str {
     shown_name(d.name.as_deref())
 }
 
+/// A stored device's name with its Bolt mark.
+pub fn device_title(d: &StoredDevice) -> String {
+    joined(&name_parts(
+        device_name(d),
+        d.pairing.is_some_and(|p| p.bolt),
+    ))
+}
+
 /// A device that advertised no name shows as unnamed.
 pub fn shown_name(name: Option<&str>) -> &str {
     name.unwrap_or(UNNAMED)

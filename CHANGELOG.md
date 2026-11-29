@@ -28,8 +28,10 @@
   minute later.
 - `status` shows each connected Bluetooth device's connection interval, latency, timeout and radio
   PHY, and what the device asked for, and the live view shows the interval and PHY on its link row.
-- `history` shows each device's longest latency in every minute, so a late report has a time to
-  set against the events.
+- `history <n>` shows one device's packets, signal and longest latency in every minute, by its
+  number in `devices`, so a late report has a time to set against the events. In Bluetooth mode
+  `history` alone shows the counters and noise the devices share, where it listed every device on
+  one line.
 - A Bluetooth mouse whose report flags disagree with its report types, such as the Mi Silent Mouse,
   connects instead of dropping its link after every setup.
 - In Bluetooth mode Solaar, once patched to know the dongle with a patch not yet published, lists up

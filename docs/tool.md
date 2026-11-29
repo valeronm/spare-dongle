@@ -25,8 +25,10 @@ restart the dongle into its firmware or its bootloader, and clear the history.
 
 - `status`: the link, USB state and counter totals, and each device's signal, battery and
   counters, and under Bluetooth its link parameters and what it asked for.
-- `history`: per-minute counters, and each device's packets, signal and longest latency, oldest
-  first.
+- `history`: the per-minute counters and noise the devices share, oldest first, and under NuPhy
+  and Unifying the keyboard's packets, signal and longest latency beside them.
+- `history <n>`: the per-minute packets, signal and longest latency of the device at that place in
+  `devices`.
 - `events`: the latest events, oldest first, among them every channel move with the noise on both
   channels.
 - `noise`: a noise map of every channel.
@@ -61,8 +63,8 @@ Unifying keyboard's channels are fixed by its firmware, so the command exists on
 ## Devices
 
 The dongle holds one device under NuPhy, the keyboard, and one under Unifying, the stored keyboard
-it types from, and up to four under Bluetooth, each a keyboard or a mouse. `status`, `history` and
-the live view show each device paired or connected, each with its own name, signal and counters, and
+it types from, and up to four under Bluetooth, each a keyboard or a mouse. `status` and the live
+view show each device paired or connected, each with its own name, signal and counters, and
 `status` also its last packet; the channel, noise, USB and the other link-wide counters are shared.
 The live view shows the shared state in one dongle box, and below it a keyboard's box and chart
 beside a mouse's, each showing the active device of its kind, the one used last. `k` steps the
@@ -84,6 +86,10 @@ timeout and radio PHY as the link runs them, and `asked` the interval range, lat
 the device's last connection parameter request on this connection, or "nothing". The dongle grants
 the shortest interval a device asks for, so the two differ where a device asked for a range. The
 live view shows the interval and PHY on each device's `link` row.
+
+The dongle keeps a Bluetooth device's history with its connection, so `history <n>` reads it
+only while the device is connected. A device connects back into the place it last held, and one
+that takes over another's place shows that device's earlier minutes as its own.
 
 `devices` lists the paired devices with their kind, marking the keyboard and mouse used last as
 active and the other connected ones as standby, and `forget <n>` removes the one at that place in

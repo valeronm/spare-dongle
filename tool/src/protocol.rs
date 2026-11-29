@@ -950,7 +950,7 @@ pub(crate) mod tests {
         out[..len].to_vec()
     }
 
-    fn devices_edited(edit: impl FnOnce(&mut [diagwire::Device])) -> Vec<u8> {
+    pub(crate) fn devices_edited(edit: impl FnOnce(&mut [diagwire::Device])) -> Vec<u8> {
         let mut devices: Vec<diagwire::Device> = diagwire::decode_devices(&fixture("devices.hex"))
             .unwrap()
             .collect::<Result<_, _>>()

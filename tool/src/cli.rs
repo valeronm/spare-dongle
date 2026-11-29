@@ -344,6 +344,17 @@ pub fn stored_devices<T: Transport>(
     }
 }
 
+/// The device `devices` numbers `place`, from 1.
+fn stored_at(list: &[StoredDevice], place: usize) -> Result<&StoredDevice> {
+    format::device_at(list, place).with_context(|| {
+        format!(
+            "there is no device {place}; `{} devices` lists the {} stored",
+            crate::TOOL,
+            list.len()
+        )
+    })
+}
+
 /// `place` is the device's number in the list `devices` prints, from 1.
 pub fn forget<T: Transport>(
     dev: &mut Device<T>,
@@ -352,13 +363,7 @@ pub fn forget<T: Transport>(
     yes: bool,
 ) -> Result<()> {
     let list = dev.devices()?;
-    let Some(device) = format::device_at(&list, place) else {
-        bail!(
-            "there is no device {place}; `{} devices` lists the {} stored",
-            crate::TOOL,
-            list.len()
-        );
-    };
+    let device = stored_at(&list, place)?;
     if confirm(&format::forget_question(device, protocol), yes)? {
         dev.forget(device)?;
         println!("forgotten");
@@ -412,80 +417,122 @@ pub fn protocol(serial: Option<&str>, set: Option<Protocol>) -> Result<()> {
     status(&mut dev, &s)
 }
 
-/// `slots` holds each shown slot's part of the minute; the noise, of variable width, goes last.
-fn minute_line(protocol: Protocol, m: &Minute, slots: &[(DeviceKind, SlotMinute)]) -> String {
-    let columns = |get: &dyn Fn(Counter) -> Option<u16>| -> Vec<String> {
-        protocol
-            .counters()
-            .iter()
-            .filter_map(|&counter| {
-                let width = if counter == Counter::Packets { 5 } else { 3 };
-                get(counter).map(|n| format!("{} {n:width$}", counter.name()))
-            })
-            .collect()
-    };
-    let devices = slots.iter().map(|(kind, d)| {
-        let signal = d
-            .rssi
-            .map_or("-".into(), |r| format!("{}/{}/{}", r.min, r.avg, r.max));
-        let counters = columns(&|counter| d.get(counter));
-        format!(
-            "{}: {}  signal {signal}  latency {}",
-            kind.name(),
-            counters.join("  "),
-            format::minute_latency(d.latency_max)
-        )
-    });
-    columns(&|counter| m.get(counter))
+fn counter_columns(protocol: Protocol, get: impl Fn(Counter) -> Option<u16>) -> Vec<String> {
+    protocol
+        .counters()
+        .iter()
+        .filter_map(|&counter| {
+            let width = if counter == Counter::Packets { 5 } else { 3 };
+            get(counter).map(|n| format!("{} {n:width$}", counter.name()))
+        })
+        .collect()
+}
+
+/// The noise, of variable width, goes last.
+fn minute_line(protocol: Protocol, m: &Minute, device: Option<DeviceKind>) -> String {
+    counter_columns(protocol, |counter| m.get(counter))
         .into_iter()
-        .chain(devices)
+        .chain(device.map(|kind| format!("{}: {}", kind.name(), device_line(protocol, &m.device))))
         .chain([format::noise(m.noise)])
         .collect::<Vec<_>>()
         .join("  ")
 }
 
-pub fn history<T: Transport>(dev: &mut Device<T>, s: &Status, minutes: u32) -> Result<()> {
+fn device_line(protocol: Protocol, d: &SlotMinute) -> String {
+    let signal = d
+        .rssi
+        .map_or("-".into(), |r| format!("{}/{}/{}", r.min, r.avg, r.max));
+    format!(
+        "{}  signal {signal}  latency {}",
+        counter_columns(protocol, |counter| d.get(counter)).join("  "),
+        format::minute_latency(d.latency_max)
+    )
+}
+
+/// `place` is a device's number in the list `devices` prints, from 1, for that device's minutes
+/// under its title; without it the minutes hold what the devices share.
+pub fn history<T: Transport>(
+    dev: &mut Device<T>,
+    s: &Status,
+    place: Option<usize>,
+    minutes: u32,
+) -> Result<()> {
+    let rows = match place {
+        Some(place) => {
+            let (title, slot) = history_slot(dev, s.protocol(), place)?;
+            println!("{title}");
+            device_rows(dev, s, slot, minutes)?
+        }
+        None => shared_rows(dev, s, minutes)?,
+    };
     let now = Local::now();
-    for (index, line) in history_rows(dev, s, minutes)? {
+    for (index, line) in rows {
         let at = wall_clock(now, s.uptime_ms, u64::from(index) * 60_000);
         println!("{}  {line}", at.format("%Y-%m-%d %H:%M:%S"));
     }
     Ok(())
 }
 
-/// The last `minutes` minutes by index, with the link-wide fields from the first shown slot's.
-fn history_rows<T: Transport>(
+/// The slot holding the one device of a protocol that carries only one, its keyboard.
+fn only_slot(protocol: Protocol) -> Option<u8> {
+    match protocol {
+        Protocol::Nuphy | Protocol::Unifying => Some(0),
+        Protocol::Bluetooth => None,
+    }
+}
+
+/// The title of the device `devices` numbers `place` and the slot that holds its minutes.
+fn history_slot<T: Transport>(
+    dev: &mut Device<T>,
+    protocol: Protocol,
+    place: usize,
+) -> Result<(String, u8)> {
+    let list = dev.devices()?;
+    let device = stored_at(&list, place)?;
+    let name = format::device_title(device);
+    let Some(slot) = only_slot(protocol).or(device.slot) else {
+        bail!("{name} is not connected, and the dongle holds a history only for a device that is");
+    };
+    Ok((format!("{}  {name}", device.kind.name()), slot))
+}
+
+fn minute_rows<T: Transport>(
+    dev: &mut Device<T>,
+    s: &Status,
+    slot: u8,
+    minutes: u32,
+    line: impl Fn(&Minute) -> String,
+) -> Result<Vec<(u32, String)>> {
+    let from = s.minute_next.saturating_sub(minutes);
+    Ok(dev
+        .minutes_between(from, s.minute_next, slot, s.protocol())?
+        .iter()
+        .map(|(index, m)| (*index, line(m)))
+        .collect())
+}
+
+fn shared_rows<T: Transport>(
     dev: &mut Device<T>,
     s: &Status,
     minutes: u32,
 ) -> Result<Vec<(u32, String)>> {
-    let from = s.minute_next.saturating_sub(minutes);
     let protocol = s.protocol();
-    let mut slots = Vec::new();
-    for slot in shown_slots(&s.slots) {
-        if let Some(kind) = s.slot(slot).map(|k| k.kind) {
-            slots.push((
-                kind,
-                dev.minutes_between(from, s.minute_next, slot, protocol)?,
-            ));
-        }
-    }
-    let Some((_, first)) = slots.first() else {
-        return Ok(Vec::new());
-    };
-    Ok(first
-        .iter()
-        .map(|(index, m)| {
-            let parts: Vec<(DeviceKind, SlotMinute)> = slots
-                .iter()
-                .filter_map(|(kind, minutes)| {
-                    let (_, minute) = minutes.iter().find(|(i, _)| i == index)?;
-                    Some((*kind, minute.device))
-                })
-                .collect();
-            (*index, minute_line(protocol, m, &parts))
-        })
-        .collect())
+    let device = only_slot(protocol)
+        .and_then(|slot| s.slot(slot))
+        .map(|slot| slot.kind);
+    // Every slot's reply carries the link-wide fields.
+    let slot = shown_slots(&s.slots)[0];
+    minute_rows(dev, s, slot, minutes, |m| minute_line(protocol, m, device))
+}
+
+fn device_rows<T: Transport>(
+    dev: &mut Device<T>,
+    s: &Status,
+    slot: u8,
+    minutes: u32,
+) -> Result<Vec<(u32, String)>> {
+    let protocol = s.protocol();
+    minute_rows(dev, s, slot, minutes, |m| device_line(protocol, &m.device))
 }
 
 pub fn events<T: Transport>(dev: &mut Device<T>, s: &Status, count: u32) -> Result<()> {
@@ -1033,14 +1080,7 @@ mod tests {
 
     #[test]
     fn forgetting_a_place_outside_the_list_sends_nothing() {
-        let list = crate::protocol::tests::fixture("devices.hex");
-        let mut dev = Device::new(
-            Fake::new(move |req| {
-                assert_eq!(req[0], Command::Devices as u8);
-                parts(req[0], req[1], &list)
-            }),
-            0,
-        );
+        let mut dev = devices_dev(crate::protocol::tests::fixture("devices.hex"));
         for place in [0, 3] {
             let err = forget(&mut dev, Protocol::Bluetooth, place, true)
                 .unwrap_err()
@@ -1559,18 +1599,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_history_line_lists_the_link_wide_counters_then_each_slots() {
-        let keyboard = (DeviceKind::Keyboard, minute().device);
-        assert_eq!(
-            minute_line(Protocol::Nuphy, &minute(), &[keyboard]),
-            "invalid   1  dropped   0  usb-retries   5  keyboard: packets   120  losses   3  gaps   4  signal -  latency -  noise -"
-        );
-        assert_eq!(
-            minute_line(Protocol::Unifying, &minute(), &[keyboard]),
-            "invalid   1  dropped   0  usb-retries   5  keyboard: packets   120  signal -  latency -  noise -"
-        );
-        let mouse = SlotMinute {
+    fn mouse_minute() -> SlotMinute {
+        SlotMinute {
             packets: 30,
             gaps: None,
             link_losses: None,
@@ -1580,38 +1610,132 @@ mod tests {
                 max: -50,
             }),
             latency_max: Some(4087),
-        };
+        }
+    }
+
+    #[test]
+    fn a_history_line_lists_the_link_wide_counters_then_the_one_keyboards() {
+        let keyboard = Some(DeviceKind::Keyboard);
         assert_eq!(
-            minute_line(
-                Protocol::Bluetooth,
-                &minute(),
-                &[keyboard, (DeviceKind::Mouse, mouse)]
-            ),
-            "dropped   0  usb-retries   5  keyboard: packets   120  signal -  latency -  mouse: packets    30  signal -60/-55/-50  latency 408.7 ms  noise -"
+            minute_line(Protocol::Nuphy, &minute(), keyboard),
+            "invalid   1  dropped   0  usb-retries   5  keyboard: packets   120  losses   3  gaps   4  signal -  latency -  noise -"
+        );
+        assert_eq!(
+            minute_line(Protocol::Unifying, &minute(), keyboard),
+            "invalid   1  dropped   0  usb-retries   5  keyboard: packets   120  signal -  latency -  noise -"
         );
     }
 
     #[test]
-    fn history_asks_for_each_shown_slots_minutes() {
+    fn a_history_line_with_no_device_holds_what_the_devices_share() {
+        assert_eq!(
+            minute_line(Protocol::Bluetooth, &minute(), None),
+            "dropped   0  usb-retries   5  noise -"
+        );
+    }
+
+    #[test]
+    fn a_devices_history_line_holds_only_its_own_figures() {
+        assert_eq!(
+            device_line(Protocol::Bluetooth, &mouse_minute()),
+            "packets    30  signal -60/-55/-50  latency 408.7 ms"
+        );
+        assert_eq!(
+            device_line(Protocol::Nuphy, &minute().device),
+            "packets   120  losses   3  gaps   4  signal -  latency -"
+        );
+    }
+
+    /// Answers a history request with two minutes, the asked slot's number as each one's packets.
+    fn history_dev() -> Device<Fake> {
+        Device::new(
+            Fake::new(|req| {
+                assert_eq!(req[0], Command::History as u8);
+                let from = u32::from_le_bytes(req[2..6].try_into().unwrap());
+                let page = crate::protocol::tests::minutes_page(
+                    from,
+                    (1442 - from) as usize,
+                    u16::from(req[6]),
+                );
+                parts(req[0], req[1], &page)
+            }),
+            0,
+        )
+    }
+
+    fn devices_dev(list: Vec<u8>) -> Device<Fake> {
+        Device::new(
+            Fake::new(move |req| {
+                assert_eq!(req[0], Command::Devices as u8);
+                parts(req[0], req[1], &list)
+            }),
+            0,
+        )
+    }
+
+    fn history_status() -> Status {
         let mut s = mouse_status();
         s.device.slot = 0;
         s.minute_next = 1442;
         s.minute_oldest = 0;
-        let mut dev = Device::new(
-            Fake::new(|req| {
-                assert_eq!(req[0], Command::History as u8);
-                let from = u32::from_le_bytes(req[2..6].try_into().unwrap());
-                let packets = if req[6] == 1 { 9 } else { 7 };
-                let page =
-                    crate::protocol::tests::minutes_page(from, (1442 - from) as usize, packets);
-                parts(req[0], req[1], &page)
-            }),
-            0,
-        );
-        let row = "dropped   0  usb-retries   0  keyboard: packets     7  signal -  latency -  mouse: packets     9  signal -  latency -  noise -";
+        s
+    }
+
+    #[test]
+    fn a_bluetooth_history_with_no_device_asked_shows_no_devices() {
+        let row = "dropped   0  usb-retries   0  noise -";
         assert_eq!(
-            history_rows(&mut dev, &s, 2).unwrap(),
+            shared_rows(&mut history_dev(), &history_status(), 2).unwrap(),
             [(1440, row.to_string()), (1441, row.to_string())]
+        );
+    }
+
+    #[test]
+    fn a_devices_history_reads_its_slots_minutes() {
+        let row = "packets     1  signal -  latency -";
+        assert_eq!(
+            device_rows(&mut history_dev(), &history_status(), 1, 2).unwrap(),
+            [(1440, row.to_string()), (1441, row.to_string())]
+        );
+    }
+
+    #[test]
+    fn a_devices_history_is_titled_with_it_and_found_in_its_slot() {
+        let mut dev = devices_dev(crate::protocol::tests::fixture("devices.hex"));
+        assert_eq!(
+            history_slot(&mut dev, Protocol::Bluetooth, 2).unwrap(),
+            ("mouse  MX Master 3S · Bolt".to_string(), 1)
+        );
+    }
+
+    #[test]
+    fn the_history_of_a_place_outside_the_list_is_refused() {
+        let mut dev = devices_dev(crate::protocol::tests::fixture("devices.hex"));
+        assert_eq!(
+            history_slot(&mut dev, Protocol::Bluetooth, 3)
+                .unwrap_err()
+                .to_string(),
+            "there is no device 3; `spare-dongle devices` lists the 2 stored"
+        );
+    }
+
+    #[test]
+    fn the_history_of_a_bluetooth_device_not_connected_is_refused() {
+        let list = crate::protocol::tests::devices_edited(|d| d[1].slot = diagwire::NO_SLOT);
+        assert_eq!(
+            history_slot(&mut devices_dev(list), Protocol::Bluetooth, 2)
+                .unwrap_err()
+                .to_string(),
+            "MX Master 3S · Bolt is not connected, and the dongle holds a history only for a device that is"
+        );
+    }
+
+    #[test]
+    fn a_nuphy_keyboards_history_is_in_the_first_slot_though_it_reports_none() {
+        let list = crate::protocol::tests::devices_edited(|d| d[0].slot = diagwire::NO_SLOT);
+        assert_eq!(
+            history_slot(&mut devices_dev(list), Protocol::Nuphy, 1).unwrap(),
+            ("keyboard  MX Keys".to_string(), 0)
         );
     }
 }
