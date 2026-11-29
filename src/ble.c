@@ -1043,7 +1043,7 @@ size_t ble_copy_map(uint8_t slot, uint8_t *out, size_t cap)
 	return len;
 }
 
-/* The receive thread releases a link's connection when it ends; NULL without one. */
+/* connection_ended releases a link's connection from the system workqueue; NULL without one. */
 static struct bt_conn *link_conn(struct link *l)
 {
 	struct bt_conn *conn = NULL;
@@ -1090,16 +1090,18 @@ int ble_write_report(uint8_t slot, uint8_t report_id, const uint8_t *data, uint8
 {
 	struct bt_hogp *hogp = &links[slot].hogp;
 	struct bt_hogp_rep_info *rep;
+	int err = -ENOTCONN;
 
-	if (!bt_hogp_ready_check(hogp)) {
-		return -ENOTCONN;
+	/* A disconnect frees the reports from a thread that preempts this one. The lock lapses if
+	 * the write waits for an ATT buffer, and the library then still touches the report. */
+	k_sched_lock();
+	if (bt_hogp_ready_check(hogp)) {
+		rep = bt_hogp_rep_find(hogp, BT_HIDS_REPORT_TYPE_OUTPUT, report_id);
+		/* The library refuses a write without a completion callback. */
+		err = rep ? bt_hogp_rep_write_wo_rsp(hogp, rep, data, len, on_written) : -ENOENT;
 	}
-	rep = bt_hogp_rep_find(hogp, BT_HIDS_REPORT_TYPE_OUTPUT, report_id);
-	if (!rep) {
-		return -ENOENT;
-	}
-	/* The library refuses a write without a completion callback. */
-	return bt_hogp_rep_write_wo_rsp(hogp, rep, data, len, on_written);
+	k_sched_unlock();
+	return err;
 }
 
 bool ble_bond_secure(const uint8_t addr[BTPOLICY_ADDR_LEN])
