@@ -149,6 +149,9 @@ static void receiver_register(struct receiver *r, const struct receiver_view *v,
 		for (uint8_t i = 0; i < RECEIVER_SLOTS; i++) {
 			m.bytes[5] += v->devices[i].listed;
 		}
+		/* Solaar reads this byte as the remaining pairings plus 5; 0 remaining grays out its
+		 * pairing button. */
+		m.bytes[6] = 5;
 	} else if (subid == SET_SHORT && address == REG_CONNECTION && params[0] == LIST_DEVICES) {
 		push(out, m);
 		for (uint8_t i = 0; i < RECEIVER_SLOTS; i++) {

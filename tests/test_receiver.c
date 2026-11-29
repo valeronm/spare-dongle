@@ -64,7 +64,7 @@ static void test_the_connection_register_counts_listed_devices(void)
 	struct receiver_view v = view_with_mouse(false);
 	struct receiver_out out = ASK(&r, &v, 0x10, 0xff, 0x81, 0x02, 0, 0, 0);
 
-	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x81, 0x02, 0x00, 0x01, 0x00);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x81, 0x02, 0x00, 0x01, 0x05);
 }
 
 static void test_a_pairing_record_gives_kind_product_and_unit(void)
