@@ -40,6 +40,8 @@ enum hidpp_step {
 	HIDPP_FIND_WHEEL,
 	HIDPP_READ_WHEEL,
 	HIDPP_SET_WHEEL,
+	HIDPP_FIND_INFO,
+	HIDPP_READ_INFO,
 	HIDPP_STEPS,
 };
 
@@ -96,6 +98,14 @@ struct hidpp {
 	/* The divert's controls so far this run. */
 	uint8_t diverted;
 	uint8_t refused;
+	/* Feature 0x0003 is looked up once, then read at each start until a read succeeds. */
+	bool ids_wanted;
+	bool info_known;
+	bool ids_known;
+	/* The index of feature 0x0003; 0 while unknown or absent. */
+	uint8_t info;
+	uint16_t product;
+	uint8_t unit_id[4];
 	struct hidpp_event event;
 };
 
@@ -122,6 +132,8 @@ bool hidpp_rx(struct hidpp *x, struct device_battery *b, const struct hidpp_msg 
 	      uint16_t *usage);
 /* Sets the wheel resolution the host wants; the run sets the mouse's wheel to it. */
 void hidpp_want_hires(struct hidpp *x, bool on);
+/* Makes the run also read the device's product and unit IDs, until the next hidpp_init. */
+void hidpp_want_ids(struct hidpp *x);
 /* The mouse's wheel steps per notch: its multiplier once it confirms high resolution, else 1. */
 uint8_t hidpp_wheel_steps(const struct hidpp *x);
 /* Copies out the event the run settled, once. */

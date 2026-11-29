@@ -7,6 +7,7 @@
 #define HIDPP_BATTERY_STATUS 0x1000
 #define HIDPP_UNIFIED_BATTERY 0x1004
 #define HIDPP_HIRES_WHEEL 0x2121
+#define HIDPP_DEVICE_INFO 0x0003
 #define HIDPP_REQUEST(function) (((function) << 4) | HIDPP_SOFTWARE_ID)
 #define HIDPP_GET_FEATURE HIDPP_REQUEST(0)
 #define HIDPP_SET_CID_REPORTING HIDPP_REQUEST(3)
@@ -14,6 +15,10 @@
 #define HIDPP_GET_UNIFIED_BATTERY HIDPP_REQUEST(1)
 #define HIDPP_GET_WHEEL_CAPABILITY HIDPP_REQUEST(0)
 #define HIDPP_SET_WHEEL_MODE HIDPP_REQUEST(2)
+#define HIDPP_GET_DEVICE_INFO HIDPP_REQUEST(0)
+/* A device with both transports lists the Bluetooth classic ID before the low energy one. */
+#define HIDPP_TRANSPORT_BT 0x01
+#define HIDPP_TRANSPORT_BTLE 0x02
 /* Bit 0 of the wheel mode would send the wheel over HID++ instead of the HID report. */
 #define HIDPP_WHEEL_MODE_HIRES_BIT 0x02
 #define HIDPP_BATTERY_EVENT 0x00
@@ -100,6 +105,10 @@ static bool wanted(const struct hidpp *x, enum hidpp_step step)
 	case HIDPP_SET_WHEEL:
 		return x->wheel != 0 && x->wheel_multiplier != 0 &&
 		       x->wheel_mode != (x->hires_wanted ? HIDPP_WHEEL_HIRES : HIDPP_WHEEL_NOTCHES);
+	case HIDPP_FIND_INFO:
+		return x->ids_wanted && !x->info_known;
+	case HIDPP_READ_INFO:
+		return x->info != 0 && !x->ids_known;
 	default:
 		return false;
 	}
@@ -259,6 +268,13 @@ bool hidpp_request(struct hidpp *x, uint8_t device, uint64_t now_ms, uint32_t re
 		out->function = HIDPP_SET_WHEEL_MODE;
 		out->params[0] = x->hires_sent ? HIDPP_WHEEL_MODE_HIRES_BIT : 0;
 		return true;
+	case HIDPP_FIND_INFO:
+		get_feature(out, HIDPP_DEVICE_INFO);
+		return true;
+	case HIDPP_READ_INFO:
+		out->feature = x->info;
+		out->function = HIDPP_GET_DEVICE_INFO;
+		return true;
 	}
 	return false;
 }
@@ -289,6 +305,16 @@ void hidpp_taken(struct hidpp *x, uint64_t now_ms)
 		x->awaiting = true;
 		x->taken_ms = now_ms;
 	}
+}
+
+static void read_ids(struct hidpp *x, const struct hidpp_msg *m)
+{
+	uint8_t transports = m->params[6];
+	bool both = (transports & HIDPP_TRANSPORT_BT) && (transports & HIDPP_TRANSPORT_BTLE);
+	size_t at = both ? 9 : 7;
+
+	memcpy(x->unit_id, &m->params[1], sizeof(x->unit_id));
+	x->product = (uint16_t)(m->params[at] << 8 | m->params[at + 1]);
 }
 
 static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct hidpp_msg *m)
@@ -345,6 +371,15 @@ static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct 
 		} else {
 			x->diverted++;
 		}
+	} else if (x->step == HIDPP_FIND_INFO && find) {
+		x->info = error ? 0 : m->params[0];
+		x->info_known = true;
+	} else if (x->step == HIDPP_READ_INFO && feature == x->info &&
+		   function == HIDPP_GET_DEVICE_INFO) {
+		if (!error) {
+			read_ids(x, m);
+			x->ids_known = true;
+		}
 	} else {
 		return false;
 	}
@@ -390,7 +425,7 @@ void hidpp_want_hires(struct hidpp *x, bool on)
 		return;
 	}
 	x->hires_wanted = on;
-	if (x->step == HIDPP_IDLE && wanted(x, HIDPP_SET_WHEEL)) {
+	if ((x->step == HIDPP_IDLE || x->step > HIDPP_SET_WHEEL) && wanted(x, HIDPP_SET_WHEEL)) {
 		hidpp_step(x, HIDPP_SET_WHEEL);
 	}
 }
@@ -398,4 +433,9 @@ void hidpp_want_hires(struct hidpp *x, bool on)
 uint8_t hidpp_wheel_steps(const struct hidpp *x)
 {
 	return x->wheel_mode == HIDPP_WHEEL_HIRES ? x->wheel_multiplier : 1;
+}
+
+void hidpp_want_ids(struct hidpp *x)
+{
+	x->ids_wanted = true;
 }
