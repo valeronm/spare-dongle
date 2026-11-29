@@ -170,6 +170,17 @@ static void receiver_view(struct receiver_view *v)
 	rcvtable_view(&numbers, &list, connected, v);
 }
 
+static int receiver_forward(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN])
+{
+	const uint8_t *addr = rcvtable_address(&numbers, number);
+	uint8_t slot = addr ? btpolicy_slot_of(&policy, addr) : DEVICE_NO_SLOT;
+
+	if (slot == DEVICE_NO_SLOT || !btpolicy_is_ready(&policy, slot)) {
+		return -ENOTCONN;
+	}
+	return ble_write_report(slot, HIDPP_LONG_REPORT_ID, data, RECEIVER_DATA_LEN);
+}
+
 static const struct core_loop loop = {
 	.take_noise = ble_take_noise,
 	.slot_count = DEVICE_SLOTS,
@@ -178,6 +189,7 @@ static const struct core_loop loop = {
 	.host_suspended = host_suspended,
 	.pairing = pairing,
 	.receiver_view = receiver_view,
+	.receiver_forward = receiver_forward,
 };
 
 static const char *map_fault(enum hidmap_result result)
@@ -505,7 +517,12 @@ static void on_hidpp_report(const struct ble_event *ev)
 	struct device_battery before = c->battery;
 	struct hidpp_msg m;
 	uint16_t usage;
+	uint8_t number = rcvtable_number(&numbers, btpolicy_peer(&policy, slot));
+	struct receiver_msg relayed;
 
+	if (number != 0 && receiver_from_device(number, ev->report.data, &relayed)) {
+		usb_hidpp_send(&relayed);
+	}
 	hidpp_msg_read(ev->report.data, ev->report.len, true, &m);
 	if (hidpp_rx(&runs[slot].hidpp, &c->battery, &m, &usage) && usage != c->divert_usage) {
 		const struct report out = reports_consumer(usage, c->media_usage);
@@ -743,9 +760,11 @@ static void run_hidpp(uint8_t slot, uint32_t now)
 		uint8_t data[HIDPP_LONG_LEN] = {0};
 
 		hidpp_msg_write(&m, data, sizeof(data));
-		/* A failed write counts as a try, so a report the device lacks ends the run. */
-		ble_write_report(slot, HIDPP_LONG_REPORT_ID, data, sizeof(data));
-		hidpp_taken(x, now);
+		/* A failed write counts as a try, so a report the device lacks ends the run; -EBUSY
+		 * sent nothing and does not count. */
+		if (ble_write_report(slot, HIDPP_LONG_REPORT_ID, data, sizeof(data)) != -EBUSY) {
+			hidpp_taken(x, now);
+		}
 	}
 	if (hidpp_take_event(x, &event)) {
 		core_log(slot, event.detail);

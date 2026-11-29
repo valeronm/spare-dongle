@@ -455,6 +455,24 @@ static void send_all(const struct receiver_out *out)
 	}
 }
 
+static void poll_forward(void)
+{
+	const struct receiver_forward *f = receiver_waiting(&receiver);
+	enum receiver_send result = RECEIVER_UNREACHABLE;
+	static struct receiver_out out;
+
+	if (!f) {
+		return;
+	}
+	if (loop->receiver_forward) {
+		int err = loop->receiver_forward(f->number, f->data);
+
+		result = err == 0 ? RECEIVER_SENT : err == -EBUSY ? RECEIVER_BUSY : RECEIVER_UNREACHABLE;
+	}
+	receiver_sent(&receiver, result, (uint64_t)k_uptime_get(), &out);
+	send_all(&out);
+}
+
 static void poll_receiver(void)
 {
 	static struct receiver_view view;
@@ -466,9 +484,11 @@ static void poll_receiver(void)
 		receiver_sync(&receiver, &view, &out);
 		send_all(&out);
 	}
-	while (k_msgq_get(&hidpp_requests, &r, K_NO_WAIT) == 0) {
-		receiver_from_host(&receiver, &view, r.bytes, r.len, &out);
+	poll_forward();
+	while (!receiver_waiting(&receiver) && k_msgq_get(&hidpp_requests, &r, K_NO_WAIT) == 0) {
+		receiver_from_host(&receiver, &view, r.bytes, r.len, (uint64_t)k_uptime_get(), &out);
 		send_all(&out);
+		poll_forward();
 	}
 }
 

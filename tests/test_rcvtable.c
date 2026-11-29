@@ -174,8 +174,25 @@ static void test_a_name_filling_its_field_is_cut_and_terminated(void)
 	CHECK(strcmp(v.devices[0].name, "A name that f") == 0);
 }
 
+static void test_a_number_gives_back_its_address(void)
+{
+	struct rcvtable t = {0};
+	struct btlist l = {0};
+
+	btlist_connected(&l, mouse, "");
+	btlist_connected(&l, keys, "");
+	rcvtable_learned(&t, &l, mouse, 0xb034, unit);
+	rcvtable_learned(&t, &l, keys, 0xb35b, unit);
+	CHECK(memcmp(rcvtable_address(&t, 1), mouse, BTPOLICY_ADDR_LEN) == 0);
+	CHECK(memcmp(rcvtable_address(&t, 2), keys, BTPOLICY_ADDR_LEN) == 0);
+	CHECK(rcvtable_address(&t, 3) == NULL);
+	CHECK(rcvtable_address(&t, 0) == NULL);
+	CHECK(rcvtable_address(&t, RECEIVER_SLOTS + 1) == NULL);
+}
+
 int main(void)
 {
+	RUN(test_a_number_gives_back_its_address);
 	RUN(test_a_device_keeps_its_number);
 	RUN(test_a_forgotten_device_frees_its_number);
 	RUN(test_a_seventh_device_gets_no_number);

@@ -123,7 +123,8 @@ void ble_disconnect(uint8_t slot);
 /* Disconnects as a host that is powering off does. */
 void ble_power_off(uint8_t slot);
 /* Writes the slot's output report with this ID, data excluding the ID; fails until the device's
- * reports are discovered and while an earlier write to that report is still being sent. */
+ * reports are discovered, and with -EBUSY while an earlier write to that report is still being
+ * sent. */
 int ble_write_report(uint8_t slot, uint8_t report_id, const uint8_t *data, uint8_t len);
 /* Reads the slot's signal from the controller; fails with -ENOTCONN without a device and -ENODATA
  * when the controller has no reading yet. */

@@ -36,8 +36,17 @@ struct receiver_view {
 	struct receiver_device devices[RECEIVER_SLOTS];
 };
 
+/* A request for a device, addressed to device index 0xff. */
+struct receiver_forward {
+	uint8_t number;
+	uint8_t data[RECEIVER_DATA_LEN];
+};
+
 struct receiver {
 	uint8_t flags[3];
+	/* Number 0 when no request waits. */
+	struct receiver_forward waiting;
+	uint64_t waiting_since_ms;
 	struct {
 		bool listed;
 		bool online;
@@ -49,17 +58,24 @@ struct receiver {
 struct receiver_out {
 	struct receiver_msg msgs[RECEIVER_OUT_MAX];
 	size_t count;
-	/* 0 when nothing is forwarded. */
-	uint8_t forward_number;
-	/* Addressed to device index 0xff. */
-	uint8_t forward[RECEIVER_DATA_LEN];
 };
 
+enum receiver_send {
+	RECEIVER_SENT,
+	/* The device took no write yet; the request is offered again. */
+	RECEIVER_BUSY,
+	RECEIVER_UNREACHABLE,
+};
+
+/* A request for a device that is online starts waiting at now_ms; not called while one waits. */
 void receiver_from_host(struct receiver *r, const struct receiver_view *v, const uint8_t *report,
-			size_t len, struct receiver_out *out);
-/* The error answering a forwarded request the device cannot be sent. */
-void receiver_unreachable(uint8_t number, const uint8_t forward[RECEIVER_DATA_LEN],
-			  struct receiver_msg *out);
+			size_t len, uint64_t now_ms, struct receiver_out *out);
+/* The request to send to its device, or NULL when none waits. */
+const struct receiver_forward *receiver_waiting(const struct receiver *r);
+/* Takes the outcome of sending the waiting request. A request still busy 500 ms after it started
+ * waiting, or unreachable, is answered with an error in out and stops waiting. */
+void receiver_sent(struct receiver *r, enum receiver_send result, uint64_t now_ms,
+		   struct receiver_out *out);
 /* False for a reply to the dongle's own request. */
 bool receiver_from_device(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],
 			  struct receiver_msg *out);

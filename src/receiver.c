@@ -5,6 +5,7 @@
 
 _Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same length in both");
 
+#define FORWARD_WAIT_MS 500
 #define RECEIVER_INDEX 0xff
 #define DEVICE_INDEX 0xff
 
@@ -180,7 +181,7 @@ static void receiver_register(struct receiver *r, const struct receiver_view *v,
 }
 
 void receiver_from_host(struct receiver *r, const struct receiver_view *v, const uint8_t *report,
-			size_t len, struct receiver_out *out)
+			size_t len, uint64_t now_ms, struct receiver_out *out)
 {
 	uint8_t data[RECEIVER_DATA_LEN] = {0};
 	const struct receiver_device *d;
@@ -206,19 +207,36 @@ void receiver_from_host(struct receiver *r, const struct receiver_view *v, const
 		push(out, error(number, data[1], data[2], d ? ERR_RESOURCE : ERR_UNKNOWN_DEVICE));
 		return;
 	}
-	if ((data[2] & 0x0f) == HIDPP_SOFTWARE_ID) {
+	if ((data[2] & 0x0f) == HIDPP_SOFTWARE_ID || (data[2] & 0x0f) == 0) {
 		push(out, error(number, data[1], data[2], ERR_INVALID_VALUE));
 		return;
 	}
-	out->forward_number = number;
-	memcpy(out->forward, data, sizeof(data));
-	out->forward[0] = DEVICE_INDEX;
+	r->waiting.number = number;
+	memcpy(r->waiting.data, data, sizeof(data));
+	r->waiting.data[0] = DEVICE_INDEX;
+	r->waiting_since_ms = now_ms;
 }
 
-void receiver_unreachable(uint8_t number, const uint8_t forward[RECEIVER_DATA_LEN],
-			  struct receiver_msg *out)
+const struct receiver_forward *receiver_waiting(const struct receiver *r)
 {
-	*out = error(number, forward[1], forward[2], ERR_RESOURCE);
+	return r->waiting.number != 0 ? &r->waiting : NULL;
+}
+
+void receiver_sent(struct receiver *r, enum receiver_send result, uint64_t now_ms,
+		   struct receiver_out *out)
+{
+	*out = (struct receiver_out){0};
+	if (r->waiting.number == 0) {
+		return;
+	}
+	if (result == RECEIVER_BUSY && now_ms - r->waiting_since_ms < FORWARD_WAIT_MS) {
+		return;
+	}
+	if (result != RECEIVER_SENT) {
+		push(out, error(r->waiting.number, r->waiting.data[1], r->waiting.data[2],
+				ERR_RESOURCE));
+	}
+	r->waiting = (struct receiver_forward){0};
 }
 
 bool receiver_from_device(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],

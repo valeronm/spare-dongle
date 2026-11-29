@@ -18,6 +18,14 @@ uint8_t rcvtable_number(const struct rcvtable *t, const uint8_t addr[BTPOLICY_AD
 	return 0;
 }
 
+const uint8_t *rcvtable_address(const struct rcvtable *t, uint8_t number)
+{
+	if (number == 0 || number > RECEIVER_SLOTS || wpid_of(&t->records[number - 1]) == 0) {
+		return NULL;
+	}
+	return t->records[number - 1].addr;
+}
+
 bool rcvtable_learned(struct rcvtable *t, const struct btlist *l, const uint8_t addr[BTPOLICY_ADDR_LEN], uint16_t wpid,
 		      const uint8_t unit_id[4])
 {

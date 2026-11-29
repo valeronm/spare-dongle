@@ -53,6 +53,9 @@ struct core_loop {
 	bool (*pairing)(void);
 	/* Optional: fills the devices the receiver lists. */
 	void (*receiver_view)(struct receiver_view *v);
+	/* Optional: sends the request to the device with this receiver number. Returns 0 once sent,
+	 * -EBUSY to be called again, and anything else when the device cannot be reached. */
+	int (*receiver_forward)(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN]);
 };
 
 struct rx_item {

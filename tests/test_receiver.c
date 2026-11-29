@@ -19,7 +19,7 @@ static struct receiver_out ask(struct receiver *r, const struct receiver_view *v
 {
 	struct receiver_out out;
 
-	receiver_from_host(r, v, report, len, &out);
+	receiver_from_host(r, v, report, len, 0, &out);
 	return out;
 }
 
@@ -95,7 +95,7 @@ static void test_an_empty_number_is_an_unknown_device(void)
 	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x83, 0xb5, 0x08);
 	out = ASK(&r, &v, 0x10, 0x01, 0x00, 0x1b, 0, 0, 0x5a);
 	CHECK_SHORT(&out.msgs[0], 0x10, 0x01, 0x8f, 0x00, 0x1b, 0x08);
-	CHECK_EQ(out.forward_number, 0);
+	CHECK(!receiver_waiting(&r));
 }
 
 static void test_listing_acknowledges_then_tells_each_device(void)
@@ -135,8 +135,9 @@ static void test_a_short_request_is_forwarded_as_a_long_one(void)
 	const uint8_t want[RECEIVER_DATA_LEN] = {0xff, 0x00, 0x1b, 0, 0, 0x5a};
 
 	CHECK_EQ(out.count, 0);
-	CHECK_EQ(out.forward_number, 2);
-	CHECK_MEM(out.forward, want, sizeof(want));
+	CHECK(receiver_waiting(&r) != NULL);
+	CHECK_EQ(receiver_waiting(&r)->number, 2);
+	CHECK_MEM(receiver_waiting(&r)->data, want, sizeof(want));
 }
 
 static void test_an_offline_device_is_unreachable(void)
@@ -145,7 +146,7 @@ static void test_an_offline_device_is_unreachable(void)
 	struct receiver_view v = view_with_mouse(false);
 	struct receiver_out out = ASK(&r, &v, 0x10, 0x02, 0x00, 0x1b, 0, 0, 0x5a);
 
-	CHECK_EQ(out.forward_number, 0);
+	CHECK(!receiver_waiting(&r));
 	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x1b, 0x09);
 }
 
@@ -247,8 +248,9 @@ static void test_a_long_request_is_forwarded_whole(void)
 						 8,    9,    10,   11, 12, 13, 14, 15, 16};
 
 	CHECK_EQ(out.count, 0);
-	CHECK_EQ(out.forward_number, 2);
-	CHECK_MEM(out.forward, want, sizeof(want));
+	CHECK(receiver_waiting(&r) != NULL);
+	CHECK_EQ(receiver_waiting(&r)->number, 2);
+	CHECK_MEM(receiver_waiting(&r)->data, want, sizeof(want));
 }
 
 static void test_a_long_request_to_an_offline_device_is_unreachable(void)
@@ -258,7 +260,7 @@ static void test_a_long_request_to_an_offline_device_is_unreachable(void)
 	struct receiver_out out = ASK(&r, &v, 0x11, 0x02, 0x00, 0x2d, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
 				      11, 12, 13, 14, 15, 16);
 
-	CHECK_EQ(out.forward_number, 0);
+	CHECK(!receiver_waiting(&r));
 	CHECK_EQ(out.count, 1);
 	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x2d, 0x09);
 }
@@ -285,25 +287,94 @@ static void test_malformed_reports_give_nothing(void)
 	struct receiver_out out = ask(&r, &v, zeros, 0);
 
 	CHECK_EQ(out.count, 0);
-	CHECK_EQ(out.forward_number, 0);
+	CHECK(!receiver_waiting(&r));
 	out = ask(&r, &v, short_report, RECEIVER_SHORT_LEN - 1);
 	CHECK_EQ(out.count, 0);
-	CHECK_EQ(out.forward_number, 0);
+	CHECK(!receiver_waiting(&r));
 	out = ask(&r, &v, long_report, RECEIVER_LONG_LEN - 1);
 	CHECK_EQ(out.count, 0);
-	CHECK_EQ(out.forward_number, 0);
+	CHECK(!receiver_waiting(&r));
 	out = ask(&r, &v, unknown, RECEIVER_LONG_LEN);
 	CHECK_EQ(out.count, 0);
-	CHECK_EQ(out.forward_number, 0);
+	CHECK(!receiver_waiting(&r));
 }
 
-static void test_the_unreachable_error_names_the_request(void)
+static struct receiver_out sent(struct receiver *r, enum receiver_send result, uint64_t now_ms)
 {
-	const uint8_t forward[RECEIVER_DATA_LEN] = {0xff, 0x00, 0x1b, 0, 0, 0x5a};
-	struct receiver_msg m;
+	struct receiver_out out;
 
-	receiver_unreachable(2, forward, &m);
-	CHECK_SHORT(&m, 0x10, 0x02, 0x8f, 0x00, 0x1b, 0x09);
+	receiver_sent(r, result, now_ms, &out);
+	return out;
+}
+
+static struct receiver_out forwarded_at(struct receiver *r, uint64_t now_ms)
+{
+	struct receiver_view v = view_with_mouse(true);
+	const uint8_t report[] = {0x10, 0x02, 0x00, 0x1b, 0, 0, 0x5a};
+	struct receiver_out out;
+
+	receiver_from_host(r, &v, report, sizeof(report), now_ms, &out);
+	return out;
+}
+
+static void test_a_sent_request_stops_waiting(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	forwarded_at(&r, 1000);
+	out = sent(&r, RECEIVER_SENT, 1000);
+	CHECK_EQ(out.count, 0);
+	CHECK(!receiver_waiting(&r));
+}
+
+static void test_a_busy_device_is_tried_again_and_then_sent(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	forwarded_at(&r, 1000);
+	out = sent(&r, RECEIVER_BUSY, 1000);
+	CHECK_EQ(out.count, 0);
+	CHECK(receiver_waiting(&r) != NULL);
+	out = sent(&r, RECEIVER_BUSY, 1499);
+	CHECK_EQ(out.count, 0);
+	CHECK(receiver_waiting(&r) != NULL);
+	out = sent(&r, RECEIVER_SENT, 1499);
+	CHECK_EQ(out.count, 0);
+	CHECK(!receiver_waiting(&r));
+}
+
+static void test_a_device_busy_for_500_ms_is_unreachable(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	forwarded_at(&r, 1000);
+	out = sent(&r, RECEIVER_BUSY, 1500);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x1b, 0x09);
+	CHECK(!receiver_waiting(&r));
+}
+
+static void test_an_unreachable_device_is_answered_at_once(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	forwarded_at(&r, 1000);
+	out = sent(&r, RECEIVER_UNREACHABLE, 1000);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x1b, 0x09);
+	CHECK(!receiver_waiting(&r));
+}
+
+static void test_a_result_with_nothing_waiting_says_nothing(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out = sent(&r, RECEIVER_UNREACHABLE, 1000);
+
+	CHECK_EQ(out.count, 0);
 }
 
 static void test_a_request_with_the_dongles_software_id_is_refused(void)
@@ -312,14 +383,40 @@ static void test_a_request_with_the_dongles_software_id_is_refused(void)
 	struct receiver_view v = view_with_mouse(true);
 	struct receiver_out out = ASK(&r, &v, 0x10, 0x02, 0x00, 0x11, 0, 0, 0);
 
-	CHECK_EQ(out.forward_number, 0);
+	CHECK(!receiver_waiting(&r));
 	CHECK_EQ(out.count, 1);
 	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x11, 0x03);
 	out = ASK(&r, &v, 0x11, 0x02, 0x05, 0x21, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
 		  16);
-	CHECK_EQ(out.forward_number, 0);
+	CHECK(!receiver_waiting(&r));
 	CHECK_EQ(out.count, 1);
 	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x05, 0x21, 0x03);
+}
+
+static void test_a_request_with_software_id_zero_is_refused(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_mouse(true);
+	struct receiver_out out = ASK(&r, &v, 0x10, 0x02, 0x00, 0x10, 0, 0, 0);
+
+	CHECK(!receiver_waiting(&r));
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x10, 0x03);
+	out = ASK(&r, &v, 0x11, 0x02, 0x05, 0x20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+		  16);
+	CHECK(!receiver_waiting(&r));
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x05, 0x20, 0x03);
+}
+
+static void test_an_offline_device_keeps_its_error_for_software_id_zero(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_mouse(false);
+	struct receiver_out out = ASK(&r, &v, 0x10, 0x02, 0x00, 0x10, 0, 0, 0);
+
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x10, 0x09);
+	out = ASK(&r, &v, 0x10, 0x03, 0x00, 0x10, 0, 0, 0);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x03, 0x8f, 0x00, 0x10, 0x08);
 }
 
 static void test_an_offline_device_keeps_its_error_for_the_dongles_software_id(void)
@@ -357,8 +454,14 @@ int main(void)
 	RUN(test_a_long_request_to_an_offline_device_is_unreachable);
 	RUN(test_a_long_pairing_write_is_refused);
 	RUN(test_malformed_reports_give_nothing);
-	RUN(test_the_unreachable_error_names_the_request);
+	RUN(test_a_sent_request_stops_waiting);
+	RUN(test_a_busy_device_is_tried_again_and_then_sent);
+	RUN(test_a_device_busy_for_500_ms_is_unreachable);
+	RUN(test_an_unreachable_device_is_answered_at_once);
+	RUN(test_a_result_with_nothing_waiting_says_nothing);
 	RUN(test_a_request_with_the_dongles_software_id_is_refused);
+	RUN(test_a_request_with_software_id_zero_is_refused);
+	RUN(test_an_offline_device_keeps_its_error_for_software_id_zero);
 	RUN(test_an_offline_device_keeps_its_error_for_the_dongles_software_id);
 	return TEST_EXIT();
 }

@@ -29,6 +29,8 @@ bool rcvtable_learned(struct rcvtable *t, const struct btlist *l, const uint8_t 
 		      const uint8_t unit_id[4]);
 /* 0 for a device without a number. */
 uint8_t rcvtable_number(const struct rcvtable *t, const uint8_t addr[BTPOLICY_ADDR_LEN]);
+/* NULL for a free number or one out of range. */
+const uint8_t *rcvtable_address(const struct rcvtable *t, uint8_t number);
 /* Frees the numbers of devices the list no longer holds. Returns true on a change. */
 bool rcvtable_reconcile(struct rcvtable *t, const struct btlist *l);
 /* Fills the view's devices; connected[s] is the address of the device ready in slot s, or NULL. */
