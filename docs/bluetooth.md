@@ -31,7 +31,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | More than six held keys | yes | yes | ⚪ |
 | Media keys | yes | yes | ⚪ |
 | Power and sleep keys | yes | yes | ⚪ |
-| Vendor-specific keys | yes | no, besides the brightness keys it diverts | 🔴 |
+| Vendor-specific keys | yes | with a patched Solaar, besides the brightness keys; otherwise no | 🔴 |
 | **Back to the keyboard** | | | |
 | Lock LEDs | yes | yes, where the device has them | ⚪ |
 | Wakes a suspended PC | on any key or mouse movement | the same | ⚪ |
