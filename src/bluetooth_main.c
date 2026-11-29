@@ -162,11 +162,24 @@ static void connected_addresses(const uint8_t *connected[DEVICE_SLOTS])
 	}
 }
 
+/* Solaar sends its own requests to a device it is told is online, and two requests out to one
+ * device lose one of them. */
+static bool reported_online(uint8_t slot)
+{
+	return btpolicy_is_ready(&policy, slot) &&
+	       (!maps[slot].has_hidpp || hidpp_finished(&runs[slot].hidpp));
+}
+
 static void receiver_view(struct receiver_view *v)
 {
 	const uint8_t *connected[DEVICE_SLOTS];
 
 	connected_addresses(connected);
+	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+		if (!reported_online(s)) {
+			connected[s] = NULL;
+		}
+	}
 	rcvtable_view(&numbers, &list, connected, v);
 }
 
@@ -520,7 +533,8 @@ static void on_hidpp_report(const struct ble_event *ev)
 	uint8_t number = rcvtable_number(&numbers, btpolicy_peer(&policy, slot));
 	struct receiver_msg relayed;
 
-	if (number != 0 && receiver_from_device(number, ev->report.data, &relayed)) {
+	if (number != 0 && reported_online(slot) &&
+	    receiver_from_device(number, ev->report.data, &relayed)) {
 		usb_hidpp_send(&relayed);
 	}
 	hidpp_msg_read(ev->report.data, ev->report.len, true, &m);

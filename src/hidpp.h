@@ -96,6 +96,8 @@ struct hidpp {
 	bool awaiting;
 	/* Still on the first request of the run hidpp_start began. */
 	bool at_start;
+	/* The run hidpp_start began has reached idle. */
+	bool finished;
 	uint64_t taken_ms;
 	/* The divert's controls so far this run. */
 	uint8_t diverted;
@@ -122,6 +124,9 @@ void hidpp_init(struct hidpp *x, enum device_kind kind);
 /* Starts the run at a connect; a run still on its first request is kept, since one connect can
  * call this several times. */
 void hidpp_start(struct hidpp *x);
+/* Whether the run hidpp_start last began has reached idle, as one with nothing to do or one that
+ * gave up does; it stays true until the next hidpp_start. */
+bool hidpp_finished(const struct hidpp *x);
 /* Writes the request due now and returns true; a request unanswered within retry_ms is sent again,
  * up to HIDPP_TRIES times. */
 bool hidpp_request(struct hidpp *x, uint8_t device, uint64_t now_ms, uint32_t retry_ms,
