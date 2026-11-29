@@ -50,7 +50,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Noise history | no | per minute, across the data channels | 🟢 |
 | Noise on the keyboard's channels | no | no: the devices hop across every channel | ⚪ |
 | Noise map | no | no | ⚪ |
-| Latency | no | yes | 🟢 |
+| Latency | no | per minute | 🟢 |
 | Events | no | connects, disconnects, pairings, refused pairings and switches of the keyboard and mouse used last | 🟢 |
 | **[Logitech HID++](unifying.md#hid)** | | | |
 | HID++ used by the dongle | no: left to software on the PC | brightness keys, battery and wheel resolution ([Reports](#reports)) | 🟢 |

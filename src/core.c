@@ -517,6 +517,11 @@ void core_poll(void)
 	scan();
 	poll_noise_move();
 	poll_move_request();
+	lock_reports();
+	for (uint8_t slot = 0; slot < DEVICE_SLOTS; slot++) {
+		history_latency(&history, slot, reports_take_latency_max_us(&reports, slot));
+	}
+	unlock_reports(0);
 	t = totals();
 	history_tick(&history, k_uptime_get(), &t);
 }

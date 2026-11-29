@@ -752,6 +752,8 @@ pub struct SlotMinute {
     pub gaps: Option<u8>,
     pub link_losses: Option<u8>,
     pub rssi: Option<Rssi>,
+    /// The longest a report waited in the dongle, in 0.1 ms; `None` when none was delivered.
+    pub latency_max: Option<u16>,
 }
 
 impl Minute {
@@ -799,6 +801,7 @@ pub fn decode_minutes(payload: &[u8], protocol: Protocol) -> Result<(u32, Vec<Mi
                     gaps: protocol.counted(Counter::Gaps, m.gaps),
                     link_losses: protocol.counted(Counter::LinkLosses, m.link_losses),
                     rssi: present(m.rssi),
+                    latency_max: present(m.latency_max),
                 },
             })
         })
@@ -1731,6 +1734,7 @@ pub(crate) mod tests {
                                 avg: -70,
                                 max: -60
                             }),
+                            latency_max: Some(4087),
                         },
                     },
                     Minute {
@@ -1743,6 +1747,7 @@ pub(crate) mod tests {
                             gaps: Some(0),
                             link_losses: Some(1),
                             rssi: None,
+                            latency_max: None,
                         },
                     },
                 ]

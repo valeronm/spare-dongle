@@ -85,6 +85,41 @@ static void test_counts_saturate(void)
 	CHECK_EQ(m.dropped, 255);
 }
 
+static void test_a_closed_minute_holds_each_slots_longest_report_delay(void)
+{
+	struct history_totals t = {0};
+	struct history_minute m[2];
+	uint32_t first;
+
+	history_init(&h, 0, &t);
+	history_latency(&h, 1, 1100);
+	history_latency(&h, 1, 408700);
+	history_latency(&h, 1, 2500);
+	history_latency(&h, 0, 1);
+	history_latency(&h, 2, 7000000);
+	history_tick(&h, 2 * MINUTE, &t);
+	CHECK_EQ(history_minutes(&h, 0, &first, m, 2), 2);
+	CHECK_EQ(m[0].latency_max[1], 4087);
+	CHECK_EQ(m[0].latency_max[0], 1);
+	CHECK_EQ(m[0].latency_max[2], UINT16_MAX);
+	CHECK_EQ(m[0].latency_max[3], 0);
+	CHECK_EQ(m[1].latency_max[1], 0);
+}
+
+static void test_a_clear_drops_the_open_minutes_report_delay(void)
+{
+	struct history_totals t = {0};
+	struct history_minute m;
+	uint32_t first;
+
+	history_init(&h, 0, &t);
+	history_latency(&h, 0, 5000);
+	history_clear(&h, 0, &t);
+	history_tick(&h, MINUTE, &t);
+	CHECK_EQ(history_minutes(&h, 0, &first, &m, 1), 1);
+	CHECK_EQ(m.latency_max[0], 0);
+}
+
 static void test_the_ring_keeps_the_newest_day(void)
 {
 	struct history_totals t = {0};
@@ -362,6 +397,8 @@ int main(void)
 	RUN(test_a_minute_without_packets_has_zero_signal);
 	RUN(test_a_closed_minute_holds_its_noise);
 	RUN(test_counts_saturate);
+	RUN(test_a_closed_minute_holds_each_slots_longest_report_delay);
+	RUN(test_a_clear_drops_the_open_minutes_report_delay);
 	RUN(test_the_ring_keeps_the_newest_day);
 	RUN(test_a_boot_late_in_uptime_starts_at_that_minute);
 	RUN(test_events_keep_the_newest_512_in_order);

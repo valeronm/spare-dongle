@@ -703,16 +703,26 @@ pub fn asked_text(a: Option<&AskedParams>) -> String {
     timing(interval, a.latency, a.timeout)
 }
 
+fn tenths_ms(t: u64) -> String {
+    format!("{}.{} ms", t / 10, t % 10)
+}
+
 /// In milliseconds to a tenth, rounded half up.
 pub fn latency(l: Option<Latency>) -> String {
     let Some(l) = l else {
         return "no report yet".into();
     };
-    let tenths = |us: u32| {
-        let t = (u64::from(us) + 50) / 100;
-        format!("{}.{} ms", t / 10, t % 10)
-    };
+    let tenths = |us: u32| tenths_ms((u64::from(us) + 50) / 100);
     format!("{} average, {} max", tenths(l.average_us), tenths(l.max_us))
+}
+
+/// A minute's longest report delay, given in 0.1 ms.
+pub fn minute_latency(tenths: Option<u16>) -> String {
+    match tenths {
+        None => "-".into(),
+        Some(u16::MAX) => "over 6.5 s".into(),
+        Some(t) => tenths_ms(t.into()),
+    }
 }
 
 const RESET_CAUSES: [&str; 17] = [
@@ -1107,6 +1117,14 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_minutes_delay_at_the_most_its_field_holds_reads_as_over_it() {
+        assert_eq!(minute_latency(Some(25)), "2.5 ms");
+        assert_eq!(minute_latency(Some(u16::MAX - 1)), "6553.4 ms");
+        assert_eq!(minute_latency(Some(u16::MAX)), "over 6.5 s");
+        assert_eq!(minute_latency(None), "-");
+    }
 
     #[test]
     fn link_params_read_in_milliseconds_and_seconds() {

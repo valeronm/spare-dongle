@@ -94,6 +94,7 @@ struct report_entry {
 struct report_latency {
 	uint32_t count;
 	uint32_t max_us;
+	uint32_t untaken_max_us;
 	uint64_t sum_us;
 };
 
@@ -167,6 +168,8 @@ bool reports_peek(const struct reports *r, enum report_iface iface, struct repor
 void reports_pop(struct reports *r, enum report_iface iface);
 /* Counts a stamped entry's delay toward its slot's latency once the host has it. */
 void reports_delivered(struct reports *r, const struct report_entry *sent, uint32_t now_us);
+/* The slot's longest delay since this was last called; 0 when nothing was delivered. */
+uint32_t reports_take_latency_max_us(struct reports *r, uint8_t slot);
 /* UINT32_MAX before any stamped report is delivered. */
 uint32_t reports_latency_average_us(const struct report_latency *l);
 enum report_iface reports_iface(enum report_usb_kind kind);

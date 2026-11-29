@@ -616,6 +616,10 @@ pub struct Minute {
     pub gaps: [u8; SLOTS],
     pub link_losses: [u8; SLOTS],
     pub rssi: [Rssi; SLOTS],
+    /// The longest a report waited in the dongle, in 0.1 ms, saturating; 0 when none was delivered.
+    /// Rounded up, where the status's latency rounds to the nearest, so that no delivered report
+    /// reads as 0.
+    pub latency_max: [u16; SLOTS],
 }
 
 /// A minute as one slot's reply carries it.
@@ -629,6 +633,7 @@ pub struct ReplyMinute {
     pub gaps: u8,
     pub link_losses: u8,
     pub rssi: Rssi,
+    pub latency_max: u16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1510,6 +1515,7 @@ pub fn encode_minutes(out: &mut [u8], first: u32, minutes: &[Minute], slot: usiz
         w.u8(m.gaps[slot]);
         w.u8(m.link_losses[slot]);
         w.rssi(&m.rssi[slot]);
+        w.u16(m.latency_max[slot]);
     }
     w.at
 }
@@ -1527,6 +1533,7 @@ pub fn decode_minutes(payload: &[u8]) -> Result<(u32, Items<'_, ReplyMinute>), S
             gaps: r.u8()?,
             link_losses: r.u8()?,
             rssi: r.rssi()?,
+            latency_max: r.u16()?,
         })
     })?;
     Ok((first, items))

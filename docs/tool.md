@@ -25,7 +25,8 @@ restart the dongle into its firmware or its bootloader, and clear the history.
 
 - `status`: the link, USB state and counter totals, and each device's signal, battery and
   counters, and under Bluetooth its link parameters and what it asked for.
-- `history`: per-minute counters, and each device's packets and signal, oldest first.
+- `history`: per-minute counters, and each device's packets, signal and longest latency, oldest
+  first.
 - `events`: the latest events, oldest first, among them every channel move with the noise on both
   channels.
 - `noise`: a noise map of every channel.
@@ -73,9 +74,10 @@ or `m` brings up its kind's box before stepping it. Event lines name the device 
 
 Each connected device's latency is the delay from a report's arrival at the dongle to the PC
 fetching it over USB, as its average and maximum since the last `clear`, or "no report yet" before
-the first one. It leaves out the time on air and in the Bluetooth controller, which the dongle
-cannot see. Reports the dongle makes up itself, such as the release when a device drops out, are
-not counted.
+the first one. `history` gives each minute's longest delay, rounded up to a tenth of a millisecond,
+`-` for a minute with no report and "over 6.5 s" past the most a minute holds. Either figure
+leaves out the time on air and in the Bluetooth controller, which the dongle cannot see. Reports
+the dongle makes up itself, such as the release when a device drops out, are not counted.
 
 A connected Bluetooth device's `params` are its connection interval, peripheral latency, supervision
 timeout and radio PHY as the link runs them, and `asked` the interval range, latency and timeout of

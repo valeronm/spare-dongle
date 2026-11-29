@@ -38,6 +38,7 @@ struct history {
 	uint32_t minute_oldest;
 	struct history_totals at_minute_start;
 	struct history_rssi_sum rssi[DEVICE_SLOTS];
+	uint32_t latency_max_us[DEVICE_SLOTS];
 	struct history_event events[HISTORY_EVENTS];
 	uint32_t events_total;
 	uint32_t events_oldest;
@@ -55,6 +56,8 @@ void history_tick(struct history *h, uint64_t now_ms, const struct history_total
 
 /* A gap's event is logged before the packet that ended the gap comes here. */
 void history_rssi(struct history *h, uint8_t slot, int8_t dbm);
+/* A report's delay in the dongle, toward the longest of the slot's current minute. */
+void history_latency(struct history *h, uint8_t slot, uint32_t delay_us);
 
 /* The slot's weakest reading over the current and the previous minute; false when neither had
  * one. */

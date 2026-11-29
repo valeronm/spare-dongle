@@ -94,6 +94,7 @@ fn quiet() -> Minute {
             gaps: Some(0),
             link_losses: Some(0),
             rssi: None,
+            latency_max: None,
         },
     }
 }

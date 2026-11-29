@@ -429,7 +429,12 @@ fn minute_line(protocol: Protocol, m: &Minute, slots: &[(DeviceKind, SlotMinute)
             .rssi
             .map_or("-".into(), |r| format!("{}/{}/{}", r.min, r.avg, r.max));
         let counters = columns(&|counter| d.get(counter));
-        format!("{}: {}  signal {signal}", kind.name(), counters.join("  "))
+        format!(
+            "{}: {}  signal {signal}  latency {}",
+            kind.name(),
+            counters.join("  "),
+            format::minute_latency(d.latency_max)
+        )
     });
     columns(&|counter| m.get(counter))
         .into_iter()
@@ -1549,6 +1554,7 @@ mod tests {
                 gaps: Some(4),
                 link_losses: Some(3),
                 rssi: None,
+                latency_max: None,
             },
         }
     }
@@ -1558,11 +1564,11 @@ mod tests {
         let keyboard = (DeviceKind::Keyboard, minute().device);
         assert_eq!(
             minute_line(Protocol::Nuphy, &minute(), &[keyboard]),
-            "invalid   1  dropped   0  usb-retries   5  keyboard: packets   120  losses   3  gaps   4  signal -  noise -"
+            "invalid   1  dropped   0  usb-retries   5  keyboard: packets   120  losses   3  gaps   4  signal -  latency -  noise -"
         );
         assert_eq!(
             minute_line(Protocol::Unifying, &minute(), &[keyboard]),
-            "invalid   1  dropped   0  usb-retries   5  keyboard: packets   120  signal -  noise -"
+            "invalid   1  dropped   0  usb-retries   5  keyboard: packets   120  signal -  latency -  noise -"
         );
         let mouse = SlotMinute {
             packets: 30,
@@ -1573,6 +1579,7 @@ mod tests {
                 avg: -55,
                 max: -50,
             }),
+            latency_max: Some(4087),
         };
         assert_eq!(
             minute_line(
@@ -1580,7 +1587,7 @@ mod tests {
                 &minute(),
                 &[keyboard, (DeviceKind::Mouse, mouse)]
             ),
-            "dropped   0  usb-retries   5  keyboard: packets   120  signal -  mouse: packets    30  signal -60/-55/-50  noise -"
+            "dropped   0  usb-retries   5  keyboard: packets   120  signal -  latency -  mouse: packets    30  signal -60/-55/-50  latency 408.7 ms  noise -"
         );
     }
 
@@ -1601,7 +1608,7 @@ mod tests {
             }),
             0,
         );
-        let row = "dropped   0  usb-retries   0  keyboard: packets     7  signal -  mouse: packets     9  signal -  noise -";
+        let row = "dropped   0  usb-retries   0  keyboard: packets     7  signal -  latency -  mouse: packets     9  signal -  latency -  noise -";
         assert_eq!(
             history_rows(&mut dev, &s, 2).unwrap(),
             [(1440, row.to_string()), (1441, row.to_string())]

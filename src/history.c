@@ -14,6 +14,7 @@ static uint8_t sat8(uint32_t v)
 static void reset_minute(struct history *h)
 {
 	memset(h->rssi, 0, sizeof(h->rssi));
+	memset(h->latency_max_us, 0, sizeof(h->latency_max_us));
 	h->noise = (struct noise_tally){0};
 }
 
@@ -44,10 +45,12 @@ static struct history_minute close_minute(const struct history *h, const struct 
 
 	for (int d = 0; d < DEVICE_SLOTS; d++) {
 		const struct history_rssi_sum *r = &h->rssi[d];
+		uint32_t us = h->latency_max_us[d];
 
 		m.packets[d] = sat16(t->packets[d] - s->packets[d]);
 		m.gaps[d] = sat8(t->gaps[d] - s->gaps[d]);
 		m.link_losses[d] = sat8(t->link_losses[d] - s->link_losses[d]);
+		m.latency_max[d] = sat16(us / 100 + (us % 100 != 0));
 		if (r->count > 0) {
 			m.rssi[d] = (struct history_rssi){
 				.min = r->min,
@@ -88,6 +91,13 @@ void history_rssi(struct history *h, uint8_t slot, int8_t dbm)
 	r->sum += dbm;
 	r->count++;
 	h->since_packet[slot] = (struct noise_tally){0};
+}
+
+void history_latency(struct history *h, uint8_t slot, uint32_t delay_us)
+{
+	if (delay_us > h->latency_max_us[slot]) {
+		h->latency_max_us[slot] = delay_us;
+	}
 }
 
 void history_noise(struct history *h, const struct noise_tally *t, bool counts)

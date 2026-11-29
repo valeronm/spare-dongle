@@ -143,6 +143,7 @@ fn minutes() -> [Minute; 2] {
             usb_retries: 1,
             gaps: [9, 3, 0, 0],
             link_losses: [9, 0, 0, 0],
+            latency_max: [25, 4087, 0, 0],
             rssi: [
                 Rssi {
                     min: -1,
@@ -192,6 +193,7 @@ fn minutes_decode_to_the_asked_slots_part() {
         gaps: m.gaps[1],
         link_losses: m.link_losses[1],
         rssi: m.rssi[1],
+        latency_max: m.latency_max[1],
     });
     assert_eq!((first, got), (1440, want.to_vec()));
 }

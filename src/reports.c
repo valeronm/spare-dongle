@@ -381,6 +381,17 @@ void reports_delivered(struct reports *r, const struct report_entry *sent, uint3
 	if (delay_us > l->max_us) {
 		l->max_us = delay_us;
 	}
+	if (delay_us > l->untaken_max_us) {
+		l->untaken_max_us = delay_us;
+	}
+}
+
+uint32_t reports_take_latency_max_us(struct reports *r, uint8_t slot)
+{
+	uint32_t max_us = r->latency[slot].untaken_max_us;
+
+	r->latency[slot].untaken_max_us = 0;
+	return max_us;
 }
 
 uint32_t reports_latency_average_us(const struct report_latency *l)

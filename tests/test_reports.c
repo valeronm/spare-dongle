@@ -586,6 +586,22 @@ static void test_a_delay_across_the_clock_wrapping_counts_its_length(void)
 	CHECK_EQ(r.latency[0].max_us, 500);
 }
 
+static void test_taking_a_slots_longest_delay_starts_it_over(void)
+{
+	before();
+	move_mouse(0, 1, 1000);
+	deliver(REPORT_IFACE_MOUSE, 4000);
+	move_mouse(1, 1, 5000);
+	deliver(REPORT_IFACE_MOUSE, 6000);
+	CHECK_EQ(reports_take_latency_max_us(&r, 1), 3000);
+	CHECK_EQ(reports_take_latency_max_us(&r, 1), 0);
+	move_mouse(0, 1, 7000);
+	deliver(REPORT_IFACE_MOUSE, 8000);
+	CHECK_EQ(reports_take_latency_max_us(&r, 1), 1000);
+	CHECK_EQ(reports_take_latency_max_us(&r, 0), 0);
+	CHECK_EQ(r.latency[1].max_us, 3000);
+}
+
 static void test_a_wheel_in_notches_is_multiplied_for_a_high_resolution_host(void)
 {
 	int carry = 0;
@@ -860,5 +876,6 @@ int main(void)
 	RUN(test_a_release_the_dongle_makes_up_is_not_timed);
 	RUN(test_the_state_resent_on_going_live_is_not_timed);
 	RUN(test_a_delay_across_the_clock_wrapping_counts_its_length);
+	RUN(test_taking_a_slots_longest_delay_starts_it_over);
 	return TEST_EXIT();
 }
