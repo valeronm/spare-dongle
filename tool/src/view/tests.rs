@@ -2314,15 +2314,16 @@ fn the_device_title_ends_at_the_kind_before_the_keyboard_sent_its_name() {
 }
 
 #[test]
-fn an_unpaired_nuphy_dongle_lists_the_fixed_channels_alone() {
+fn an_unpaired_nuphy_dongle_lists_the_pairing_channel_it_waits_on_and_the_fixed_ones() {
     let mut s = status_of(Protocol::Nuphy);
     nuphy(&mut s).own = None;
-    s.channel = 16;
+    s.channel = 2;
     let terminal = status_box(&s);
     assert_eq!(
         inside_box(&screen(&terminal)[2]),
-        "channels  16 22 44 48 58 72 78"
+        "channels  2 16 22 44 48 58 72 78"
     );
+    assert_eq!(cell_at(&terminal, 2, "2 ").modifier, Modifier::REVERSED);
 }
 
 #[test]

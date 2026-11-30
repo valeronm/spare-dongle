@@ -82,7 +82,6 @@ struct link {
 	/* The forced channels can change between the pair reply and the keyboard's confirm. */
 	uint8_t offered[LINK_OWN_CHANNELS];
 	uint8_t channel;
-	uint8_t fixed_next;
 	uint32_t slot_start_ms;
 	uint32_t last_rx_ms;
 	uint32_t last_status_ms;

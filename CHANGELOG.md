@@ -5,6 +5,8 @@
 - A noise map no longer pauses typing or releases held keys, and neither does a NuPhy keyboard
   pairing.
 - `spare-dongle noise` and the live view's `n` take a noise map without asking first.
+- A NuPhy dongle with no keyboard waits on the pairing channel only, so a keyboard pairs without
+  waiting for the dongle to come back to that channel.
 
 ## [0.8.0] - 2026-11-30
 

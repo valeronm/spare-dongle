@@ -138,26 +138,22 @@ static void connect_and_suspend(void)
 	expect_suspend(2);
 }
 
-static void test_never_paired_idle_with_pairing_closed_stays_on_its_channel(void)
+static void test_never_paired_idle_with_pairing_closed_waits_on_channel_2(void)
 {
 	init(NULL);
-	CHECK_EQ(out.channel, 16);
+	CHECK_EQ(out.channel, 2);
 	tick(4000);
 	CHECK(!out.set_channel);
 }
 
-static void test_never_paired_idle_with_pairing_open_alternates_fixed_channels_with_channel_2(void)
+static void test_never_paired_idle_with_pairing_open_stays_on_channel_2(void)
 {
 	init_open(NULL);
-	CHECK_EQ(out.channel, 16);
-	tick(399);
-	CHECK(!out.set_channel);
-	tick(400);
 	CHECK_EQ(out.channel, 2);
-	tick(799);
-	CHECK(!out.set_channel);
-	tick(800);
-	CHECK_EQ(out.channel, 22);
+	for (uint32_t now = 100; now <= 4000; now += 100) {
+		tick(now);
+		CHECK(!out.set_channel);
+	}
 }
 
 static void test_paired_idle_with_pairing_open_alternates_home_with_channel_2(void)
@@ -178,7 +174,6 @@ static void test_pairing_offers_surveyed_channels_and_moves_home_once_confirmed(
 	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
 
 	init_open(NULL);
-	tick(400);
 	deliver(&request, 0, 450);
 	CHECK(out.start_survey);
 	CHECK_EQ(led(), IND_PAIRING);
@@ -459,7 +454,7 @@ static void test_failed_survey_returns_to_idle(void)
 	deliver(&request, 0, 10);
 	survey_failed(1600);
 	CHECK(out.set_channel);
-	CHECK_EQ(out.channel, 16);
+	CHECK_EQ(out.channel, 2);
 }
 
 static void test_rebooted_dongle_connects_on_home_and_sends_status_every_100_ms(void)
@@ -605,7 +600,7 @@ static void hear_keyboard_on_the_pairing_channel(const uint8_t *own)
 {
 	init_open(own);
 	tick(400);
-	CHECK_EQ(out.channel, 2);
+	CHECK_EQ(l.channel, 2);
 	message(NUPHY_KEEPALIVE, 1, 410);
 }
 
@@ -1165,8 +1160,8 @@ static void test_a_pairing_with_no_confirm_expires(void)
 
 int main(void)
 {
-	RUN(test_never_paired_idle_with_pairing_closed_stays_on_its_channel);
-	RUN(test_never_paired_idle_with_pairing_open_alternates_fixed_channels_with_channel_2);
+	RUN(test_never_paired_idle_with_pairing_closed_waits_on_channel_2);
+	RUN(test_never_paired_idle_with_pairing_open_stays_on_channel_2);
 	RUN(test_paired_idle_with_pairing_open_alternates_home_with_channel_2);
 	RUN(test_pairing_offers_surveyed_channels_and_moves_home_once_confirmed);
 	RUN(test_confirm_for_another_dongle_is_ignored);

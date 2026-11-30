@@ -49,9 +49,11 @@ static bool on_pairing_channel(const struct link *l)
 	return l->channel == CHAN_PAIRING;
 }
 
-static uint8_t own_slot_channel(const struct link *l)
+/* An empty dongle ignores every keyboard but one sending a pair request, which comes on
+ * CHAN_PAIRING. */
+static uint8_t idle_channel(const struct link *l)
 {
-	return l->own_known ? l->home : diag_nuphy_fixed_channels[l->fixed_next];
+	return l->own_known ? l->home : CHAN_PAIRING;
 }
 
 static void go_idle(struct link *l, uint32_t now_ms, struct link_out *out)
@@ -61,7 +63,7 @@ static void go_idle(struct link *l, uint32_t now_ms, struct link_out *out)
 	l->state = LINK_STATE_IDLE;
 	l->suspends_sent = 0;
 	l->slot_start_ms = now_ms;
-	set_channel(l, own_slot_channel(l), out);
+	set_channel(l, idle_channel(l), out);
 }
 
 static void reply(struct link *l, uint8_t pipe, struct link_out *out)
@@ -286,20 +288,16 @@ void link_tick(struct link *l, uint32_t now_ms, struct link_out *out)
 		}
 		break;
 	case LINK_STATE_IDLE:
+		if (!l->own_known) {
+			break;
+		}
 		/* A keyboard that fails a send sweeps its channels within milliseconds. */
 		if (!link_pairing_open(l, now_ms)) {
-			if (l->own_known && on_pairing_channel(l)) {
+			if (on_pairing_channel(l)) {
 				set_channel(l, l->home, out);
 			}
 		} else if (now_ms - l->slot_start_ms >= SLOT_MS) {
-			if (!on_pairing_channel(l)) {
-				set_channel(l, CHAN_PAIRING, out);
-			} else {
-				if (!l->own_known) {
-					l->fixed_next = (l->fixed_next + 1) % sizeof(diag_nuphy_fixed_channels);
-				}
-				set_channel(l, own_slot_channel(l), out);
-			}
+			set_channel(l, on_pairing_channel(l) ? l->home : CHAN_PAIRING, out);
 			l->slot_start_ms = now_ms;
 		}
 		break;
