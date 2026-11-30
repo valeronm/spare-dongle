@@ -797,8 +797,8 @@ mod tests {
     use super::*;
     use crate::device::tests::{Fake, error_part, parts};
     use crate::protocol::tests::{
-        awaited, clicked, clicked_entered, mouse_status, nuphy, status_of, status_with_window,
-        unifying, unpaired,
+        awaited, clicked, clicked_entered, mouse_status, nuphy, opened, status_of,
+        status_with_window, unifying, unpaired,
     };
     use crate::protocol::{Command, Pairing, Protocol};
 
@@ -1459,7 +1459,7 @@ mod tests {
 
     #[test]
     fn prints_a_nuphy_status() {
-        let s = status_of(Protocol::Nuphy);
+        let s = opened(status_of(Protocol::Nuphy));
         assert_eq!(
             lines(&s),
             [
@@ -1494,7 +1494,7 @@ mod tests {
 
     #[test]
     fn prints_a_unifying_status() {
-        let s = status_of(Protocol::Unifying);
+        let s = opened(status_of(Protocol::Unifying));
         assert_eq!(
             lines(&s),
             [

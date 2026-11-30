@@ -1035,10 +1035,18 @@ pub(crate) mod tests {
         edited("status.hex", |s| run(s, code))
     }
 
+    /// Pairing is closed; `opened` reopens it.
     pub(crate) fn status_of(protocol: Protocol) -> Status {
-        read_status(&status_running(protocol as u8))
+        let mut s = read_status(&status_running(protocol as u8))
             .unwrap()
-            .unwrap()
+            .unwrap();
+        s.pairing_window = PairingWindow::Closed;
+        s
+    }
+
+    pub(crate) fn opened(mut s: Status) -> Status {
+        s.pairing_window = PairingWindow::Open;
+        s
     }
 
     /// A Bluetooth dongle with a keyboard stored and a mouse connected, answering for the mouse,

@@ -5,8 +5,8 @@ use crate::device::tests::{Fake, error_part, parts};
 use crate::format::{ChannelRole, pairing_open, uptime};
 use crate::protocol::REPORT_LEN;
 use crate::protocol::tests::{
-    FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, mouse_status, nuphy, status_of,
-    status_running, unpaired,
+    FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, mouse_status, nuphy, opened,
+    status_of, status_running, unpaired,
 };
 use crate::protocol::{
     BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, Pairing, Protocol,
@@ -328,7 +328,7 @@ fn a_piece_wider_than_the_line_gets_a_line_of_its_own() {
 
 #[test]
 fn the_unifying_footer_flows_onto_the_last_rows_of_an_80_column_screen() {
-    let mut app = app_with(closed(status_of(Protocol::Unifying)));
+    let mut app = app_with(status_of(Protocol::Unifying));
     let rows = screen(&drawn(&mut app));
     assert_eq!(
         rows[22].trim_end(),
@@ -351,7 +351,7 @@ fn the_dongle_box_title_shows_the_protocol_in_its_color() {
         (Protocol::Unifying, Color::Indexed(208)),
         (Protocol::Bluetooth, Color::Blue),
     ] {
-        let mut app = app_with(closed(status_of(protocol)));
+        let mut app = app_with(status_of(protocol));
         let terminal = drawn(&mut app);
         let name = cell_at(&terminal, 0, protocol.name());
         assert_eq!(name.fg, color, "{protocol:?}");
@@ -367,7 +367,7 @@ fn an_esb_keyboard_box_rates_its_protocol_security_in_red() {
         (Protocol::Nuphy, "security  no protection"),
         (Protocol::Unifying, "security  weak at any time"),
     ] {
-        let mut app = app_with(closed(status_of(protocol)));
+        let mut app = app_with(status_of(protocol));
         let terminal = drawn(&mut app);
         let row = screen(&terminal)
             .iter()
@@ -384,7 +384,7 @@ fn an_esb_keyboard_box_rates_its_protocol_security_in_red() {
 
 #[test]
 fn the_footer_highlights_each_key() {
-    let mut app = app_with(closed(status_of(Protocol::Unifying)));
+    let mut app = app_with(status_of(Protocol::Unifying));
     let terminal = drawn(&mut app);
     for (row, key, label) in [(22, "n noise", "noise"), (23, "esc back", "back")] {
         let cell = cell_at(&terminal, row, key);
@@ -703,7 +703,7 @@ fn narrowest_whole(mut app: App<Fake>) -> u16 {
 
 #[test]
 fn a_slot_panel_is_as_wide_as_the_view_needs_for_one_slot() {
-    let mouse = app_with(closed(mouse_status()));
+    let mouse = app_with(mouse_status());
     let mut failed = status_of(Protocol::Nuphy);
     failed.radio_failed = true;
     let mut slow = status_of(Protocol::Nuphy);
@@ -712,11 +712,11 @@ fn a_slot_panel_is_as_wide_as_the_view_needs_for_one_slot() {
         max_us: 999_900,
     });
     let needed = [
-        app_with(closed(failed)),
-        app_with(closed(slow)),
-        app_with(closed(status_of(Protocol::Nuphy))),
-        app_with(closed(status_of(Protocol::Unifying))),
-        app_with(closed(status_of(Protocol::Bluetooth))),
+        app_with(failed),
+        app_with(slow),
+        app_with(status_of(Protocol::Nuphy)),
+        app_with(status_of(Protocol::Unifying)),
+        app_with(status_of(Protocol::Bluetooth)),
         mouse,
     ]
     .into_iter()
@@ -1188,7 +1188,7 @@ fn the_pair_key_opens_pairing_without_asking() {
             }),
             0,
         ),
-        closed(status_of(Protocol::Unifying)),
+        status_of(Protocol::Unifying),
     );
     assert!(matches!(
         app.handle(KeyCode::Char('a')),
@@ -1273,7 +1273,7 @@ fn the_dongle_box_title_holds_the_firmware_version() {
 
 #[test]
 fn i_shows_the_versions_and_the_reset_cause_until_any_key() {
-    let mut app = app_with(closed(status_of(Protocol::Bluetooth)));
+    let mut app = app_with(status_of(Protocol::Bluetooth));
     press(&mut app, 'i');
     assert_eq!(
         boxed(&mut app),
@@ -1295,8 +1295,8 @@ fn i_shows_the_versions_and_the_reset_cause_until_any_key() {
 #[test]
 fn the_status_shows_pairing_open_in_either_mode() {
     let dongle_row = |s: &Status| dongle_lines(Some(s))[0].to_string();
-    assert!(dongle_row(&status_of(Protocol::Unifying)).ends_with("   ◉ pairing open"));
-    let mut s = status_of(Protocol::Nuphy);
+    assert!(dongle_row(&opened(status_of(Protocol::Unifying))).ends_with("   ◉ pairing open"));
+    let mut s = opened(status_of(Protocol::Nuphy));
     assert!(dongle_row(&s).ends_with("   ◉ pairing open"));
     s.pairing_window = PairingWindow::Closed;
     assert!(!dongle_row(&s).contains("pairing"));
@@ -1424,7 +1424,7 @@ fn the_pairing_box_marks_both_buttons_once_every_click_is_made() {
 #[test]
 fn the_status_is_polled_faster_while_a_passkey_is_entered() {
     let mut s = status_of(Protocol::Bluetooth);
-    let mut app = app_with(closed(s.clone()));
+    let mut app = app_with(s.clone());
     assert_eq!(app.poll_every(), POLL_EVERY);
     s.pairing_window = clicked(623, None);
     app = app_with(s);
@@ -1433,7 +1433,7 @@ fn the_status_is_polled_faster_while_a_passkey_is_entered() {
 
 #[test]
 fn the_pair_key_in_nuphy_mode_says_to_hold_fn_4() {
-    let mut app = app_with(closed(status_of(Protocol::Nuphy)));
+    let mut app = app_with(status_of(Protocol::Nuphy));
     press(&mut app, 'a');
     refreshed_with_pairing(&mut app, Protocol::Nuphy, true);
     assert_eq!(
@@ -1450,7 +1450,7 @@ fn the_pair_key_in_nuphy_mode_says_to_hold_fn_4() {
 #[test]
 fn the_pairing_box_shows_while_the_status_reads_pairing_open_and_goes_after() {
     for protocol in Protocol::ALL {
-        let mut app = app_with(closed(status_of(protocol)));
+        let mut app = app_with(status_of(protocol));
         assert!(boxed(&mut app).is_empty(), "{protocol:?}");
         refreshed_with_pairing(&mut app, protocol, true);
         assert_eq!(boxed(&mut app)[0], "Pairing open", "{protocol:?}");
@@ -1461,7 +1461,7 @@ fn the_pairing_box_shows_while_the_status_reads_pairing_open_and_goes_after() {
 
 #[test]
 fn esc_hides_the_pairing_box_until_the_next_window() {
-    let mut app = app_with(status_of(Protocol::Nuphy));
+    let mut app = app_with(opened(status_of(Protocol::Nuphy)));
     session(&mut app).pane = Pane::Devices(Vec::new());
     app.handle(KeyCode::Esc);
     assert!(boxed(&mut app).is_empty());
@@ -1475,16 +1475,11 @@ fn esc_hides_the_pairing_box_until_the_next_window() {
 
 #[test]
 fn keys_act_as_usual_under_the_pairing_box_and_a_question_covers_it() {
-    let mut app = app_with(status_of(Protocol::Nuphy));
+    let mut app = app_with(opened(status_of(Protocol::Nuphy)));
     press(&mut app, 'x');
     assert_eq!(boxed(&mut app)[0], "Confirm");
     press(&mut app, 'z');
     assert_eq!(boxed(&mut app)[0], "Pairing open");
-}
-
-fn closed(mut s: Status) -> Status {
-    s.pairing_window = PairingWindow::Closed;
-    s
 }
 
 fn refreshed_with_pairing(app: &mut App<Fake>, protocol: Protocol, open: bool) {
@@ -1518,7 +1513,7 @@ fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
             }),
             0,
         ),
-        closed(status_of(Protocol::Bluetooth)),
+        status_of(Protocol::Bluetooth),
     );
     let mut s = status_of(Protocol::Bluetooth);
     s.pairing_window = PairingWindow::Picking;
@@ -1576,7 +1571,7 @@ fn the_status_is_polled_faster_while_a_device_is_picked() {
 }
 
 fn refreshed_with_events(app: &mut App<Fake>, protocol: Protocol, new: u32) {
-    let mut s = closed(status_of(protocol));
+    let mut s = status_of(protocol);
     s.minute_next = s.minute_oldest;
     s.events_total += new;
     app.refresh(Ok(s));
@@ -1650,10 +1645,7 @@ fn a_failed_action_shows_its_cause() {
 
 #[test]
 fn a_failure_box_takes_the_next_key_and_nothing_else() {
-    let mut app = app_on(
-        Device::new(Unplugged, 0),
-        closed(status_of(Protocol::Nuphy)),
-    );
+    let mut app = app_on(Device::new(Unplugged, 0), status_of(Protocol::Nuphy));
     session(&mut app).answer(Prompt::Action(Action::Reboot));
     press(&mut app, 'r');
     assert!(session(&mut app).overlay.is_none());
@@ -1662,7 +1654,7 @@ fn a_failure_box_takes_the_next_key_and_nothing_else() {
 
 #[test]
 fn a_failed_reply_shows_in_a_box_until_a_refresh_succeeds() {
-    let mut app = app_with(closed(status_of(Protocol::Nuphy)));
+    let mut app = app_with(status_of(Protocol::Nuphy));
     app.refresh(Err(anyhow::anyhow!(
         "the dongle did not answer Status in time"
     )));
@@ -1670,7 +1662,7 @@ fn a_failed_reply_shows_in_a_box_until_a_refresh_succeeds() {
         boxed(&mut app),
         ["Reply failed", "the dongle did not answer Status in time"]
     );
-    app.refresh(Ok(closed(status_of(Protocol::Nuphy))));
+    app.refresh(Ok(status_of(Protocol::Nuphy)));
     assert!(boxed(&mut app).is_empty());
 }
 
@@ -1867,7 +1859,7 @@ fn a_failed_fetch_keeps_the_status_it_followed() {
 fn app_watching(watch: Vec<u8>) -> (App<Fake>, std::rc::Rc<std::cell::Cell<usize>>) {
     let asked = std::rc::Rc::new(std::cell::Cell::new(0));
     let count = asked.clone();
-    let mut status = closed(status_of(Protocol::Nuphy));
+    let mut status = status_of(Protocol::Nuphy);
     status.channel = 41;
     let app = app_on(
         Device::new(
@@ -2109,7 +2101,7 @@ fn status_box(status: &Status) -> Terminal<TestBackend> {
 
 #[test]
 fn the_dongle_box_holds_the_dongle_and_channels_and_the_device_box_the_link_and_latency() {
-    let s = status_of(Protocol::Nuphy);
+    let s = opened(status_of(Protocol::Nuphy));
     let terminal = status_box(&s);
     let rows = screen(&terminal);
     assert!(
@@ -2343,7 +2335,7 @@ fn the_terminal_title_names_the_protocol_and_the_link_state() {
 #[test]
 fn the_link_state_and_signal_are_colored_by_how_good_they_are() {
     const LINK: u16 = CHANNELS_LINK_ROW as u16;
-    let terminal = status_box(&status_of(Protocol::Nuphy));
+    let terminal = status_box(&opened(status_of(Protocol::Nuphy)));
     assert_eq!(cell_at(&terminal, LINK, "● connected").fg, Color::Green);
     assert_eq!(cell_at(&terminal, LINK, "-71 dBm").fg, Color::Yellow);
     let mut weak = status_of(Protocol::Nuphy);
