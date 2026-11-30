@@ -7,6 +7,9 @@
 - `spare-dongle noise` and the live view's `n` take a noise map without asking first.
 - A NuPhy dongle with no keyboard waits on the pairing channel only, so a keyboard pairs without
   waiting for the dongle to come back to that channel.
+- A Logitech mouse no longer scrolls at the wrong speed until it reconnects when the PC's wheel
+  setting changes while the mouse connects, or when Solaar switches its wheel to high resolution
+  before the dongle could learn the wheel's steps.
 
 ## [0.8.0] - 2026-11-30
 

@@ -313,6 +313,57 @@ static void test_a_wheel_set_to_notches_is_reported(void)
 	check_wheel_event(&x, HISTORY_WHEEL_NOTCHES, 0);
 }
 
+static void test_a_pc_change_while_the_set_is_in_flight_is_sent_after_its_reply(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_with_wheel(&x, &b);
+	request(&x, 40);
+	hidpp_want_hires(&x, true);
+	reply(&x, &b, WHEEL_AT, 0x21, 0x00, 0x00, 0x00);
+	m = request(&x, 50);
+	CHECK_EQ(m.feature, WHEEL_AT);
+	CHECK_EQ(m.function, 0x21);
+	CHECK_EQ(m.params[0], 0x02);
+	reply(&x, &b, WHEEL_AT, 0x21, 0x02, 0x00, 0x00);
+	CHECK_EQ(hidpp_wheel_steps(&x), 8);
+	CHECK(!hidpp_request(&x, DEVICE, 60, 1000, &m));
+}
+
+static void test_the_believed_mode_is_the_one_the_reply_confirms(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+
+	mouse_with_wheel(&x, &b);
+	hidpp_want_hires(&x, true);
+	request(&x, 40);
+	hidpp_want_hires(&x, false);
+	reply(&x, &b, WHEEL_AT, 0x21, 0x02, 0x00, 0x00);
+	CHECK_EQ(hidpp_wheel_steps(&x), 8);
+}
+
+static void test_a_mouse_that_keeps_confirming_another_mode_is_given_up_on_in_that_mode(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+	struct hidpp_event event;
+
+	mouse_with_wheel(&x, &b);
+	hidpp_take_event(&x, &event);
+	hidpp_want_hires(&x, true);
+	for (int i = 0; i < HIDPP_TRIES; i++) {
+		request(&x, 40 + 10 * i);
+		reply(&x, &b, WHEEL_AT, 0x21, 0x00, 0x00, 0x00);
+	}
+	CHECK(!hidpp_request(&x, DEVICE, 100, 1000, &m));
+	check_wheel_event(&x, HISTORY_WHEEL_NOTCHES, 0);
+	CHECK(!hidpp_request(&x, DEVICE, 110, 1000, &m));
+}
+
 static void test_a_mouse_without_the_wheel_feature_reports_it_at_each_connect(void)
 {
 	struct hidpp x;
@@ -757,6 +808,62 @@ static void test_a_failed_capability_read_after_a_high_resolution_set_reports_on
 	check_wheel_event(&x, HISTORY_WHEEL_REFUSED, 0);
 }
 
+static void mouse_whose_capability_read_gave_up(struct hidpp *x, struct device_battery *b)
+{
+	struct hidpp_msg m;
+
+	mouse_past_no_battery(x, b);
+	request(x, 20);
+	reply(x, b, 0x00, 0x01, WHEEL_AT, 0x00, 0x00);
+	for (int i = 0; i < HIDPP_TRIES; i++) {
+		request(x, 30 + 1000 * i);
+	}
+	CHECK(!hidpp_request(x, DEVICE, 30 + 1000 * HIDPP_TRIES, 1000, &m));
+}
+
+static void test_a_notches_set_after_an_unanswered_capability_read_reads_nothing(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_whose_capability_read_gave_up(&x, &b);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x00);
+	CHECK(!hidpp_request(&x, DEVICE, 5000, 1000, &m));
+	CHECK_EQ(hidpp_wheel_steps(&x), 1);
+}
+
+static void test_a_high_resolution_set_after_an_unanswered_capability_read_reads_it_once(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_whose_capability_read_gave_up(&x, &b);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	m = request(&x, 5000);
+	CHECK_EQ(m.feature, WHEEL_AT);
+	CHECK_EQ(m.function, 0x01);
+	reply(&x, &b, WHEEL_AT, 0x01, 8, 0x00, 0x00);
+	CHECK_EQ(hidpp_wheel_steps(&x), 8);
+	CHECK(!hidpp_request(&x, DEVICE, 5010, 1000, &m));
+}
+
+static void test_a_capability_read_that_goes_unanswered_again_waits_for_the_next_set(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	mouse_whose_capability_read_gave_up(&x, &b);
+	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
+	for (int i = 0; i < HIDPP_TRIES; i++) {
+		request(&x, 5000 + 1000 * i);
+	}
+	CHECK(!hidpp_request(&x, DEVICE, 5000 + 1000 * HIDPP_TRIES, 1000, &m));
+	CHECK(!hidpp_request(&x, DEVICE, 60000, 1000, &m));
+}
+
 static void test_a_run_is_not_finished_before_its_requests_are_answered(void)
 {
 	struct hidpp x;
@@ -1094,6 +1201,9 @@ int main(void)
 	RUN(test_a_notches_set_before_the_multiplier_is_reported_at_once);
 	RUN(test_a_high_resolution_set_then_notches_before_the_multiplier_reports_notches_only);
 	RUN(test_a_failed_capability_read_after_a_high_resolution_set_reports_only_the_refusal);
+	RUN(test_a_high_resolution_set_after_an_unanswered_capability_read_reads_it_once);
+	RUN(test_a_notches_set_after_an_unanswered_capability_read_reads_nothing);
+	RUN(test_a_capability_read_that_goes_unanswered_again_waits_for_the_next_set);
 	RUN(test_wanted_ids_are_read_after_the_rest_of_the_run);
 	RUN(test_an_error_reading_the_ids_leaves_them_unknown_until_the_next_start);
 	RUN(test_a_run_that_did_not_ask_for_ids_sends_no_info_request);
@@ -1104,6 +1214,9 @@ int main(void)
 	RUN(test_a_second_start_on_the_first_mouse_request_keeps_the_run);
 	RUN(test_a_wheel_set_to_high_resolution_is_reported_with_its_steps);
 	RUN(test_a_wheel_set_to_notches_is_reported);
+	RUN(test_a_pc_change_while_the_set_is_in_flight_is_sent_after_its_reply);
+	RUN(test_the_believed_mode_is_the_one_the_reply_confirms);
+	RUN(test_a_mouse_that_keeps_confirming_another_mode_is_given_up_on_in_that_mode);
 	RUN(test_a_mouse_without_the_wheel_feature_reports_it_at_each_connect);
 	RUN(test_an_unanswered_wheel_setting_is_reported);
 	RUN(test_a_refused_wheel_setting_is_reported);

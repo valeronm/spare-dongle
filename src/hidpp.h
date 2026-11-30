@@ -86,8 +86,6 @@ struct hidpp {
 	/* High-resolution steps per notch; 0 until the mouse reports it. */
 	uint8_t wheel_multiplier;
 	bool hires_wanted;
-	/* The mode the last wheel request asked for. */
-	bool hires_sent;
 	/* The mode the mouse last confirmed; a mouse can come back from a disconnect in either. */
 	enum hidpp_wheel_mode wheel_mode;
 	/* Another requester set the wheel since this connect. */

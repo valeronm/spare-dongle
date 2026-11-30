@@ -121,6 +121,15 @@ static bool wanted(const struct hidpp *x, enum hidpp_step step)
 	}
 }
 
+static bool hidpp_rewind(struct hidpp *x, enum hidpp_step step)
+{
+	if ((x->step == HIDPP_IDLE || x->step > step) && wanted(x, step)) {
+		hidpp_step(x, step);
+		return true;
+	}
+	return false;
+}
+
 static void hidpp_advance(struct hidpp *x)
 {
 	enum hidpp_step next = x->step + 1;
@@ -153,6 +162,11 @@ static void wheel_end(struct hidpp *x, enum history_wheel outcome)
 		.pending = true,
 		.detail = {.tag = DIAG_DETAIL_WHEEL_SET,
 			   .WHEEL_SET = {.outcome = outcome, .steps = hires ? x->wheel_multiplier : 0}}};
+}
+
+static void wheel_end_confirmed(struct hidpp *x)
+{
+	wheel_end(x, x->wheel_mode == HIDPP_WHEEL_HIRES ? HISTORY_WHEEL_HIRES : HISTORY_WHEEL_NOTCHES);
 }
 
 void hidpp_init(struct hidpp *x, enum device_kind kind)
@@ -210,6 +224,8 @@ static void hidpp_give_up(struct hidpp *x)
 		divert_end(x, HISTORY_DIVERT_UNANSWERED, 0);
 	} else if (x->step == HIDPP_DIVERT) {
 		divert_end(x, HISTORY_DIVERT_UNANSWERED, diverted[x->control_index].cid);
+	} else if (x->step == HIDPP_SET_WHEEL && x->wheel_mode != HIDPP_WHEEL_UNKNOWN) {
+		wheel_end_confirmed(x);
 	} else if (x->step == HIDPP_FIND_WHEEL || x->step == HIDPP_READ_WHEEL ||
 		   x->step == HIDPP_SET_WHEEL) {
 		wheel_end(x, HISTORY_WHEEL_UNANSWERED);
@@ -279,10 +295,9 @@ bool hidpp_request(struct hidpp *x, uint8_t device, uint64_t now_ms, uint32_t re
 		out->function = HIDPP_GET_WHEEL_CAPABILITY;
 		return true;
 	case HIDPP_SET_WHEEL:
-		x->hires_sent = x->hires_wanted;
 		out->feature = x->wheel;
 		out->function = HIDPP_SET_WHEEL_MODE;
-		out->params[0] = x->hires_sent ? HIDPP_WHEEL_MODE_HIRES_BIT : 0;
+		out->params[0] = x->hires_wanted ? HIDPP_WHEEL_MODE_HIRES_BIT : 0;
 		return true;
 	case HIDPP_FIND_INFO:
 		get_feature(out, HIDPP_DEVICE_INFO);
@@ -333,6 +348,11 @@ static void read_ids(struct hidpp *x, const struct hidpp_msg *m)
 	x->product = be16(&m->params[at]);
 }
 
+static enum hidpp_wheel_mode wheel_mode_of(uint8_t mode)
+{
+	return mode & HIDPP_WHEEL_MODE_HIRES_BIT ? HIDPP_WHEEL_HIRES : HIDPP_WHEEL_NOTCHES;
+}
+
 static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct hidpp_msg *m)
 {
 	bool error = m->feature == HIDPP_ERROR;
@@ -379,8 +399,14 @@ static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct 
 			x->wheel_mode = HIDPP_WHEEL_UNKNOWN;
 			wheel_end(x, HISTORY_WHEEL_REFUSED);
 		} else {
-			x->wheel_mode = x->hires_sent ? HIDPP_WHEEL_HIRES : HIDPP_WHEEL_NOTCHES;
-			wheel_end(x, x->hires_sent ? HISTORY_WHEEL_HIRES : HISTORY_WHEEL_NOTCHES);
+			x->wheel_mode = wheel_mode_of(m->params[0]);
+			/* The resend is a try of the same step, so a mouse that ignores the mode
+			 * cannot loop. */
+			if (wanted(x, HIDPP_SET_WHEEL)) {
+				x->awaiting = false;
+				return true;
+			}
+			wheel_end_confirmed(x);
 		}
 	} else if (x->step == HIDPP_DIVERT && feature == x->controls &&
 		   function == HIDPP_SET_CID_REPORTING &&
@@ -422,7 +448,7 @@ static void follow_wheel_set(struct hidpp *x, const struct hidpp_msg *m)
 	if (x->step == HIDPP_SET_WHEEL && x->awaiting) {
 		return;
 	}
-	mode = m->params[0] & HIDPP_WHEEL_MODE_HIRES_BIT ? HIDPP_WHEEL_HIRES : HIDPP_WHEEL_NOTCHES;
+	mode = wheel_mode_of(m->params[0]);
 	changed = mode != x->wheel_mode;
 	x->wheel_mode = mode;
 	if (changed && !(mode == HIDPP_WHEEL_HIRES && x->wheel_multiplier == 0)) {
@@ -430,6 +456,11 @@ static void follow_wheel_set(struct hidpp *x, const struct hidpp_msg *m)
 	}
 	x->wheel_set_by_other = true;
 	x->at_start = false;
+	/* A capability read that went unanswered is tried once more for each set to high resolution
+	 * heard, the only mode whose steps it gives. */
+	if (mode == HIDPP_WHEEL_HIRES && hidpp_rewind(x, HIDPP_READ_WHEEL)) {
+		return;
+	}
 	if (x->step == HIDPP_SET_WHEEL) {
 		hidpp_next(x);
 	}
@@ -478,9 +509,7 @@ void hidpp_want_hires(struct hidpp *x, bool on)
 		return;
 	}
 	x->hires_wanted = on;
-	if ((x->step == HIDPP_IDLE || x->step > HIDPP_SET_WHEEL) && wanted(x, HIDPP_SET_WHEEL)) {
-		hidpp_step(x, HIDPP_SET_WHEEL);
-	}
+	hidpp_rewind(x, HIDPP_SET_WHEEL);
 }
 
 uint8_t hidpp_wheel_steps(const struct hidpp *x)
