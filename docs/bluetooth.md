@@ -69,8 +69,7 @@ Solaar needs a patch to know the dongle; no patch is published yet, and it was t
 Solaar 1.1.20. So patched, it shows the dongle in Bluetooth mode as a Logi Bolt receiver:
 
 - It lists up to six paired Logitech devices, connected or not, and no other makers' devices. A
-  device paired with firmware 0.7.0 or earlier appears after its next connection. A device that
-  pairs again under a new address is listed twice until the tool forgets the old one.
+  device paired with firmware 0.7.0 or earlier appears after its next connection.
 - It configures the connected ones; DPI and scroll resolution were checked.
 - It cannot pair or unpair, and its pairing button is grayed out.
 
@@ -201,8 +200,10 @@ What the code does not show:
 
 - Zephyr refuses security level 3 for a legacy pairing with a passkey, so a security level cannot
   demand the passkey step.
-- The MX Keys and the MX Master 3S take a new address at every pairing, which leaves the old bond
-  stored.
+- Every device tried takes a new address at every pairing and keeps at least four of its six
+  address bytes: the MX Keys and the MX Master 3S count up their low bytes, the Air75 V2 changes its
+  lowest byte and the Mi Silent Mouse its second highest. A device of another make that changes
+  more stays listed twice, its old entry left to forget.
 - Zephyr keeps the pairing method in the bond's keys, so it reads the same after a reboot and for a
   device that is not connected.
 - The MX Keys sends no keypress notifications for typed digits, so the tool shows no progress while

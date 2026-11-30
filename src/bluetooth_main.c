@@ -60,6 +60,9 @@ static struct {
 	struct hidpp hidpp;
 } runs[DEVICE_SLOTS];
 static uint32_t rssi_tried_ms;
+/* The device that paired last, until it is first ready: a device can drop the link after pairing
+ * and be ready only on the next one. All zero when none waits. */
+static uint8_t paired_last[BTPOLICY_ADDR_LEN];
 
 static void connection_over(uint8_t slot)
 {
@@ -415,11 +418,29 @@ static void on_failed(const struct ble_event *ev)
 	attempt_failed(ev->slot, outcome == BTPOLICY_PAIRING_REFUSED);
 }
 
+/* Runs once the list holds the name the device gave, which the match needs. */
+static void forget_earlier_pairings(const uint8_t *addr)
+{
+	uint8_t earlier[BTPOLICY_STORED_MAX][BTPOLICY_ADDR_LEN];
+	size_t n = btlist_earlier_pairings(&list, addr, earlier);
+
+	for (size_t i = 0; i < n; i++) {
+		forget(btpolicy_slot_of(&policy, earlier[i]), earlier[i],
+		       HISTORY_FORGOTTEN_PAIRED_AGAIN);
+	}
+}
+
 static void device_ready(uint8_t slot)
 {
+	const uint8_t *peer = btpolicy_peer(&policy, slot);
+
 	btpolicy_ready(&policy, slot);
 	log_device((struct diag_detail){.tag = DIAG_DETAIL_BT_CONNECTED}, slot);
-	save_list(btlist_connected(&list, btpolicy_peer(&policy, slot), devices[slot].name));
+	save_list(btlist_connected(&list, peer, devices[slot].name));
+	if (memcmp(paired_last, peer, BTPOLICY_ADDR_LEN) == 0) {
+		memset(paired_last, 0, sizeof(paired_last));
+		forget_earlier_pairings(peer);
+	}
 }
 
 static void on_map_read(uint8_t slot)
@@ -627,6 +648,7 @@ static void on_event(const struct ble_event *ev)
 					btpolicy_slot_kind(&policy, ev->slot),
 					ev->paired.passkey_used, ev->paired.bolt_mode,
 					devices[ev->slot].name));
+		memcpy(paired_last, btpolicy_peer(&policy, ev->slot), BTPOLICY_ADDR_LEN);
 		break;
 	case BLE_PASSKEY_AWAITED:
 		if (btpair_passkey_awaited(&pair, ev->slot, ev->passkey.value, ev->passkey.clicked,

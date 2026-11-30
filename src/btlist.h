@@ -44,6 +44,16 @@ bool btlist_paired(struct btlist *l, const uint8_t *addr, enum device_kind kind,
 		   bool bolt_mode, const char *name);
 bool btlist_remove(struct btlist *l, const uint8_t *addr);
 
+/* The fewest address bytes every device tried kept across its pairings; docs/bluetooth.md lists
+ * which bytes each one changed. */
+#define BTLIST_SAME_DEVICE_BYTES 4
+
+/* Writes the addresses of the entries that hold the device at addr from an earlier pairing, in
+ * list order, and returns how many: those of its kind and name, with a name, whose address has
+ * the same type and at least BTLIST_SAME_DEVICE_BYTES of its other bytes in place. */
+size_t btlist_earlier_pairings(const struct btlist *l, const uint8_t addr[BTPOLICY_ADDR_LEN],
+			       uint8_t out[BTPOLICY_STORED_MAX][BTPOLICY_ADDR_LEN]);
+
 /* NULL for an address not in the list, or a NULL address. */
 const struct btlist_entry *btlist_entry(const struct btlist *l, const uint8_t *addr);
 bool btlist_has(const struct btlist *l, const uint8_t *addr);

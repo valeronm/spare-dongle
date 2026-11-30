@@ -178,3 +178,33 @@ size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[DEV
 	}
 	return l->count;
 }
+
+static bool same_device(const struct btlist_entry *a, const struct btlist_entry *b)
+{
+	uint8_t same = 0;
+
+	if (a->kind != b->kind || a->name[0] == '\0' ||
+	    memcmp(a->name, b->name, BTLIST_NAME_LEN) != 0 || a->addr[0] != b->addr[0]) {
+		return false;
+	}
+	for (uint8_t i = 1; i < BTPOLICY_ADDR_LEN; i++) {
+		same += a->addr[i] == b->addr[i];
+	}
+	return same >= BTLIST_SAME_DEVICE_BYTES;
+}
+
+size_t btlist_earlier_pairings(const struct btlist *l, const uint8_t addr[BTPOLICY_ADDR_LEN],
+			       uint8_t out[BTPOLICY_STORED_MAX][BTPOLICY_ADDR_LEN])
+{
+	const struct btlist_entry *now = btlist_entry(l, addr);
+	size_t n = 0;
+
+	for (uint8_t i = 0; now && i < l->count; i++) {
+		const struct btlist_entry *e = &l->entries[i];
+
+		if (e != now && same_device(e, now)) {
+			memcpy(out[n++], e->addr, BTPOLICY_ADDR_LEN);
+		}
+	}
+	return n;
+}

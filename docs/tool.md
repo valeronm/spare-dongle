@@ -121,9 +121,9 @@ The live view dims a standby device's link.
   pairing box lists the devices and a number picks one, the footer shows the passkey once the device
   waits for it, and for a Bolt mouse the pairing box dims the clicks made and highlights the next.
 - `devices` lists the stored keyboards and mice, the most recently connected first. The dongle
-  stores up to eight, and a full list refuses a new pairing until one is forgotten. The MX Keys and
-  the MX Master 3S pair under a new address each time, so pairing one again leaves its old entry to
-  forget.
+  stores up to eight, and a full list refuses a new pairing, a device paired again included, until
+  one is forgotten. A device paired again under a new address replaces its old entry once it
+  connects.
 - `devices` and the live view's list give each stored device's pairing, and `status` and the live
   view's device box the connected one's: secure for LE Secure Connections or legacy, and whether a
   passkey was typed. [Bluetooth security](bluetooth.md#security) says what each way protects

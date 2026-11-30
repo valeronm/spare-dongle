@@ -213,6 +213,70 @@ static void no_address_is_not_in_the_list(void)
 	CHECK(!btlist_has(&l, NULL));
 }
 
+static void stored(struct btlist *l, const uint8_t *addr, enum device_kind kind, const char *name)
+{
+	btlist_paired(l, addr, kind, false, false, name);
+}
+
+static const uint8_t keys_d6[BTPOLICY_ADDR_LEN] = {1, 0xd6, 0x9a, 0xa6, 0x49, 0xbb, 0xeb};
+static const uint8_t keys_06[BTPOLICY_ADDR_LEN] = {1, 0x06, 0x9b, 0xa6, 0x49, 0xbb, 0xeb};
+static const uint8_t keys_07[BTPOLICY_ADDR_LEN] = {1, 0x07, 0x9b, 0xa6, 0x49, 0xbb, 0xeb};
+
+static void a_device_paired_again_finds_its_earlier_pairings(void)
+{
+	struct btlist l = {0};
+	uint8_t found[BTPOLICY_STORED_MAX][BTPOLICY_ADDR_LEN];
+
+	stored(&l, keys_d6, DEVICE_KIND_KEYBOARD, "MX Keys");
+	stored(&l, mouse, DEVICE_KIND_MOUSE, "MX Master 3S");
+	stored(&l, keys_06, DEVICE_KIND_KEYBOARD, "MX Keys");
+	stored(&l, keys_07, DEVICE_KIND_KEYBOARD, "MX Keys");
+	CHECK_EQ(btlist_earlier_pairings(&l, keys_07, found), 2);
+	CHECK(memcmp(found[0], keys_06, BTPOLICY_ADDR_LEN) == 0);
+	CHECK(memcmp(found[1], keys_d6, BTPOLICY_ADDR_LEN) == 0);
+}
+
+static void a_device_that_changed_a_high_byte_finds_its_earlier_pairing(void)
+{
+	const uint8_t mi_25[BTPOLICY_ADDR_LEN] = {1, 0xa7, 0x61, 0x83, 0x38, 0x25, 0xd1};
+	const uint8_t mi_26[BTPOLICY_ADDR_LEN] = {1, 0xa7, 0x61, 0x83, 0x38, 0x26, 0xd1};
+	struct btlist l = {0};
+	uint8_t found[BTPOLICY_STORED_MAX][BTPOLICY_ADDR_LEN];
+
+	stored(&l, mi_25, DEVICE_KIND_MOUSE, "Mi Silent Mouse");
+	stored(&l, mi_26, DEVICE_KIND_MOUSE, "Mi Silent Mouse");
+	CHECK_EQ(btlist_earlier_pairings(&l, mi_26, found), 1);
+	CHECK(memcmp(found[0], mi_25, BTPOLICY_ADDR_LEN) == 0);
+}
+
+static void another_device_is_not_an_earlier_pairing(void)
+{
+	const uint8_t three_off[BTPOLICY_ADDR_LEN] = {1, 0x08, 0x9c, 0xa7, 0x49, 0xbb, 0xeb};
+	const uint8_t public_07[BTPOLICY_ADDR_LEN] = {0, 0x07, 0x9b, 0xa6, 0x49, 0xbb, 0xeb};
+	const uint8_t named_05[BTPOLICY_ADDR_LEN] = {1, 0x05, 0x9b, 0xa6, 0x49, 0xbb, 0xeb};
+	const uint8_t mouse_04[BTPOLICY_ADDR_LEN] = {1, 0x04, 0x9b, 0xa6, 0x49, 0xbb, 0xeb};
+	struct btlist l = {0};
+	uint8_t found[BTPOLICY_STORED_MAX][BTPOLICY_ADDR_LEN];
+
+	stored(&l, three_off, DEVICE_KIND_KEYBOARD, "MX Keys");
+	stored(&l, public_07, DEVICE_KIND_KEYBOARD, "MX Keys");
+	stored(&l, named_05, DEVICE_KIND_KEYBOARD, "MX Keys S");
+	stored(&l, mouse_04, DEVICE_KIND_MOUSE, "MX Keys");
+	stored(&l, keys_07, DEVICE_KIND_KEYBOARD, "MX Keys");
+	CHECK_EQ(btlist_earlier_pairings(&l, keys_07, found), 0);
+}
+
+static void a_device_without_a_name_has_no_earlier_pairing(void)
+{
+	struct btlist l = {0};
+	uint8_t found[BTPOLICY_STORED_MAX][BTPOLICY_ADDR_LEN];
+
+	stored(&l, keys_06, DEVICE_KIND_KEYBOARD, "");
+	stored(&l, keys_07, DEVICE_KIND_KEYBOARD, "");
+	CHECK_EQ(btlist_earlier_pairings(&l, keys_07, found), 0);
+	CHECK_EQ(btlist_earlier_pairings(&l, old, found), 0);
+}
+
 int main(void)
 {
 	RUN(a_connecting_keyboard_moves_to_the_front_with_its_name);
@@ -231,5 +295,9 @@ int main(void)
 	RUN(no_address_is_not_in_the_list);
 	RUN(pairing_records_the_name_the_device_gave);
 	RUN(pairing_with_no_name_keeps_the_stored_one);
+	RUN(a_device_paired_again_finds_its_earlier_pairings);
+	RUN(a_device_that_changed_a_high_byte_finds_its_earlier_pairing);
+	RUN(another_device_is_not_an_earlier_pairing);
+	RUN(a_device_without_a_name_has_no_earlier_pairing);
 	return TEST_EXIT();
 }

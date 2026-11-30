@@ -411,11 +411,14 @@ pub enum Forgotten {
     OnRequest,
     /// Its report map declares no keyboard, or no pointer for a mouse.
     UnusableMap,
+    /// The device paired again under another address.
+    PairedAgain,
 }
 
 codes!(Forgotten {
     OnRequest,
-    UnusableMap
+    UnusableMap,
+    PairedAgain
 });
 
 /// Byte c of `EventType::LinkUp`.

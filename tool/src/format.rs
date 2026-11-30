@@ -1054,6 +1054,7 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
         Ok(Detail::BtForgotten { addr, cause }) => {
             let why = match (Forgotten::from_code(cause), e.kind) {
                 (Some(Forgotten::OnRequest), _) => String::new(),
+                (Some(Forgotten::PairedAgain), _) => ": it paired again".into(),
                 (Some(Forgotten::UnusableMap), Some(DeviceKind::Mouse)) => {
                     ": its report map has no pointer".into()
                 }
@@ -1295,6 +1296,10 @@ mod tests {
         assert_eq!(
             describe_event(&at(EventType::BtActive, 0), &bt, &[]),
             "active keyboard EB:BB:49:A6:9A:D9"
+        );
+        assert_eq!(
+            describe_event(&at(EventType::BtForgotten, 2), &bt, &[]),
+            "forgot keyboard EB:BB:49:A6:9A:D9: it paired again"
         );
         assert_eq!(
             describe_event(&at(EventType::BtForgotten, 7), &bt, &[]),
