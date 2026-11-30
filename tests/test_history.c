@@ -78,11 +78,19 @@ static void test_counts_saturate(void)
 
 	history_init(&h, 0, &t);
 	t.packets[0] = 70000;
+	t.gaps[0] = 300;
+	t.link_losses[0] = 300;
+	t.invalid = 300;
 	t.dropped = 300;
+	t.usb_retries = 300;
 	history_tick(&h, MINUTE, &t);
 	history_minutes(&h, 0, &first, &m, 1);
 	CHECK_EQ(m.packets[0], 65535);
+	CHECK_EQ(m.gaps[0], 255);
+	CHECK_EQ(m.link_losses[0], 255);
+	CHECK_EQ(m.invalid, 255);
 	CHECK_EQ(m.dropped, 255);
+	CHECK_EQ(m.usb_retries, 255);
 }
 
 static void test_a_closed_minute_holds_each_slots_longest_report_delay(void)
@@ -120,6 +128,22 @@ static void test_a_clear_drops_the_open_minutes_report_delay(void)
 	CHECK_EQ(m.latency_max[0], 0);
 }
 
+static void test_a_clear_drops_the_open_minutes_signal(void)
+{
+	struct history_totals t = {0};
+	struct history_minute m;
+	uint32_t first;
+
+	history_init(&h, 0, &t);
+	history_rssi(&h, 0, -50);
+	history_clear(&h, 0, &t);
+	history_rssi(&h, 0, -70);
+	history_tick(&h, MINUTE, &t);
+	CHECK_EQ(history_minutes(&h, 0, &first, &m, 1), 1);
+	CHECK_EQ(m.rssi[0].max, -70);
+	CHECK_EQ(m.rssi[0].avg, -70);
+}
+
 static void test_the_ring_keeps_the_newest_day(void)
 {
 	struct history_totals t = {0};
@@ -128,13 +152,18 @@ static void test_the_ring_keeps_the_newest_day(void)
 
 	history_init(&h, 0, &t);
 	for (uint32_t i = 1; i <= 1500; i++) {
-		t.packets[0] = i;
+		t.packets[0] += (i - 1) % 7 + 1;
 		history_tick(&h, (uint64_t)i * MINUTE, &t);
 	}
 	CHECK_EQ(h.minute_next, 1500);
 	CHECK_EQ(h.minute_oldest, 60);
 	CHECK_EQ(history_minutes(&h, 0, &first, &m, 1), 1);
 	CHECK_EQ(first, 60);
+	CHECK_EQ(m.packets[0], 60 % 7 + 1);
+	CHECK_EQ(history_minutes(&h, 1440, &first, &m, 1), 1);
+	CHECK_EQ(m.packets[0], 1440 % 7 + 1);
+	CHECK_EQ(history_minutes(&h, 1499, &first, &m, 1), 1);
+	CHECK_EQ(m.packets[0], 1499 % 7 + 1);
 	CHECK_EQ(history_minutes(&h, 1500, &first, &m, 1), 0);
 }
 
@@ -399,6 +428,7 @@ int main(void)
 	RUN(test_counts_saturate);
 	RUN(test_a_closed_minute_holds_each_slots_longest_report_delay);
 	RUN(test_a_clear_drops_the_open_minutes_report_delay);
+	RUN(test_a_clear_drops_the_open_minutes_signal);
 	RUN(test_the_ring_keeps_the_newest_day);
 	RUN(test_a_boot_late_in_uptime_starts_at_that_minute);
 	RUN(test_events_keep_the_newest_512_in_order);

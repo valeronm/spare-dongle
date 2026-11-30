@@ -1839,6 +1839,41 @@ fn catch_up(h: &mut History, mut dev: Device<Fake>) -> Result<()> {
     h.refresh(&mut dev, s)
 }
 
+fn dongle_with_events(total: u32) -> Device<Fake> {
+    let status = crate::protocol::tests::edit(&status_running(Protocol::Nuphy as u8), |s| {
+        s.minute_next = s.minute_oldest;
+        s.events_oldest = 0;
+        s.events_total = total;
+    });
+    Device::new(
+        Fake::new(move |req| {
+            let payload = if req[0] == Command::Status as u8 {
+                status.clone()
+            } else if req[0] == Command::Events as u8 {
+                let from = u32::from_le_bytes(req[2..6].try_into().unwrap());
+                let n = (total - from).min(diagwire::EVENTS_PER_PAGE as u32) as usize;
+                let closed =
+                    diagwire::Detail::PairingClosed.event(diagwire::NO_SLOT, diagwire::NO_KIND);
+                crate::protocol::tests::events_page(from, &vec![closed; n])
+            } else {
+                Vec::new()
+            };
+            parts(req[0], req[1], &payload)
+        }),
+        0,
+    )
+}
+
+#[test]
+fn the_view_holds_the_newest_200_events() {
+    let mut h = fetched(dongle_with_events(500));
+    let held: Vec<u32> = h.events.iter().map(|(i, _)| *i).collect();
+    assert_eq!(held, (300..500).collect::<Vec<_>>());
+    catch_up(&mut h, dongle_with_events(510)).unwrap();
+    let held: Vec<u32> = h.events.iter().map(|(i, _)| *i).collect();
+    assert_eq!(held, (310..510).collect::<Vec<_>>());
+}
+
 #[test]
 fn a_failed_fetch_keeps_the_status_it_followed() {
     let mut h = fetched(dongle(1, 200 * 60_000, 130, 0));

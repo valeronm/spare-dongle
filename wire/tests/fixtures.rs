@@ -9,6 +9,14 @@ fn fixture(name: &str) -> Vec<u8> {
         .collect()
 }
 
+fn changed_bits(want: &[u8], got: &[u8]) -> Vec<u8> {
+    want.iter()
+        .zip(got)
+        .map(|(w, o)| w ^ o)
+        .filter(|&x| x != 0)
+        .collect()
+}
+
 fn numbers<T: Copy + Into<u8>>(all: &[T]) -> Vec<u8> {
     all.iter().map(|&v| v.into()).collect()
 }
@@ -57,6 +65,9 @@ fn a_76_byte_payload_goes_out_in_two_parts() {
     };
     let payload: Vec<u8> = (1..=76).collect();
     let mut part = [0xaa; REPORT_LEN];
+    diagwire::part(&mut part, &req, &payload, 0);
+    assert_eq!(part[..HEADER_LEN], [Command::Status as u8, 7, 0, 2]);
+    assert_eq!(part[HEADER_LEN..], payload[..REPORT_LEN - HEADER_LEN]);
     diagwire::part(&mut part, &req, &payload, 1);
     assert_eq!(part_count(payload.len()), 2);
     assert_eq!(part[..HEADER_LEN], [Command::Status as u8, 7, 1, 2]);
@@ -336,13 +347,19 @@ fn a_standby_slot_sets_its_flag_bit() {
     status.slots[1].standby = true;
     let mut out = [0; PAYLOAD_MAX];
     let n = status.encode(&mut out);
-    let changed: Vec<u8> = want
-        .iter()
-        .zip(&out[..n])
-        .map(|(w, o)| w ^ o)
-        .filter(|&x| x != 0)
-        .collect();
-    assert_eq!(changed, [0x04]);
+    assert_eq!(changed_bits(&want, &out[..n]), [0x04]);
+    assert_eq!(Status::decode(&out[..n]).unwrap(), status);
+}
+
+#[test]
+fn a_suspended_usb_sets_its_bit_beside_live() {
+    let want = fixture("status.hex");
+    let mut status = Status::decode(&want).unwrap();
+    assert!(status.usb_live && !status.usb_suspended);
+    status.usb_suspended = true;
+    let mut out = [0; PAYLOAD_MAX];
+    let n = status.encode(&mut out);
+    assert_eq!(changed_bits(&want, &out[..n]), [0x02]);
     assert_eq!(Status::decode(&out[..n]).unwrap(), status);
 }
 

@@ -2149,6 +2149,15 @@ mod tests {
     }
 
     #[test]
+    fn a_ruler_from_a_later_channel_starts_its_spans_there() {
+        let ruler: Vec<char> = noise_ruler(20, 10).chars().collect();
+        assert_eq!(ruler.len(), 10);
+        let at = |channel: usize| ruler[channel - 20];
+        assert_eq!([at(22), at(26), at(27)], ['┤', '▲', '├']);
+        assert_eq!([at(20), at(29)], ['─', '─']);
+    }
+
+    #[test]
     fn the_ruler_marks_wifi_spans_and_ble_channels() {
         let ruler: Vec<char> = noise_ruler(2, 79).chars().collect();
         assert_eq!(ruler.len(), 79);
