@@ -68,10 +68,11 @@ static void on_paired(uint8_t place)
 	err = store_save_unifying(place, record, sizeof(record));
 	printk("pairing saved in place %u: %d\n", place, err);
 	core_slot_paired(0);
-	core_log(0, (struct diag_detail){.tag = DIAG_DETAIL_UNIFYING_PAIRED,
-					 .UNIFYING_PAIRED = {.wpid = {d->wpid[0], d->wpid[1]},
-							     .kind = d->type,
-							     .store_err = err}});
+	core_log(0, DEVICE_KIND_KEYBOARD,
+		 (struct diag_detail){.tag = DIAG_DETAIL_UNIFYING_PAIRED,
+				      .UNIFYING_PAIRED = {.wpid = {d->wpid[0], d->wpid[1]},
+							  .kind = d->type,
+							  .store_err = err}});
 }
 
 static int listen(uint8_t pipes)
@@ -136,7 +137,7 @@ static uint8_t link_up_kind(enum unifying_heard h)
 static void log_hidpp_event(const struct hidpp_event *e)
 {
 	if (e->pending) {
-		core_log(0, e->detail);
+		core_log(0, DEVICE_KIND_KEYBOARD, e->detail);
 	}
 }
 
@@ -152,18 +153,20 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 		listen(out->pipes);
 	}
 	if (out->heard != UNIFYING_HEARD_NONE) {
-		core_log(0, (struct diag_detail){.tag = DIAG_DETAIL_LINK_UP,
-					     .LINK_UP = {.channel = session.channel,
-							 .rssi = item->rssi,
-							 .up = link_up_kind(out->heard),
-							 .down_ms = out->down_ms}});
+		core_log(0, DEVICE_KIND_KEYBOARD,
+			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_UP,
+					      .LINK_UP = {.channel = session.channel,
+							  .rssi = item->rssi,
+							  .up = link_up_kind(out->heard),
+							  .down_ms = out->down_ms}});
 	}
 	if (out->reconnected) {
-		core_log(0, (struct diag_detail){.tag = DIAG_DETAIL_RECONNECT,
-						 .RECONNECT = {.release_all = out->release_all}});
+		core_log(0, DEVICE_KIND_KEYBOARD,
+			 (struct diag_detail){.tag = DIAG_DETAIL_RECONNECT,
+					      .RECONNECT = {.release_all = out->release_all}});
 	}
 	if (out->attack_started) {
-		core_log(0, (struct diag_detail){.tag = DIAG_DETAIL_ATTACK});
+		core_log(0, DEVICE_KIND_KEYBOARD, (struct diag_detail){.tag = DIAG_DETAIL_ATTACK});
 	}
 	if (out->event == UNIFYING_RX_ANSWERED_1) {
 		sys_rand_get(next_nonce, sizeof(next_nonce));
@@ -186,7 +189,8 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 		uint8_t addr[DIAG_ADDR_LEN];
 
 		unifying_list_address(&session.pairing, session.active, addr);
-		core_log_address(0, (struct diag_detail){.tag = DIAG_DETAIL_UNIFYING_ACTIVE}, addr);
+		core_log_address(0, DEVICE_KIND_KEYBOARD,
+				 (struct diag_detail){.tag = DIAG_DETAIL_UNIFYING_ACTIVE}, addr);
 	}
 	if (out->release_all) {
 		core_release_keys();
@@ -221,16 +225,17 @@ static void apply_tick(const struct unifying_tick_out *out)
 		}
 	}
 	if (out->went_silent) {
-		core_log(0, (struct diag_detail){.tag = DIAG_DETAIL_LINK_LOST,
-						 .LINK_LOST = {.rssi = session.rssi,
-							       .since_input_s = core_since_input_s(0),
-							       .gap_ms = out->silent_ms}});
+		core_log(0, DEVICE_KIND_KEYBOARD,
+			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_LOST,
+					      .LINK_LOST = {.rssi = session.rssi,
+							    .since_input_s = core_since_input_s(0),
+							    .gap_ms = out->silent_ms}});
 	}
 	if (out->attempt_expired) {
 		printk("pairing timed out\n");
-		core_log(DEVICE_NO_SLOT,
-			 (struct diag_detail){.tag = DIAG_DETAIL_PAIRING_TIMEOUT,
-						 .PAIRING_TIMEOUT = {.step = out->expired_step}});
+		core_log_dongle(
+			(struct diag_detail){.tag = DIAG_DETAIL_PAIRING_TIMEOUT,
+					     .PAIRING_TIMEOUT = {.step = out->expired_step}});
 	}
 	if (out->window_closed) {
 		core_log_pairing_closed();

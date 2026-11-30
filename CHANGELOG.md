@@ -43,6 +43,8 @@
   dongle, including what its keys send, as through a Logitech receiver, except a keyboard's screen
   brightness keys, whose setting in Solaar has no effect.
 - The events record a Logitech mouse's wheel resolution set by another program, such as Solaar.
+- The events name the right kind of device it forgot, where a keyboard no longer connected could
+  read as a mouse.
 - The diagnostic protocol is now 7, so the 0.7.0 tool and earlier can only `flash` new firmware.
 
 ## [0.7.0] - 2026-11-26

@@ -187,9 +187,9 @@ static struct history_totals totals(void)
 	return t;
 }
 
-static void log_event(uint8_t slot, struct diag_detail d)
+static void log_event(uint8_t slot, enum device_kind kind, struct diag_detail d)
 {
-	struct history_event e = diag_event(slot, &d);
+	struct history_event e = diag_event(slot, kind, &d);
 
 	e.time_ms = k_uptime_get();
 	history_event(&history, &e);
@@ -225,8 +225,9 @@ void core_start_history(const struct core_loop *l)
 		last_input_ms[s] = -1;
 	}
 	history_init(&history, k_uptime_get(), &(struct history_totals){0});
-	log_event(DEVICE_NO_SLOT,
-		  (struct diag_detail){.tag = DIAG_DETAIL_BOOT, .BOOT = {.reset_cause = boot_info.reset_cause}});
+	log_event(DEVICE_NO_SLOT, DEVICE_NO_KIND,
+		  (struct diag_detail){.tag = DIAG_DETAIL_BOOT,
+				       .BOOT = {.reset_cause = boot_info.reset_cause}});
 }
 
 void core_count(enum core_counter c)
@@ -259,15 +260,20 @@ void core_slot_paired(uint8_t slot)
 	unlock_reports(0);
 }
 
-void core_log(uint8_t slot, struct diag_detail d)
+void core_log(uint8_t slot, enum device_kind kind, struct diag_detail d)
 {
 	take_noise();
-	log_event(slot, d);
+	log_event(slot, kind, d);
+}
+
+void core_log_dongle(struct diag_detail d)
+{
+	core_log(DEVICE_NO_SLOT, DEVICE_NO_KIND, d);
 }
 
 void core_log_pairing_opened(void)
 {
-	core_log(DEVICE_NO_SLOT, (struct diag_detail){.tag = DIAG_DETAIL_PAIRING_OPENED});
+	core_log_dongle((struct diag_detail){.tag = DIAG_DETAIL_PAIRING_OPENED});
 }
 
 #define SAME_ADDR(body) (offsetof(struct diag_detail, body.addr) == \
@@ -277,17 +283,19 @@ BUILD_ASSERT(SAME_ADDR(BT_PAIRED) && SAME_ADDR(BT_BOND_LOST) && SAME_ADDR(BT_FOR
 	     SAME_ADDR(BT_ACTIVE) && SAME_ADDR(KEYBOARD_FORGOTTEN) && SAME_ADDR(UNIFYING_ACTIVE));
 BUILD_ASSERT(DIAG_ADDR_LEN == 1 + DIAG_EVENT_ADDR_LEN);
 
-void core_log_address(uint8_t slot, struct diag_detail d, const uint8_t addr[DIAG_ADDR_LEN])
+void core_log_address(uint8_t slot, enum device_kind kind, struct diag_detail d,
+		      const uint8_t addr[DIAG_ADDR_LEN])
 {
 	memcpy(d.BT_CONNECTED.addr, &addr[1], DIAG_EVENT_ADDR_LEN);
-	core_log(slot, d);
+	core_log(slot, kind, d);
 }
 
 BUILD_ASSERT(DIAG_REQUEST_DATA_LEN == DIAG_ADDR_LEN);
 
 void core_keyboard_forgotten(const struct diag_request *req, enum diag_error error)
 {
-	core_log_address(0, (struct diag_detail){.tag = DIAG_DETAIL_KEYBOARD_FORGOTTEN}, req->data);
+	core_log_address(0, DEVICE_KIND_KEYBOARD,
+			 (struct diag_detail){.tag = DIAG_DETAIL_KEYBOARD_FORGOTTEN}, req->data);
 	if (error != 0) {
 		diag_reply_error(req, error, 0);
 		return;
@@ -298,7 +306,7 @@ void core_keyboard_forgotten(const struct diag_request *req, enum diag_error err
 void core_log_pairing_closed(void)
 {
 	printk("pairing closed\n");
-	core_log(DEVICE_NO_SLOT, (struct diag_detail){.tag = DIAG_DETAIL_PAIRING_CLOSED});
+	core_log_dongle((struct diag_detail){.tag = DIAG_DETAIL_PAIRING_CLOSED});
 }
 
 void core_rssi(uint8_t slot, int8_t dbm)
@@ -386,12 +394,12 @@ static enum diag_error apply_move(uint8_t to, uint8_t reason, const struct chanw
 		return DIAG_ERROR_RADIO;
 	}
 	chanwatch_hold(&watch, (uint64_t)k_uptime_get());
-	core_log(DEVICE_NO_SLOT, (struct diag_detail){.tag = DIAG_DETAIL_LINK_MOVED,
-					      .LINK_MOVED = {.from = *from,
-							     .to = to,
-							     .reason = reason,
-							     .home_share = m ? m->home_share : 0,
-							     .to_share = m ? m->to_share : 0}});
+	core_log_dongle((struct diag_detail){.tag = DIAG_DETAIL_LINK_MOVED,
+					     .LINK_MOVED = {.from = *from,
+							    .to = to,
+							    .reason = reason,
+							    .home_share = m ? m->home_share : 0,
+							    .to_share = m ? m->to_share : 0}});
 	return 0;
 }
 
@@ -504,9 +512,9 @@ void core_poll(void)
 	usb_seen_live |= usb_live();
 	if (suspended != usb_was_suspended) {
 		if (usb_seen_live) {
-			core_log(DEVICE_NO_SLOT,
-				 (struct diag_detail){.tag = suspended ? DIAG_DETAIL_USB_SUSPEND
-							     : DIAG_DETAIL_USB_RESUME});
+			core_log_dongle(
+				(struct diag_detail){.tag = suspended ? DIAG_DETAIL_USB_SUSPEND
+								      : DIAG_DETAIL_USB_RESUME});
 		}
 		usb_was_suspended = suspended;
 		if (loop->host_suspended) {
@@ -595,7 +603,7 @@ static void clear(const struct diag_request *req)
 	memset(link_losses, 0, sizeof(link_losses));
 	at_pairing = (struct history_totals){0};
 	history_clear(&history, k_uptime_get(), &(struct history_totals){0});
-	log_event(DEVICE_NO_SLOT, (struct diag_detail){.tag = DIAG_DETAIL_CLEAR});
+	log_event(DEVICE_NO_SLOT, DEVICE_NO_KIND, (struct diag_detail){.tag = DIAG_DETAIL_CLEAR});
 	diag_reply(req, NULL, 0, DIAG_AFTER_NONE);
 }
 
@@ -649,7 +657,7 @@ static void serve_noise(const struct diag_request *req, uint8_t *payload)
 		diag_reply_error(req, DIAG_ERROR_RADIO, 0);
 		return;
 	}
-	log_event(DEVICE_NO_SLOT, (struct diag_detail){.tag = DIAG_DETAIL_NOISE});
+	log_event(DEVICE_NO_SLOT, DEVICE_NO_KIND, (struct diag_detail){.tag = DIAG_DETAIL_NOISE});
 	diag_reply(req, payload,
 		   diag_encode_noise(payload, DIAG_PAYLOAD_MAX, CHAN_FIRST, CHAN_SAMPLES,
 				     &survey->dbm[0][0], CHAN_COUNT * CHAN_SAMPLES),

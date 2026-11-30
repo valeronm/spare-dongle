@@ -105,10 +105,14 @@ void core_slot_paired(uint8_t slot);
 /* Takes the radio's noise readings; they count toward the minute when read on the home channel,
  * which *home then holds, else CHANMOVE_NO_HOME. */
 bool core_take_radio_noise(struct noise_tally *t, int *home);
-/* Takes the pending noise readings first, which a gap or loss event records. */
-void core_log(uint8_t slot, struct diag_detail d);
+/* Takes the pending noise readings first, which a gap or loss event records. kind is that of the
+ * device the event is about, or DEVICE_NO_KIND. */
+void core_log(uint8_t slot, enum device_kind kind, struct diag_detail d);
 /* Logs d, a detail with an addr field, about the device whose list address is addr. */
-void core_log_address(uint8_t slot, struct diag_detail d, const uint8_t addr[DIAG_ADDR_LEN]);
+void core_log_address(uint8_t slot, enum device_kind kind, struct diag_detail d,
+		      const uint8_t addr[DIAG_ADDR_LEN]);
+/* Logs an event about the dongle itself, of no slot and no device. */
+void core_log_dongle(struct diag_detail d);
 void core_log_pairing_opened(void);
 /* Logs the forget of the keyboard req names, then replies, with error unless it is 0; the caller
  * releases held keys. */

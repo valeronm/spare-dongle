@@ -86,10 +86,11 @@ static void apply(const struct link_out *out)
 		printk("nuphy record saved: %d\n", err);
 		if (out->save_pairing) {
 			core_slot_paired(0);
-			core_log(0, (struct diag_detail){
-					    .tag = DIAG_DETAIL_PAIRED,
-					    .PAIRED = {.own = {link.own[0], link.own[1], link.own[2]},
-						       .store_err = err}});
+			core_log(0, DEVICE_KIND_KEYBOARD,
+				 (struct diag_detail){
+					 .tag = DIAG_DETAIL_PAIRED,
+					 .PAIRED = {.own = {link.own[0], link.own[1], link.own[2]},
+						    .store_err = err}});
 		}
 	}
 	if (out->lost) {
@@ -97,10 +98,11 @@ static void apply(const struct link_out *out)
 
 		core_link_lost(0);
 		printk("link lost after %u ms, last rssi %d\n", gap, keyboard_rssi);
-		core_log(0, (struct diag_detail){.tag = DIAG_DETAIL_LINK_LOST,
-						 .LINK_LOST = {.rssi = (int8_t)keyboard_rssi,
-							       .since_input_s = core_since_input_s(0),
-							       .gap_ms = gap}});
+		core_log(0, DEVICE_KIND_KEYBOARD,
+			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_LOST,
+					      .LINK_LOST = {.rssi = (int8_t)keyboard_rssi,
+							    .since_input_s = core_since_input_s(0),
+							    .gap_ms = gap}});
 		link_down_ms = k_uptime_get_32();
 		link_was_lost = true;
 		drop_keys();
@@ -108,20 +110,23 @@ static void apply(const struct link_out *out)
 	if (out->up) {
 		uint8_t kind = link_was_lost ? HISTORY_UP_AGAIN : HISTORY_UP_FIRST;
 
-		core_log(0, (struct diag_detail){.tag = DIAG_DETAIL_LINK_UP,
-					     .LINK_UP = {.channel = link.channel,
-							 .rssi = (int8_t)keyboard_rssi,
-							 .up = kind,
-							 .down_ms = k_uptime_get_32() - link_down_ms}});
+		core_log(0, DEVICE_KIND_KEYBOARD,
+			 (struct diag_detail){
+				 .tag = DIAG_DETAIL_LINK_UP,
+				 .LINK_UP = {.channel = link.channel,
+					     .rssi = (int8_t)keyboard_rssi,
+					     .up = kind,
+					     .down_ms = k_uptime_get_32() - link_down_ms}});
 	}
 	if (out->moved) {
-		core_log(DEVICE_NO_SLOT, (struct diag_detail){.tag = DIAG_DETAIL_LINK_MOVED,
-						      .LINK_MOVED = {.from = out->moved_from,
-								     .to = out->channel,
-								     .reason = HISTORY_MOVED_TO_HOME}});
+		core_log_dongle(
+			(struct diag_detail){.tag = DIAG_DETAIL_LINK_MOVED,
+					     .LINK_MOVED = {.from = out->moved_from,
+							    .to = out->channel,
+							    .reason = HISTORY_MOVED_TO_HOME}});
 	}
 	if (out->pairing_expired) {
-		core_log(DEVICE_NO_SLOT, (struct diag_detail){.tag = DIAG_DETAIL_PAIRING_TIMEOUT});
+		core_log_dongle((struct diag_detail){.tag = DIAG_DETAIL_PAIRING_TIMEOUT});
 	}
 	if (out->window_closed) {
 		core_log_pairing_closed();
@@ -143,8 +148,9 @@ static void run_survey(void)
 	}
 	chan_pick(survey, picked);
 	printk("survey picked %u %u %u\n", picked[0], picked[1], picked[2]);
-	core_log(DEVICE_NO_SLOT, (struct diag_detail){.tag = DIAG_DETAIL_SURVEY,
-					      .SURVEY = {.picked = {picked[0], picked[1], picked[2]}}});
+	core_log_dongle(
+		(struct diag_detail){.tag = DIAG_DETAIL_SURVEY,
+				     .SURVEY = {.picked = {picked[0], picked[1], picked[2]}}});
 	link_on_survey(&link, picked, k_uptime_get_32(), &out);
 	apply(&out);
 }
@@ -171,11 +177,12 @@ static void handle(const struct rx_item *item)
 	last_packet_ms = k_uptime_get_32();
 	if (out.gap_ms > 0) {
 		core_gap(0);
-		core_log(0, (struct diag_detail){.tag = DIAG_DETAIL_LINK_GAP,
-					     .LINK_GAP = {.channel = out.gap_channel,
-							  .rssi_before = (int8_t)rssi_before,
-							  .rssi_after = (int8_t)item->rssi,
-							  .gap_ms = out.gap_ms}});
+		core_log(0, DEVICE_KIND_KEYBOARD,
+			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_GAP,
+					      .LINK_GAP = {.channel = out.gap_channel,
+							   .rssi_before = (int8_t)rssi_before,
+							   .rssi_after = (int8_t)item->rssi,
+							   .gap_ms = out.gap_ms}});
 	}
 	if (item->pipe == 1) {
 		core_rssi(0, item->rssi);

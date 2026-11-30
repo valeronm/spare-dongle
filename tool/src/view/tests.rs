@@ -24,6 +24,7 @@ fn events(indexes: Range<u32>) -> Vec<(u32, Event)> {
             gap_ms: 0,
         }),
         slot: Some(0),
+        kind: Some(DeviceKind::Keyboard),
         noise: None,
     };
     indexes.map(|i| (i, event)).collect()
@@ -516,7 +517,8 @@ fn dongle_listing_devices(protocol: Protocol, on_request: impl Fn(&[u8]) + 'stat
                     list.clone()
                 } else if req[0] == Command::Events as u8 {
                     let from = u32::from_le_bytes(req[2..6].try_into().unwrap());
-                    let closed = diagwire::Detail::PairingClosed.event(diagwire::NO_SLOT);
+                    let closed =
+                        diagwire::Detail::PairingClosed.event(diagwire::NO_SLOT, diagwire::NO_KIND);
                     crate::protocol::tests::events_page(from, &[closed])
                 } else {
                     Vec::new()
@@ -1012,6 +1014,7 @@ fn the_events_list_names_a_stored_bluetooth_keyboard() {
             addr: [0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb],
         }),
         slot: Some(0),
+        kind: Some(DeviceKind::Keyboard),
         noise: None,
     };
     history(&mut app).events = vec![(0, connected)];
@@ -1053,6 +1056,7 @@ fn the_events_list_names_a_stored_unifying_keyboard() {
             addr: [0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb],
         }),
         slot: Some(0),
+        kind: Some(DeviceKind::Keyboard),
         noise: None,
     };
     history(&mut app).events = vec![(0, active)];

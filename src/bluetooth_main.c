@@ -284,9 +284,9 @@ static int forget(uint8_t slot, const uint8_t *addr, uint8_t cause)
 	return err;
 }
 
-static void log_forgotten(uint8_t slot, const uint8_t *addr, uint8_t cause)
+static void log_forgotten(uint8_t slot, enum device_kind kind, const uint8_t *addr, uint8_t cause)
 {
-	core_log_address(slot,
+	core_log_address(slot, kind,
 			 (struct diag_detail){.tag = DIAG_DETAIL_BT_FORGOTTEN,
 					      .BT_FORGOTTEN = {.cause = cause}},
 			 addr);
@@ -312,24 +312,25 @@ static void answer_forget(const uint8_t *addr, int error)
 static void on_forgotten(const struct ble_event *ev)
 {
 	const uint8_t *addr = ev->forgotten.addr;
+	enum device_kind kind = btlist_kind(&list, addr);
 
 	answer_forget(addr, ev->forgotten.error);
 	if (ev->forgotten.error) {
 		printk("bluetooth bond not deleted: %d\n", ev->forgotten.error);
-		core_log_address(ev->slot, (struct diag_detail){.tag = DIAG_DETAIL_BT_NOT_FORGOTTEN},
-				 addr);
+		core_log_address(ev->slot, kind,
+				 (struct diag_detail){.tag = DIAG_DETAIL_BT_NOT_FORGOTTEN}, addr);
 		return;
 	}
 	save_list(btlist_remove(&list, addr));
 	btpolicy_forgotten(&policy, addr);
-	log_forgotten(ev->slot, addr, ev->forgotten.tag);
+	log_forgotten(ev->slot, kind, addr, ev->forgotten.tag);
 }
 
 BUILD_ASSERT(DIAG_REQUEST_DATA_LEN == BTPOLICY_ADDR_LEN);
 
 static void log_device(struct diag_detail d, uint8_t slot)
 {
-	core_log_address(slot, d, btpolicy_peer(&policy, slot));
+	core_log_address(slot, btpolicy_slot_kind(&policy, slot), d, btpolicy_peer(&policy, slot));
 }
 
 static void send_leds(uint8_t leds)
@@ -399,9 +400,10 @@ static void on_failed(const struct ble_event *ev)
 	switch (outcome) {
 	case BTPOLICY_PAIRING_REFUSED:
 		printk("bluetooth pairing refused\n");
-		core_log(ev->slot,
-			 (struct diag_detail){.tag = DIAG_DETAIL_BT_REFUSED,
-					       .BT_REFUSED = {.refused = HISTORY_REFUSED_BY_KEYBOARD}});
+		core_log(ev->slot, btpolicy_slot_kind(&policy, ev->slot),
+			 (struct diag_detail){
+				 .tag = DIAG_DETAIL_BT_REFUSED,
+				 .BT_REFUSED = {.refused = HISTORY_REFUSED_BY_KEYBOARD}});
 		break;
 	case BTPOLICY_BOND_LOST:
 		printk("bluetooth device lost its bond\n");
@@ -483,10 +485,11 @@ static void on_disconnected(uint8_t slot, uint8_t reason)
 	uint8_t promoted;
 
 	if (btpolicy_is_ready(&policy, slot)) {
-		core_log(slot,
-			 (struct diag_detail){.tag = DIAG_DETAIL_BT_DISCONNECTED,
-					       .BT_DISCONNECTED = {.reason = reason,
-								   .since_input_s = core_since_input_s(slot)}});
+		core_log(slot, btpolicy_slot_kind(&policy, slot),
+			 (struct diag_detail){
+				 .tag = DIAG_DETAIL_BT_DISCONNECTED,
+				 .BT_DISCONNECTED = {.reason = reason,
+						     .since_input_s = core_since_input_s(slot)}});
 	}
 	if (btpolicy_is_active(&policy, slot)) {
 		release_slot(slot);
@@ -800,7 +803,7 @@ static void run_hidpp(uint8_t slot, uint32_t now)
 		}
 	}
 	if (hidpp_take_event(x, &event)) {
-		core_log(slot, event.detail);
+		core_log(slot, btpolicy_slot_kind(&policy, slot), event.detail);
 	}
 	if (x->ids_known && rcvtable_learned(&numbers, &list, btpolicy_peer(&policy, slot),
 					     x->product, x->unit_id)) {

@@ -109,13 +109,17 @@ pub extern "C" fn diag_protocol_known(value: u32) -> bool {
     u8::try_from(value).is_ok_and(|v| Protocol::from_code(v).is_some())
 }
 
-/// The event `detail` records about `slot`, with no time or noise.
+/// The event `detail` records about `slot` and a device of `kind`, with no time or noise.
 ///
 /// # Safety
 /// `detail` is valid for a read and its tag is one of `diag_detail_Tag`'s.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn diag_event(slot: u8, detail: *const diagwire::Detail) -> diagwire::Event {
-    unsafe { (*detail).event(slot) }
+pub unsafe extern "C" fn diag_event(
+    slot: u8,
+    kind: u8,
+    detail: *const diagwire::Detail,
+) -> diagwire::Event {
+    unsafe { (*detail).event(slot, kind) }
 }
 
 #[unsafe(no_mangle)]

@@ -879,15 +879,11 @@ fn event_address(addr: &[u8; EVENT_ADDR_LEN]) -> String {
     address(addr.iter().rev().copied())
 }
 
-fn stored_device<'a>(
-    addr: &[u8; EVENT_ADDR_LEN],
-    stored: &'a [StoredDevice],
-) -> Option<&'a StoredDevice> {
-    stored.iter().find(|d| d.addr[1..] == addr[..])
-}
-
 fn stored_name(addr: &[u8; EVENT_ADDR_LEN], stored: &[StoredDevice]) -> Option<String> {
-    stored_device(addr, stored).and_then(|d| d.name.clone())
+    stored
+        .iter()
+        .find(|d| d.addr[1..] == addr[..])
+        .and_then(|d| d.name.clone())
 }
 
 /// A NuPhy event's address lacks the first byte of the keyboard's ID.
@@ -911,20 +907,10 @@ fn event_device(
     format!("{device}, address {last:02x}")
 }
 
-/// A Bluetooth slot's kind is that of the device it holds now, not of the one an older event is
-/// about.
-fn event_kind(e: &Event, s: &Status, stored: &[StoredDevice]) -> &'static str {
-    let addr = e.detail.ok().and_then(|d| d.addr());
-    match addr.and_then(|addr| stored_device(&addr, stored)) {
-        Some(d) => d.kind.name(),
-        None => e.slot.map_or("device", |slot| s.kind_name(slot)),
-    }
-}
-
-/// `s` is the status the event's slot is looked up in.
+/// `s` gives the protocol and the paired Unifying device the event is read against.
 pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
     let protocol = s.protocol();
-    let kind = event_kind(e, s, stored);
+    let kind = e.kind.map_or("device", DeviceKind::name);
     let device = |addr: &[u8; EVENT_ADDR_LEN]| event_device(addr, stored, protocol);
     match e.detail {
         Ok(Detail::Boot { reset_cause }) => {
@@ -1066,8 +1052,7 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
         ),
         Ok(Detail::BtActive { addr }) => format!("active {kind} {}", device(&addr)),
         Ok(Detail::BtForgotten { addr, cause }) => {
-            let slot_kind = e.slot.and_then(|slot| s.slot(slot)).map(|slot| slot.kind);
-            let why = match (Forgotten::from_code(cause), slot_kind) {
+            let why = match (Forgotten::from_code(cause), e.kind) {
                 (Some(Forgotten::OnRequest), _) => String::new(),
                 (Some(Forgotten::UnusableMap), Some(DeviceKind::Mouse)) => {
                     ": its report map has no pointer".into()
@@ -1333,28 +1318,6 @@ mod tests {
         assert_eq!(
             describe_event(&at(EventType::BtBondLost), &bt, &stored),
             "keyboard MX Keys lost its pairing; forget it and pair again"
-        );
-    }
-
-    #[test]
-    fn names_an_event_by_the_stored_device_kind_not_the_slot_now() {
-        let bt = status_of(Protocol::Bluetooth);
-        let stored = [StoredDevice {
-            addr: [1, 0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb],
-            kind: DeviceKind::Mouse,
-            name: Some("MX Master 3S".into()),
-            slot: None,
-            pairing: None,
-        }];
-        let at = |kind| event(kind, 0xeb, 0xbb, 0, 0x49a6_9ad9);
-        assert_eq!(bt.kind_name(0), "keyboard");
-        assert_eq!(
-            describe_event(&at(EventType::BtActive), &bt, &stored),
-            "active mouse MX Master 3S"
-        );
-        assert_eq!(
-            describe_event(&at(EventType::BtConnected), &bt, &[]),
-            "keyboard EB:BB:49:A6:9A:D9 connected"
         );
     }
 
@@ -1655,11 +1618,12 @@ mod tests {
     }
 
     #[test]
-    fn bluetooth_events_name_the_device_of_their_slot() {
+    fn bluetooth_events_name_their_device() {
         let s = crate::protocol::tests::mouse_status();
         let stored = crate::protocol::read_devices(&fixture("devices.hex")).unwrap();
         let mouse = |kind, a, c| Event {
             slot: Some(1),
+            kind: Some(DeviceKind::Mouse),
             ..event(kind, a, 0xf2, c, 0xe011_3c5a)
         };
         let d = |e: Event| describe_event(&e, &s, &stored);
@@ -1681,6 +1645,7 @@ mod tests {
         );
         let gone = Event {
             slot: Some(1),
+            kind: Some(DeviceKind::Mouse),
             ..event(EventType::BtDisconnected, 0x08, 3, 0, 0)
         };
         assert_eq!(
@@ -1689,11 +1654,26 @@ mod tests {
         );
         let refused = Event {
             slot: Some(1),
+            kind: Some(DeviceKind::Mouse),
             ..event(EventType::BtRefused, 0, 0, 0, 0)
         };
         assert_eq!(d(refused), "pairing refused by the mouse");
         let keyboard = event(EventType::BtConnected, 0xeb, 0xbb, 0, 0x49a6_9ad9);
         assert_eq!(d(keyboard), "keyboard MX Keys connected");
+    }
+
+    #[test]
+    fn an_event_names_the_kind_it_carries_not_its_slots() {
+        let s = crate::protocol::tests::mouse_status();
+        let forgot = Event {
+            slot: Some(1),
+            kind: Some(DeviceKind::Keyboard),
+            ..event(EventType::BtForgotten, 0xd6, 0x7d, 0, 0x3c4b_735e)
+        };
+        assert_eq!(
+            describe_event(&forgot, &s, &[]),
+            "forgot keyboard D6:7D:3C:4B:73:5E"
+        );
     }
 
     #[test]
@@ -1856,6 +1836,7 @@ mod tests {
             time_ms: 0,
             detail: Detail::of(&raw),
             slot: Some(0),
+            kind: Some(DeviceKind::Keyboard),
             noise: None,
         }
     }

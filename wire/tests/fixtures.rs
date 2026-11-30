@@ -204,6 +204,7 @@ fn events() -> [Event; 2] {
             time_ms: 5000,
             r#type: EventType::LinkLost as u8,
             slot: 0,
+            kind: DeviceKind::Keyboard as u8,
             a: -71i8 as u8,
             value: 1200,
             noise: NoiseRecord {
@@ -217,6 +218,7 @@ fn events() -> [Event; 2] {
             time_ms: 7000,
             r#type: EventType::Survey as u8,
             slot: NO_SLOT,
+            kind: NO_KIND,
             a: 26,
             b: 30,
             c: 34,
@@ -479,8 +481,12 @@ fn every_detail_reads_back_from_its_event() {
         EventType::ALL
     );
     for d in details {
-        let e = d.event(1);
-        assert_eq!((e.r#type, e.slot), (d.event_type() as u8, 1), "{d:?}");
+        let e = d.event(1, DeviceKind::Mouse as u8);
+        assert_eq!(
+            (e.r#type, e.slot, e.kind),
+            (d.event_type() as u8, 1, DeviceKind::Mouse as u8),
+            "{d:?}"
+        );
         assert_eq!(Detail::of(&e), Ok(d));
     }
 }
@@ -510,7 +516,7 @@ fn a_bluetooth_event_packs_the_address_as_the_fixture_has_it() {
         addr: addr[1..].try_into().unwrap(),
         passkey: true,
     }
-    .event(1);
+    .event(1, NO_KIND);
     assert_eq!(
         (e.a, e.b, e.c, e.value),
         (

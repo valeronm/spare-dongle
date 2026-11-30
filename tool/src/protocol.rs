@@ -816,6 +816,8 @@ pub struct Event {
     pub detail: Result<Detail, u8>,
     /// The slot of the device it is about.
     pub slot: Option<u8>,
+    /// The kind of the device it is about.
+    pub kind: Option<DeviceKind>,
     pub noise: Option<Noise>,
 }
 
@@ -868,6 +870,7 @@ pub fn decode_events(payload: &[u8]) -> Result<(u32, Vec<Event>)> {
                 time_ms: e.time_ms,
                 detail: Detail::of(&e),
                 slot: Some(e.slot).filter(|&slot| slot != NO_SLOT),
+                kind: DeviceKind::from_code(e.kind),
                 noise: present(e.noise),
             })
         })
@@ -1780,6 +1783,7 @@ pub(crate) mod tests {
                             gap_ms: 1200,
                         }),
                         slot: Some(0),
+                        kind: Some(DeviceKind::Keyboard),
                         noise: Some(Noise {
                             peak: -50,
                             busy: 2500,
@@ -1792,6 +1796,7 @@ pub(crate) mod tests {
                             picked: [26, 30, 34],
                         }),
                         slot: None,
+                        kind: None,
                         noise: None
                     },
                 ]

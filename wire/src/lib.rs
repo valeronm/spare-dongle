@@ -16,11 +16,13 @@ pub const REQUEST_DATA_LEN: usize = 7;
 pub const ERROR_FLAG: u8 = 0x80;
 pub const PAYLOAD_MAX: usize = 720;
 pub const MINUTES_PER_PAGE: usize = 40;
-pub const EVENTS_PER_PAGE: usize = 32;
+pub const EVENTS_PER_PAGE: usize = 31;
 pub const NAME_MAX: usize = 24;
 /// The most slots any protocol has; a slot is a numbered place for one device.
 pub const SLOTS: usize = 4;
 pub const NO_SLOT: u8 = u8::MAX;
+/// The kind of an event about no device, or a device of neither kind.
+pub const NO_KIND: u8 = 2;
 /// Marks a signal as absent: no receiver reports a signal this low.
 pub const NO_RSSI: i8 = i8::MIN;
 pub const NO_BATTERY: u8 = u8::MAX;
@@ -228,6 +230,8 @@ pub enum DeviceKind {
 }
 
 codes!(DeviceKind { Keyboard, Mouse });
+
+const _: () = assert!(NO_KIND == DeviceKind::Mouse as u8 + 1);
 
 impl DeviceKind {
     pub fn name(self) -> &'static str {
@@ -645,6 +649,8 @@ pub struct Event {
     pub r#type: u8,
     /// `NO_SLOT` for an event about no slot.
     pub slot: u8,
+    /// A `DeviceKind`, or `NO_KIND`.
+    pub kind: u8,
     pub a: u8,
     pub b: u8,
     pub c: u8,
@@ -853,8 +859,8 @@ impl Detail {
         }
     }
 
-    /// The event about `slot`, with no time or noise.
-    pub fn event(&self, slot: u8) -> Event {
+    /// The event about `slot` and a device of `kind`, with no time or noise.
+    pub fn event(&self, slot: u8, kind: u8) -> Event {
         use Detail as D;
         let (a, b, c, value) = match *self {
             D::Boot { reset_cause } => (0, 0, 0, reset_cause),
@@ -943,6 +949,7 @@ impl Detail {
         Event {
             r#type: self.event_type() as u8,
             slot,
+            kind,
             a,
             b,
             c,
@@ -1545,7 +1552,7 @@ pub fn encode_events(out: &mut [u8], first: u32, events: &[Event]) -> usize {
     w.u8(events.len() as u8);
     for e in events {
         w.u64(e.time_ms);
-        w.bytes(&[e.r#type, e.slot, e.a, e.b, e.c]);
+        w.bytes(&[e.r#type, e.slot, e.kind, e.a, e.b, e.c]);
         w.u32(e.value);
         w.noise(&e.noise);
     }
@@ -1560,6 +1567,7 @@ pub fn decode_events(payload: &[u8]) -> Result<(u32, Items<'_, Event>), Short> {
             time_ms: r.u64()?,
             r#type: r.u8()?,
             slot: r.u8()?,
+            kind: r.u8()?,
             a: r.u8()?,
             b: r.u8()?,
             c: r.u8()?,
