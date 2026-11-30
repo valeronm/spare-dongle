@@ -402,10 +402,11 @@ FUNC_NORETURN void nuphy_run(int store_err)
 		if (core_take_rx(&item, K_MSEC(TICK_MS))) {
 			handle(&item);
 		}
-		now = k_uptime_get_32();
 		core_take_leds(&leds);
 		link_set_host_leds(&link, leds);
 		core_poll();
+		/* A survey that ends in core_poll calls link_on_survey with its own time. */
+		now = k_uptime_get_32();
 		out = (struct link_out){0};
 		link_tick(&link, now, &out);
 		apply(&out);
