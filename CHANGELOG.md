@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.8.0] - 2026-11-30
 
 - The dongle no longer restarts a few seconds after a Bluetooth device pairs.
 - A new dongle, or one after `spare-dongle reset`, runs Bluetooth instead of NuPhy, as does one
