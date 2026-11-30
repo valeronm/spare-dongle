@@ -262,16 +262,23 @@ static int receiver_on(void)
 	return radio_set_channel(current_channel);
 }
 
-int radio_sample(const uint8_t *channels, size_t n, int8_t *dbm)
+int radio_sample(const uint8_t *channels, size_t n, int8_t *dbm, bool fast)
 {
+	uint32_t modecnf0 = NRF_RADIO->MODECNF0;
 	int err = receiver_off();
 
 	if (err) {
 		return err;
 	}
+	if (fast) {
+		NRF_RADIO->MODECNF0 = (modecnf0 & ~RADIO_MODECNF0_RU_Msk) |
+				      (RADIO_MODECNF0_RU_Fast << RADIO_MODECNF0_RU_Pos);
+	}
 	for (size_t i = 0; i < n; i++) {
 		dbm[i] = sample_dbm(channels[i]);
 	}
+	/* ESB sets up its own ramp-up only at init. */
+	NRF_RADIO->MODECNF0 = modecnf0;
 	return receiver_on();
 }
 

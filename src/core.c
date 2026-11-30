@@ -8,6 +8,7 @@
 #include "core.h"
 #include "diag.h"
 #include "indicator.h"
+#include "radiogap.h"
 #include "store.h"
 #include "usb.h"
 
@@ -47,6 +48,7 @@ static bool radio_failed;
 static bool usb_seen_live;
 static struct chanwatch watch;
 static int64_t last_scan_ms;
+static struct radiogap gap;
 K_MSGQ_DEFINE(hidpp_requests, sizeof(struct receiver_msg), 8, 4);
 static struct receiver receiver;
 
@@ -108,7 +110,11 @@ void core_start_radio(const struct radio_config *rc)
 
 bool core_take_rx(struct rx_item *out, k_timeout_t wait)
 {
-	return k_msgq_get(&rx_queue, out, wait) == 0;
+	if (k_msgq_get(&rx_queue, out, wait) != 0) {
+		return false;
+	}
+	radiogap_frame(&gap, out->received_us);
+	return true;
 }
 
 uint32_t core_rx_dropped(void)
@@ -342,16 +348,21 @@ static void scan(void)
 	if (!diag_protocol_has_esb(active) || now - last_scan_ms < SCAN_PERIOD_MS) {
 		return;
 	}
-	last_scan_ms = now;
 	n = loop->candidates ? loop->candidates(&channels) : 0;
 	chanwatch_set_channels(&watch, channels, n, (uint64_t)now);
 	home = loop->movable ? loop->movable() : CHANMOVE_NO_HOME;
 	if (home == CHANMOVE_NO_HOME || watch.count == 0) {
+		last_scan_ms = now;
 		return;
 	}
+	/* A refused round is retried at the next poll. */
+	if (!radiogap_allows(&gap, clock_now_us())) {
+		return;
+	}
+	last_scan_ms = now;
 	/* Stopping the receiver drops the noise readings not yet taken. */
 	take_noise();
-	if (radio_sample(watch.channels, watch.count, dbm) != 0) {
+	if (radio_sample(watch.channels, watch.count, dbm, false) != 0) {
 		return;
 	}
 	if (loop->replies_dropped) {
