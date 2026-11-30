@@ -9,13 +9,13 @@
 #include "diag.h"
 #include "indicator.h"
 #include "radiogap.h"
+#include "survey.h"
 #include "store.h"
 #include "usb.h"
 
 #define USB_RETRY_MS 2
 #define SCAN_PERIOD_MS 250
 
-/* Must outlast one radio_survey call, which blocks for about 1.5 s. */
 #define WATCHDOG_TIMEOUT_MS 3000
 
 static const uint8_t core_firmware_version[3] = {FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR,
@@ -49,6 +49,14 @@ static bool usb_seen_live;
 static struct chanwatch watch;
 static int64_t last_scan_ms;
 static struct radiogap gap;
+static uint8_t payload[DIAG_PAYLOAD_MAX];
+static struct survey survey;
+/* As many as the diag request queue holds. */
+static struct diag_request noise_requests[DIAG_REQUEST_SLOTS];
+static size_t noise_waiting;
+static int64_t survey_started_ms;
+static uint32_t survey_forced_before;
+
 K_MSGQ_DEFINE(hidpp_requests, sizeof(struct receiver_msg), 8, 4);
 static struct receiver receiver;
 
@@ -345,7 +353,8 @@ static void scan(void)
 	size_t n;
 	int home;
 
-	if (!diag_protocol_has_esb(active) || now - last_scan_ms < SCAN_PERIOD_MS) {
+	if (!diag_protocol_has_esb(active) || survey_running(&survey) ||
+	    now - last_scan_ms < SCAN_PERIOD_MS) {
 		return;
 	}
 	n = loop->candidates ? loop->candidates(&channels) : 0;
@@ -514,6 +523,80 @@ static void poll_receiver(void)
 	}
 }
 
+static void survey_join(enum survey_caller caller)
+{
+	if (!survey_running(&survey)) {
+		survey_started_ms = k_uptime_get();
+		survey_forced_before = gap.forced;
+	}
+	survey_start(&survey, caller);
+}
+
+void core_survey_start(void)
+{
+	survey_join(SURVEY_FOR_LOOP);
+}
+
+static void reply_noise(const struct chan_survey *result)
+{
+	if (result != NULL) {
+		log_event(DEVICE_NO_SLOT, DEVICE_NO_KIND,
+			  (struct diag_detail){.tag = DIAG_DETAIL_NOISE});
+	}
+	for (size_t i = 0; i < noise_waiting; i++) {
+		if (result == NULL) {
+			diag_reply_error(&noise_requests[i], DIAG_ERROR_RADIO, 0);
+			continue;
+		}
+		diag_reply(&noise_requests[i], payload,
+			   diag_encode_noise(payload, DIAG_PAYLOAD_MAX, CHAN_FIRST, CHAN_SAMPLES,
+					     &result->dbm[0][0], CHAN_COUNT * CHAN_SAMPLES),
+			   DIAG_AFTER_NONE);
+	}
+	noise_waiting = 0;
+}
+
+static void survey_ended(uint8_t callers, const struct chan_survey *result)
+{
+	printk("survey %s in %lld ms, %u pieces past the wait bound\n", result ? "done" : "failed",
+	       k_uptime_get() - survey_started_ms, gap.forced - survey_forced_before);
+	if (callers & SURVEY_FOR_NOISE) {
+		reply_noise(result);
+	}
+	if ((callers & SURVEY_FOR_LOOP) && loop->surveyed) {
+		loop->surveyed(result);
+	}
+}
+
+static void poll_survey(void)
+{
+	int64_t now = k_uptime_get();
+	struct survey_step st = survey_next(&survey, (uint64_t)now);
+	uint8_t channels[SURVEY_PIECE_MAX];
+	int8_t dbm[SURVEY_PIECE_MAX];
+	uint8_t callers;
+
+	if (st.kind != SURVEY_READ || !radiogap_allows(&gap, clock_now_us())) {
+		return;
+	}
+	for (uint8_t i = 0; i < st.count; i++) {
+		channels[i] = CHAN_FIRST + st.first + i;
+	}
+	/* Stopping the receiver drops the noise readings not yet taken. */
+	take_noise();
+	if (radio_sample(channels, st.count, dbm, true) != 0) {
+		survey_ended(survey_fail(&survey), NULL);
+		return;
+	}
+	if (loop->replies_dropped) {
+		loop->replies_dropped();
+	}
+	callers = survey_read(&survey, dbm, (uint64_t)now);
+	if (callers) {
+		survey_ended(callers, &survey.result);
+	}
+}
+
 void core_poll(void)
 {
 	bool suspended = usb_suspended();
@@ -534,6 +617,7 @@ void core_poll(void)
 	}
 	take_noise();
 	scan();
+	poll_survey();
 	poll_noise_move();
 	poll_move_request();
 	lock_reports();
@@ -574,30 +658,6 @@ int core_listen(uint8_t pipes)
 		loop->replies_dropped();
 	}
 	return err;
-}
-
-const struct chan_survey *core_survey(void)
-{
-	static struct chan_survey survey;
-	int err;
-
-	if (!diag_protocol_has_esb(active)) {
-		return NULL;
-	}
-	/* The survey blocks the protocol's loop, which otherwise updates the LED. */
-	core_show_state();
-	/* The receiver goes deaf during the survey, so a key held now stays down on the host. */
-	core_release_keys();
-	take_noise();
-	core_watchdog_feed();
-	err = radio_survey(&survey);
-	if (err == 0 && loop->replies_dropped) {
-		loop->replies_dropped();
-	}
-	if (loop->radio_resumed) {
-		loop->radio_resumed();
-	}
-	return err == 0 ? &survey : NULL;
 }
 
 static void clear(const struct diag_request *req)
@@ -659,20 +719,14 @@ static void serve_events(const struct diag_request *req, uint8_t *payload)
 		   DIAG_AFTER_NONE);
 }
 
-static void serve_noise(const struct diag_request *req, uint8_t *payload)
+static void serve_noise(const struct diag_request *req)
 {
-	const struct chan_survey *survey;
-
-	survey = core_survey();
-	if (survey == NULL) {
+	if (noise_waiting == ARRAY_SIZE(noise_requests)) {
 		diag_reply_error(req, DIAG_ERROR_RADIO, 0);
 		return;
 	}
-	log_event(DEVICE_NO_SLOT, DEVICE_NO_KIND, (struct diag_detail){.tag = DIAG_DETAIL_NOISE});
-	diag_reply(req, payload,
-		   diag_encode_noise(payload, DIAG_PAYLOAD_MAX, CHAN_FIRST, CHAN_SAMPLES,
-				     &survey->dbm[0][0], CHAN_COUNT * CHAN_SAMPLES),
-		   DIAG_AFTER_NONE);
+	noise_requests[noise_waiting++] = *req;
+	survey_join(SURVEY_FOR_NOISE);
 }
 
 static void serve_watch(const struct diag_request *req, uint8_t *payload)
@@ -912,8 +966,6 @@ static void serve_move(const struct diag_request *req)
 	poll_move_request();
 }
 
-static uint8_t payload[DIAG_PAYLOAD_MAX];
-
 void core_reply_devices(const struct diag_request *req, const struct diag_device *d, size_t n)
 {
 	diag_reply(req, payload, diag_encode_devices(payload, sizeof(payload), d, n),
@@ -955,7 +1007,7 @@ bool core_take_request(struct diag_request *out)
 			serve_events(out, payload);
 			break;
 		case DIAG_COMMAND_NOISE:
-			serve_noise(out, payload);
+			serve_noise(out);
 			break;
 		case DIAG_COMMAND_CLEAR:
 			clear(out);

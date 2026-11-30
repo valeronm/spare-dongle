@@ -35,13 +35,6 @@ static int home(void)
 	return link_home(&link);
 }
 
-/* Key releases sent while the receiver was off are lost. */
-static void radio_resumed(void)
-{
-	keys = (struct nuphy_keys){0};
-	link_radio_resumed(&link, k_uptime_get_32());
-}
-
 static bool pairing(void)
 {
 	return link_pairing(&link, k_uptime_get_32());
@@ -133,14 +126,11 @@ static void apply(const struct link_out *out)
 	}
 }
 
-static void run_survey(void)
+static void surveyed(const struct chan_survey *survey)
 {
-	const struct chan_survey *survey;
 	uint8_t picked[LINK_OWN_CHANNELS];
 	struct link_out out = {0};
 
-	core_count(CORE_SURVEYS);
-	survey = core_survey();
 	if (survey == NULL) {
 		link_survey_failed(&link, k_uptime_get_32(), &out);
 		apply(&out);
@@ -189,7 +179,8 @@ static void handle(const struct rx_item *item)
 	}
 	apply(&out);
 	if (out.start_survey) {
-		run_survey();
+		core_count(CORE_SURVEYS);
+		core_survey_start();
 	}
 	if (item->pipe != 1) {
 		return;
@@ -357,7 +348,7 @@ static void host_suspended(bool suspended)
 static const struct core_loop loop = {
 	.home = home,
 	.take_noise = core_take_radio_noise,
-	.radio_resumed = radio_resumed,
+	.surveyed = surveyed,
 	.slot_count = 1,
 	.slots = slots,
 	.fill_status = fill_status,

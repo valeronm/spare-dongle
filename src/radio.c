@@ -6,7 +6,6 @@
 #include "multithreading_lock.h"
 #include "radio.h"
 
-#define SURVEY_ROUND_GAP_MS 35
 #define ACK_WAIT_MAX_US 1000
 #define ACK_POLL_US 10
 #define NOISE_TICK_US 500
@@ -279,21 +278,5 @@ int radio_sample(const uint8_t *channels, size_t n, int8_t *dbm, bool fast)
 	}
 	/* ESB sets up its own ramp-up only at init. */
 	NRF_RADIO->MODECNF0 = modecnf0;
-	return receiver_on();
-}
-
-int radio_survey(struct chan_survey *s)
-{
-	int err = receiver_off();
-
-	if (err) {
-		return err;
-	}
-	for (int round = 0; round < CHAN_SAMPLES; round++) {
-		for (int i = 0; i < CHAN_COUNT; i++) {
-			s->dbm[i][round] = sample_dbm(CHAN_FIRST + i);
-		}
-		k_msleep(SURVEY_ROUND_GAP_MS);
-	}
 	return receiver_on();
 }

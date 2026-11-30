@@ -120,8 +120,6 @@ bool link_force_channels(struct link *l, const uint8_t *channels);
 /* NULL while pairing surveys. */
 const uint8_t *link_forced_channels(const struct link *l);
 void link_tick(struct link *l, uint32_t now_ms, struct link_out *out);
-/* The receiver was off until now_ms, so silence before it is not a sign of a lost link. */
-void link_radio_resumed(struct link *l, uint32_t now_ms);
 /* The replies queued on the radio were dropped, so the next packet takes a status. */
 void link_replies_dropped(struct link *l, uint32_t now_ms);
 void link_set_host_leds(struct link *l, uint8_t leds);

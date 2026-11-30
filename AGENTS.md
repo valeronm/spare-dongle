@@ -6,9 +6,9 @@
   `src/protocol.*`, `src/pairwin.*`, `src/unifying.*`, `src/unifying_pairing.*`, `src/chanwatch.*`,
   `src/hidmap.*`, `src/hidkeys.*`, `src/hidpp.*`, `src/btpolicy.*`, `src/btpair.*`,
   `src/receiver.*`, `src/btlist.*`, `src/rcvtable.*`, `src/btseen.*`, `src/bootinfo.*`,
-  `src/blink.*`, `src/radiogap.*`, `src/chanmove.h` and `src/device.h` include only the C standard
-  library, each other and the header `ffi` generates. Their tests build them with the host
-  compiler, where no Zephyr, nrfx or ESB header exists.
+  `src/blink.*`, `src/radiogap.*`, `src/survey.*`, `src/chanmove.h` and `src/device.h` include
+  only the C standard library, each other and the header `ffi` generates. Their tests build them
+  with the host compiler, where no Zephyr, nrfx or ESB header exists.
 - Radio, USB, flash and the clock reach those modules only through `src/core.c`,
   `src/nuphy_main.c`, `src/unifying_main.c`, `src/bluetooth_main.c`, `src/main.c`, `src/diag.c`
   and `src/store.c`.

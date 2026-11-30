@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "chanpick.h"
 #include "noise.h"
 
 #define RADIO_MAX_PAYLOAD 32
@@ -54,9 +53,5 @@ uint32_t radio_replies_taken(void);
  * the current channel again; changing channel drops any queued replies. Fast ramp-up shortens the
  * time off, and its readings come out about 0.5 dB higher. */
 int radio_sample(const uint8_t *channels, size_t n, int8_t *dbm, bool fast);
-
-/* Blocks for about 1.5 s with the receiver off, and returns with it listening on the current
- * channel again. */
-int radio_survey(struct chan_survey *s);
 
 #endif

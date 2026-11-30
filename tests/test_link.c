@@ -437,6 +437,20 @@ static void test_a_request_10_s_after_a_survey_surveys_again(void)
 	CHECK(out.start_survey);
 }
 
+static void test_an_offer_after_a_survey_waits_a_second_for_the_keyboard(void)
+{
+	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+
+	init_open(NULL);
+	deliver(&request, 0, 450);
+	CHECK(out.start_survey);
+	survey(surveyed, 2000);
+	tick(2999);
+	CHECK(!out.pairing_expired);
+	tick(3000);
+	CHECK(out.pairing_expired);
+}
+
 static void test_failed_survey_returns_to_idle(void)
 {
 	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
@@ -556,17 +570,6 @@ static void test_pipe0_traffic_does_not_keep_a_connected_link(void)
 	message(NUPHY_KEEPALIVE, 1, 10);
 	deliver(&request, 0, 900);
 	tick(1010);
-	CHECK(out.lost);
-}
-
-static void test_a_radio_pause_restarts_the_silence_timer(void)
-{
-	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
-	link_radio_resumed(&l, 1600);
-	tick(2599);
-	CHECK(!out.lost);
-	tick(2600);
 	CHECK(out.lost);
 }
 
@@ -827,15 +830,6 @@ static void test_a_250_ms_silence_while_connected_is_a_gap(void)
 	message(NUPHY_KEEPALIVE, 1, 509);
 	CHECK_EQ(out.gap_ms, 250);
 	CHECK_EQ(out.gap_channel, 26);
-}
-
-static void test_a_radio_pause_is_not_a_gap(void)
-{
-	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
-	link_radio_resumed(&l, 1600);
-	message(NUPHY_KEEPALIVE, 1, 1610);
-	CHECK_EQ(out.gap_ms, 0);
 }
 
 static void test_the_packet_that_brings_the_link_up_is_not_a_gap(void)
@@ -1185,6 +1179,7 @@ int main(void)
 	RUN(test_an_unconfirmed_pairing_keeps_the_paired_keyboard);
 	RUN(test_a_request_soon_after_a_survey_reuses_its_channels);
 	RUN(test_a_request_10_s_after_a_survey_surveys_again);
+	RUN(test_an_offer_after_a_survey_waits_a_second_for_the_keyboard);
 	RUN(test_failed_survey_returns_to_idle);
 	RUN(test_rebooted_dongle_connects_on_home_and_sends_status_every_100_ms);
 	RUN(test_a_status_dropped_from_the_radio_goes_out_on_the_next_packet);
@@ -1197,7 +1192,6 @@ int main(void)
 	RUN(test_the_link_is_connected_while_it_moves_home);
 	RUN(test_invalid_message_does_not_keep_the_link);
 	RUN(test_pipe0_traffic_does_not_keep_a_connected_link);
-	RUN(test_a_radio_pause_restarts_the_silence_timer);
 	RUN(test_traffic_after_a_loss_reports_the_link_up);
 	RUN(test_a_confirmed_pairing_does_not_report_the_link_up);
 	RUN(test_a_keyboard_heard_on_the_pairing_channel_is_moved_home);
@@ -1205,7 +1199,6 @@ int main(void)
 	RUN(test_a_never_paired_dongle_drops_a_keyboard_that_has_its_id);
 	RUN(test_a_paired_dongle_takes_its_keyboard);
 	RUN(test_a_250_ms_silence_while_connected_is_a_gap);
-	RUN(test_a_radio_pause_is_not_a_gap);
 	RUN(test_the_packet_that_brings_the_link_up_is_not_a_gap);
 	RUN(test_the_first_packet_after_a_pairing_confirm_is_not_a_gap);
 	RUN(test_a_gap_ended_by_the_move_home_is_on_the_pairing_channel);

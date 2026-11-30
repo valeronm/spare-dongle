@@ -2,8 +2,8 @@
 
 `spare-dongle` reads and controls a running dongle over its vendor HID interface while the keyboard
 types, and flashes its firmware. `spare-dongle --help` lists the commands and each one's options;
-`--serial` picks a board when more than one is plugged in. `noise`, `reboot`, `bootloader`, `flash`,
-`clear`, `reset` and `forget` ask first, and `--yes` skips the question.
+`--serial` picks a board when more than one is plugged in. `reboot`, `bootloader`, `flash`, `clear`,
+`reset` and `forget` ask first, and `--yes` skips the question.
 
 - [Live view](#live-view)
 - [Reading the dongle](#reading-the-dongle)
@@ -35,8 +35,8 @@ restart the dongle into its firmware or its bootloader, and clear the history.
 - `moves`: the noise on each of the keyboard's channels, which decides the dongle's next move.
 
 The history lives in the dongle's RAM, so it covers only the time since the dongle was last plugged
-in, reset or switched to the other protocol. A noise map takes the same 1.5 s noise survey as NuPhy
-pairing and stops the keyboard meanwhile, because the radio cannot listen while it measures. Each
+in, reset or switched to the other protocol. A noise map takes the same noise survey as NuPhy
+pairing, whose readings fit between the keyboard's packets, so typing goes on meanwhile. Each
 minute of history also records the noise on the home channel, the one the dongle listens on, and
 each gap or loss event records the noise on the link's channel. Both are read between keyboard
 packets. A NuPhy keyboard's home channel is the first of its three. In Unifying mode the minute's

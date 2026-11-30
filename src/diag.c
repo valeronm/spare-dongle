@@ -13,7 +13,7 @@ struct diag_part {
 
 BUILD_ASSERT(DIAG_PART_SLOTS * DIAG_CHUNK >= DIAG_PAYLOAD_MAX);
 
-K_MSGQ_DEFINE(diag_requests, sizeof(struct diag_request), 4, 4);
+K_MSGQ_DEFINE(diag_requests, sizeof(struct diag_request), DIAG_REQUEST_SLOTS, 4);
 K_MSGQ_DEFINE(diag_parts, sizeof(struct diag_part), DIAG_PART_SLOTS, 4);
 
 void diag_on_request(const uint8_t *buf, size_t len)

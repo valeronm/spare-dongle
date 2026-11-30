@@ -9,7 +9,7 @@
 #define SUSPEND_COPIES 5
 /* A connected keyboard sends about every 40 ms, even with no key change. */
 #define GAP_MS 250
-/* The keyboard repeats a pair request that goes unanswered while a survey has the receiver off. */
+/* The keyboard repeats a pair request that goes unanswered while a survey runs. */
 #define OFFER_REUSE_MS 10000
 
 bool link_connected(const struct link *l)
@@ -258,7 +258,8 @@ void link_on_survey(struct link *l, const uint8_t channels[LINK_OWN_CHANNELS], u
 	memcpy(l->next_offer, channels, sizeof(l->next_offer));
 	l->next_offer_kind = OFFER_SURVEYED;
 	l->surveyed_ms = now_ms;
-	/* The survey sweeps the radio across channels with the receiver off. */
+	/* A keyboard can go unheard through a whole survey, so its second to answer runs from the
+	 * offer. */
 	l->last_rx_ms = now_ms;
 	set_channel(l, l->channel, out);
 	offer(l, out);
@@ -306,11 +307,6 @@ void link_tick(struct link *l, uint32_t now_ms, struct link_out *out)
 		break;
 	}
 	out->window_closed |= pairwin_ran_out(&l->window, now_ms);
-}
-
-void link_radio_resumed(struct link *l, uint32_t now_ms)
-{
-	l->last_rx_ms = now_ms;
 }
 
 void link_replies_dropped(struct link *l, uint32_t now_ms)

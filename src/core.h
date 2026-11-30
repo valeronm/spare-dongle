@@ -27,9 +27,8 @@ struct core_loop {
 	/* Takes the noise read since the last call and returns whether it counts toward the
 	 * minute; *home is the home channel it was read on, or CHANMOVE_NO_HOME. */
 	bool (*take_noise)(struct noise_tally *t, int *home);
-	/* ESB-only: runs after each survey, which keeps the receiver off and releases the host's
-	 * keys. */
-	void (*radio_resumed)(void);
+	/* Optional: takes the survey core_survey_start began, or NULL when the radio failed. */
+	void (*surveyed)(const struct chan_survey *s);
 	/* At most DEVICE_SLOTS. */
 	uint8_t slot_count;
 	/* Fills the kind, stored, ready and standby of each of the slot_count slots. */
@@ -41,8 +40,8 @@ struct core_loop {
 	/* ESB-only: points *channels at the channels a noise move may go to and returns how many;
 	 * a change in them drops the noise heard so far. */
 	size_t (*candidates)(const uint8_t **channels);
-	/* ESB-only: runs after each channel change, change of pipes, scan round or survey, which
-	 * drops the replies queued on the radio. */
+	/* ESB-only: runs after each channel change, change of pipes, scan round or survey piece,
+	 * which drops the replies queued on the radio. */
 	void (*replies_dropped)(void);
 	/* ESB-only: moves the protocol state for a requested or noise move; *from is the channel
 	 * before it. */
@@ -131,9 +130,8 @@ int core_set_channel(uint8_t channel);
 /* Takes the pending noise readings, which a change of pipes drops, and reports the dropped
  * replies to the loop. */
 int core_listen(uint8_t pipes);
-/* Takes the pending noise readings, which a survey drops, and releases the host's keys. Blocks for
- * about 1.5 s with the receiver off; returns NULL when the radio failed or there is no ESB radio. */
-const struct chan_survey *core_survey(void);
+/* ESB-only: starts a noise survey whose result goes to loop.surveyed, or joins the one running. */
+void core_survey_start(void);
 /* Sets the fields every protocol reports and the slot table, marks the slot's signal and last
  * packet as absent and zeroes the rest; loop.fill_status adds the protocol's own. slot must be
  * below loop.slot_count. */

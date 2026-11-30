@@ -5,7 +5,7 @@ use crate::device::tests::{Fake, error_part, parts};
 use crate::format::{ChannelRole, pairing_open, uptime};
 use crate::protocol::REPORT_LEN;
 use crate::protocol::tests::{
-    FIXTURE_LINK, awaited, clicked, clicked_entered, mouse_status, nuphy, status_of,
+    FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, mouse_status, nuphy, status_of,
     status_running, unpaired,
 };
 use crate::protocol::{
@@ -1134,10 +1134,21 @@ fn any_other_key_cancels_the_protocol_choice() {
 fn every_mode_offers_pairing_and_noise() {
     let mut app = app_with(status_of(Protocol::Unifying));
     assert!(matches!(session(&mut app).key('a'), Some(Key::Pair)));
-    assert!(matches!(
-        session(&mut app).key('n'),
-        Some(Key::Ask(Prompt::Noise))
-    ));
+    assert!(matches!(session(&mut app).key('n'), Some(Key::Noise)));
+}
+
+#[test]
+fn the_noise_key_measures_without_asking() {
+    let mut app = app_on(
+        Device::new(
+            Fake::new(|req| parts(req[0], req[1], &fixture("noise.hex"))),
+            0,
+        ),
+        status_of(Protocol::Unifying),
+    );
+    press(&mut app, 'n');
+    assert!(session(&mut app).overlay.is_none());
+    assert!(matches!(session(&mut app).pane, Pane::Noise(_)));
 }
 
 #[test]

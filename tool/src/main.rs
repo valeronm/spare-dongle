@@ -69,7 +69,11 @@ enum Cmd {
         count: u32,
     },
     /// Measure the radio noise on every channel
-    Noise(Confirm),
+    Noise {
+        /// Accepted and ignored, for scripts that pass it.
+        #[arg(long = "yes", hide = true)]
+        _yes: bool,
+    },
     /// The noise on the keyboard's channels that the dongle decides its moves from
     Moves,
     /// Set the three channels every pairing offers, or `auto` to pick them by survey
@@ -136,9 +140,9 @@ fn main() -> Result<()> {
             let (mut dev, s) = device::open(serial)?;
             cli::events(&mut dev, &s, count)
         }
-        Cmd::Noise(c) => {
+        Cmd::Noise { .. } => {
             let (mut dev, s) = device::open(serial)?;
-            cli::noise(&mut dev, &s, c.yes)
+            cli::noise(&mut dev, &s)
         }
         Cmd::Moves => {
             let (mut dev, s) = device::open(serial)?;

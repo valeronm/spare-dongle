@@ -10,9 +10,6 @@ use crate::protocol::{
     VersionMismatch, Watch, Wheel, bucket_floor,
 };
 
-pub const NOISE_QUESTION: &str =
-    "The keyboard stops for about 1.5 s while the noise is measured. Measure?";
-
 pub fn action_question(action: Action) -> &'static str {
     match action {
         Action::Reboot => "Reboot the dongle?",

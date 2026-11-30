@@ -286,11 +286,6 @@ static enum chanmove_result move_on_request(uint8_t channel, uint8_t *from)
 	return unifying_session_move(&session, channel, (uint64_t)k_uptime_get());
 }
 
-static void radio_resumed(void)
-{
-	unifying_session_radio_resumed(&session, (uint64_t)k_uptime_get());
-}
-
 static bool pairing(void)
 {
 	return unifying_pairing_active(&session.pairing, (uint64_t)k_uptime_get());
@@ -408,7 +403,6 @@ static void serve_diag(const struct diag_request *req, uint64_t now)
 static const struct core_loop loop = {
 	.home = home,
 	.take_noise = core_take_radio_noise,
-	.radio_resumed = radio_resumed,
 	.slot_count = 1,
 	.slots = slots,
 	.fill_status = fill_status,

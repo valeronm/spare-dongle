@@ -141,7 +141,6 @@ struct unifying_session {
 	bool silent;
 	uint64_t silent_since_ms;
 	bool connect_in_silence;
-	uint64_t deaf_until_ms;
 	/* After a move, silence detection and the release of held keys wait until this time or
 	 * until the keyboard is heard. */
 	uint64_t search_until_ms;
@@ -248,9 +247,6 @@ void unifying_session_replies_dropped(struct unifying_session *s);
 
 /* False when every place is stored. */
 bool unifying_session_open_pairing(struct unifying_session *s, uint64_t now_ms);
-
-/* The receiver was off until now_ms, so silence before it is not the keyboard's. */
-void unifying_session_radio_resumed(struct unifying_session *s, uint64_t now_ms);
 
 bool unifying_session_connected(const struct unifying_session *s, uint64_t now_ms);
 

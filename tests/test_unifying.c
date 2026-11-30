@@ -2501,23 +2501,6 @@ static void test_releasing_a_brightness_key_leaves_a_held_media_key_down(void)
 	CHECK_EQ(out.report[0].usage, 0);
 }
 
-static void test_a_media_key_held_through_a_noise_survey_is_not_revived(void)
-{
-	struct unifying_session s;
-	struct unifying_frame_out out;
-	uint8_t f[UNIFYING_FRAME_MAX];
-
-	session_diverted(&s);
-	session_feed(&s, media_volume_up, sizeof(media_volume_up), 100, &out);
-	unifying_session_radio_resumed(&s, 1600);
-	hidpp(f, 0x08, 0x00, 0x00, 0xc7, 0x00);
-	session_feed(&s, f, sizeof(f), 1700, &out);
-	hidpp(f, 0x08, 0x00, 0x00, 0x00, 0x00);
-	session_feed(&s, f, sizeof(f), 1710, &out);
-	CHECK_EQ(out.reports, 1);
-	CHECK_EQ(out.report[0].usage, 0);
-}
-
 static void test_a_held_brightness_key_is_released_by_the_silence(void)
 {
 	struct unifying_session s;
@@ -2901,22 +2884,6 @@ static void test_an_unpaired_session_never_goes_silent(void)
 	CHECK(!tick.went_silent);
 }
 
-static void test_a_radio_pause_postpones_the_silence(void)
-{
-	struct unifying_session s;
-	struct unifying_frame_out out;
-	struct unifying_tick_out tick;
-
-	session_paired(&s);
-	hear(&s, 1000, &out);
-	unifying_session_radio_resumed(&s, 2500);
-	unifying_session_tick(&s, silence_after(&s, 2500) - 1, false, 0, 0, &tick);
-	CHECK(!tick.went_silent);
-	CHECK(unifying_session_connected(&s, silence_after(&s, 2500) - 1));
-	unifying_session_tick(&s, silence_after(&s, 2500), false, 0, 0, &tick);
-	CHECK(tick.went_silent);
-}
-
 static void test_a_keyboard_going_quiet_while_pairing_is_open_is_reported_silent(void)
 {
 	struct unifying_session s;
@@ -3119,32 +3086,6 @@ static void test_a_window_is_reported_closed_when_the_attempt_it_outlasted_expir
 	CHECK(tick.window_closed);
 	unifying_session_tick(&s, last + UNIFYING_PAIRING_TIMEOUT_MS + 2, false, 0, 0, &tick);
 	CHECK(!tick.window_closed);
-}
-
-static void test_a_radio_pause_during_a_silence_leaves_the_keyboard_silent(void)
-{
-	struct unifying_session s;
-	struct unifying_frame_out out;
-	struct unifying_tick_out tick;
-	uint64_t silent;
-
-	session_paired(&s);
-	hear(&s, 1000, &out);
-	silent = silence_after(&s, 1000);
-	unifying_session_tick(&s, silent, false, 0, 0, &tick);
-	unifying_session_radio_resumed(&s, silent + 500);
-	CHECK(unifying_has_device(&s.pairing) && !unifying_session_connected(&s, silent + 600));
-}
-
-static void test_a_status_read_before_the_radio_resumed_is_not_silent(void)
-{
-	struct unifying_session s;
-	struct unifying_frame_out out;
-
-	session_paired(&s);
-	hear(&s, 1000, &out);
-	unifying_session_radio_resumed(&s, 2000);
-	CHECK(unifying_session_connected(&s, 1990));
 }
 
 static void test_pairing_stays_open_when_the_keyboard_is_heard(void)
@@ -3876,7 +3817,6 @@ int main(void)
 	RUN(test_a_brightness_event_before_the_feature_is_found_types_nothing);
 	RUN(test_a_connect_frame_diverts_again_without_a_second_lookup);
 	RUN(test_no_divert_request_goes_out_during_a_pairing_attempt);
-	RUN(test_a_media_key_held_through_a_noise_survey_is_not_revived);
 	RUN(test_a_held_brightness_key_is_released_by_the_silence);
 	RUN(test_the_battery_is_read_once_after_the_divert);
 	RUN(test_battery_events_update_the_level_and_charging);
@@ -3905,7 +3845,6 @@ int main(void)
 	RUN(test_a_connect_frame_during_the_silence_makes_it_a_wake);
 	RUN(test_a_connect_frame_while_connected_is_a_reconnect_not_a_wake);
 	RUN(test_an_unpaired_session_never_goes_silent);
-	RUN(test_a_radio_pause_postpones_the_silence);
 	RUN(test_a_keyboard_going_quiet_while_pairing_is_open_is_reported_silent);
 	RUN(test_silence_after_a_pairing_counts_from_its_last_frame);
 	RUN(test_a_refused_keystroke_and_a_bad_checksum_are_invalid);
@@ -3915,8 +3854,6 @@ int main(void)
 	RUN(test_an_expired_attempt_reports_the_step_it_reached);
 	RUN(test_a_window_is_not_reported_closed_while_an_attempt_finishes);
 	RUN(test_a_window_is_reported_closed_when_the_attempt_it_outlasted_expires);
-	RUN(test_a_radio_pause_during_a_silence_leaves_the_keyboard_silent);
-	RUN(test_a_status_read_before_the_radio_resumed_is_not_silent);
 	RUN(test_pairing_stays_open_when_the_keyboard_is_heard);
 	RUN(test_a_session_with_no_keyboard_closes_pairing_after_30_s);
 	RUN(test_silence_after_pairing_another_keyboard_counts_from_its_last_frame);

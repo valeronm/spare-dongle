@@ -35,6 +35,7 @@ const POLL_EVERY: Duration = Duration::from_secs(1);
 #[derive(Clone)]
 enum Key {
     Ask(Prompt),
+    Noise,
     ChooseProtocol,
     Pair,
     Moves,
@@ -49,7 +50,7 @@ const PANEL_KEYS: [(char, DeviceKind, &str); 2] = [
 ];
 
 fn action_keys(protocol: Protocol) -> Vec<(char, &'static str, Key)> {
-    const NOISE: (char, &str, Key) = ('n', "noise", Key::Ask(Prompt::Noise));
+    const NOISE: (char, &str, Key) = ('n', "noise", Key::Noise);
     const MOVES: (char, &str, Key) = ('c', "channels", Key::Moves);
     const REBOOT: (char, &str, Key) = ('r', "reboot", Key::Ask(Prompt::Action(Action::Reboot)));
     const BOOTLOADER: (char, &str, Key) = (
@@ -391,6 +392,7 @@ impl<T: Transport> Session<T> {
             }
             KeyCode::Char(c) => match self.key(c) {
                 Some(Key::Ask(prompt)) => self.overlay = Some(Overlay::Confirming(prompt)),
+                Some(Key::Noise) => self.measure_noise(),
                 Some(Key::ChooseProtocol) => self.overlay = Some(Overlay::ChoosingProtocol),
                 Some(Key::Pair) => return self.pair(),
                 Some(Key::Moves) => self.show_moves(),
@@ -519,12 +521,18 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
+    fn measure_noise(&mut self) {
+        match self.device.noise() {
+            Ok(n) => {
+                self.pane = Pane::Noise(n);
+                self.message = "done".to_string();
+            }
+            Err(e) => self.fail(&e),
+        }
+    }
+
     fn answer(&mut self, prompt: Prompt) {
         let result = match prompt {
-            Prompt::Noise => self.device.noise().map(|n| {
-                self.pane = Pane::Noise(n);
-                "done".to_string()
-            }),
             Prompt::Action(c) => self.device.action(c).map(|()| "done".to_string()),
             Prompt::Forget(stored) => self
                 .device

@@ -298,7 +298,7 @@ static struct unifying_link *active_link(struct unifying_session *s)
 
 static bool quiet_too_long(const struct unifying_session *s, uint64_t now_ms)
 {
-	uint64_t since = s->heard_ms > s->deaf_until_ms ? s->heard_ms : s->deaf_until_ms;
+	uint64_t since = s->heard_ms;
 
 	if (s->search_until_ms > since) {
 		since = s->search_until_ms;
@@ -612,17 +612,6 @@ void unifying_session_replies_dropped(struct unifying_session *s)
 bool unifying_session_connected(const struct unifying_session *s, uint64_t now_ms)
 {
 	return unifying_has_device(&s->pairing) && s->heard && !quiet_too_long(s, now_ms);
-}
-
-void unifying_session_radio_resumed(struct unifying_session *s, uint64_t now_ms)
-{
-	/* The survey released the host's keys, and a release the keyboard sent meanwhile is lost. */
-	if (unifying_has_device(&s->pairing)) {
-		forget_held(active_link(s));
-	}
-	if (!s->silent) {
-		s->deaf_until_ms = now_ms;
-	}
 }
 
 int unifying_session_home(const struct unifying_session *s)

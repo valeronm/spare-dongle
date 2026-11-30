@@ -13,9 +13,11 @@ use crate::protocol::{ErrorText as _, ProtocolInfo as _};
 pub const VID: u16 = 0x2fe3;
 pub const PID: u16 = 0x4e44;
 pub const USAGE_PAGE: u16 = 0xff00;
-/// Longer than the dongle's longest main-loop block, a 1.5 s radio survey.
+/// Longer than the dongle's longest main-loop block.
 pub const TIMEOUT: Duration = Duration::from_millis(2500);
-pub const NOISE_TIMEOUT: Duration = Duration::from_secs(4);
+/// The dongle reads a noise map in pieces between a device's packets, each let through at most
+/// 50 ms after it was wanted.
+pub const NOISE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A Bluetooth dongle replies once the bond's delete is in flash, which can wait behind a link's
 /// radio events.
 pub const FORGET_TIMEOUT: Duration = Duration::from_secs(10);

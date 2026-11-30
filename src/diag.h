@@ -13,6 +13,8 @@ enum diag_after {
 	DIAG_AFTER_RESET,
 };
 
+#define DIAG_REQUEST_SLOTS 4
+
 /* A request arriving while the queue is full is dropped. */
 void diag_on_request(const uint8_t *buf, size_t len);
 bool diag_take_request(struct diag_request *out);

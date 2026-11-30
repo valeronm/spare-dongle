@@ -67,7 +67,7 @@ implement it.
 | | NuPhy dongle | SpareDongle |  |
 |---|---|---|---|
 | Valid reports dropped | some | none | 🟢 |
-| Channel choice | one noise sample per channel, at every power-up | a 1.5 s noise survey, at pairing | 🟢 |
+| Channel choice | one noise sample per channel, at every power-up | a survey of 32 noise samples per channel, at pairing | 🟢 |
 | Channel after pairing | hops whenever the keyboard goes quiet | moves only to a quieter channel | 🟢 |
 
 The official dongle drops every packet but the last when several arrive at once, a keyboard report

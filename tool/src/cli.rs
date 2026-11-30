@@ -10,10 +10,10 @@ use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 use crate::board::{self, State};
 use crate::device::{self, Device, Refused, Transport};
 use crate::format::{
-    LinkHealth, NOISE_QUESTION, action_question, battery, bootloader_and_softdevice,
-    channel_description, describe_event, device_security, flash_question, flashed, hex, joined,
-    last_packet, latency, link_health, name_parts, noise_level, paired, pairing_offer, reset_by,
-    state_name, status_label, unifying_kind, uptime, usb_state, version, wall_clock,
+    LinkHealth, action_question, battery, bootloader_and_softdevice, channel_description,
+    describe_event, device_security, flash_question, flashed, hex, joined, last_packet, latency,
+    link_health, name_parts, noise_level, paired, pairing_offer, reset_by, state_name,
+    status_label, unifying_kind, uptime, usb_state, version, wall_clock,
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
@@ -609,10 +609,7 @@ pub fn confirm(question: &str, yes: bool) -> Result<bool> {
     Ok(matches!(line.trim(), "y" | "Y" | "yes"))
 }
 
-pub fn noise<T: Transport>(dev: &mut Device<T>, s: &Status, yes: bool) -> Result<()> {
-    if !confirm(NOISE_QUESTION, yes)? {
-        return Ok(());
-    }
+pub fn noise<T: Transport>(dev: &mut Device<T>, s: &Status) -> Result<()> {
     for line in noise_lines(&dev.noise()?, s) {
         println!("{line}");
     }

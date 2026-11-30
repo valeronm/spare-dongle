@@ -9,14 +9,12 @@ use ratatui::{
 
 use super::draw::{BOLD, padded};
 use crate::format::{
-    NOISE_QUESTION, action_question, bootloader_and_softdevice, forget_question, reset_by,
-    switch_question, version,
+    action_question, bootloader_and_softdevice, forget_question, reset_by, switch_question, version,
 };
 use crate::protocol::{Action, Protocol, ProtocolInfo as _, Status, StoredDevice};
 
 #[derive(Clone)]
 pub(super) enum Prompt {
-    Noise,
     Action(Action),
     Switch(Protocol),
     Forget(StoredDevice),
@@ -25,7 +23,6 @@ pub(super) enum Prompt {
 impl Prompt {
     pub(super) fn question(&self, running: Protocol) -> String {
         match self {
-            Prompt::Noise => NOISE_QUESTION.to_string(),
             Prompt::Action(action) => action_question(*action).to_string(),
             Prompt::Switch(to) => switch_question(*to),
             Prompt::Forget(device) => forget_question(device, running),
