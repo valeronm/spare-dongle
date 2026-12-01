@@ -1,0 +1,38 @@
+Give a report's value handle to the application
+
+The application writes an output report by its handle itself, so that ATT
+holds no pointer into a report a disconnect frees.
+
+diff --git a/include/bluetooth/services/hogp.h b/include/bluetooth/services/hogp.h
+index fb25540..bf501ab 100644
+--- a/include/bluetooth/services/hogp.h
++++ b/include/bluetooth/services/hogp.h
+@@ -831,6 +831,15 @@ enum bt_hids_report_type bt_hogp_rep_type(const struct bt_hogp_rep_info *rep);
+  */
+ size_t bt_hogp_rep_size(const struct bt_hogp_rep_info *rep);
+ 
++/**
++ * @brief Get the report's value handle.
++ *
++ * @param rep Report object.
++ *
++ * @return The handle of the report's value characteristic.
++ */
++uint16_t bt_hogp_rep_value_handle(const struct bt_hogp_rep_info *rep);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/subsys/bluetooth/services/hogp.c b/subsys/bluetooth/services/hogp.c
+index 0ac573e..2a26932 100644
+--- a/subsys/bluetooth/services/hogp.c
++++ b/subsys/bluetooth/services/hogp.c
+@@ -1905,3 +1905,8 @@ size_t bt_hogp_rep_size(const struct bt_hogp_rep_info *rep)
+ {
+ 	return rep->size;
+ }
++
++uint16_t bt_hogp_rep_value_handle(const struct bt_hogp_rep_info *rep)
++{
++	return rep->handlers.val;
++}

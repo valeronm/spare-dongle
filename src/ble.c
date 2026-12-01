@@ -23,6 +23,8 @@ K_MSGQ_DEFINE(ble_events, sizeof(struct ble_event), 17, 4);
 K_SEM_DEFINE(ble_woken, 0, 1);
 
 #define UUID_LOGITECH 0xfd72
+/* A keyboard has a LED report and a Logitech device a HID++ one; a few more are spare. */
+#define BLE_OUTPUTS_MAX 4
 
 BUILD_ASSERT(CONFIG_BT_MAX_CONN == DEVICE_SLOTS);
 BUILD_ASSERT(CONFIG_BT_MAX_PAIRED == BTPOLICY_STORED_MAX);
@@ -51,6 +53,22 @@ struct link {
 	bool passkey_used;
 	/* The device took the Bolt mode write on this connection. */
 	bool bolt_mode;
+	/* Handles copied at discovery: a disconnect frees the library's reports. */
+	struct {
+		uint8_t id;
+		uint16_t handle;
+	} outputs[BLE_OUTPUTS_MAX];
+	uint8_t output_count;
+	struct {
+		bool due;
+		uint16_t handle;
+		uint8_t data[HIDPP_LONG_LEN];
+	} hidpp_out;
+	struct {
+		bool due;
+		uint16_t handle;
+		uint8_t value;
+	} led_out;
 };
 
 static struct link links[DEVICE_SLOTS];
@@ -199,12 +217,32 @@ static void on_map_part(struct bt_hogp *h, uint8_t err, const uint8_t *data, siz
 	}
 }
 
+static void copy_outputs(struct link *l)
+{
+	const struct bt_hogp_rep_info *rep = NULL;
+	uint8_t n = 0;
+
+	while (n < BLE_OUTPUTS_MAX && (rep = bt_hogp_rep_next(&l->hogp, rep)) != NULL) {
+		if (bt_hogp_rep_type(rep) == BT_HIDS_REPORT_TYPE_OUTPUT) {
+			l->outputs[n].id = bt_hogp_rep_id(rep);
+			l->outputs[n].handle = bt_hogp_rep_value_handle(rep);
+			n++;
+		}
+	}
+	k_sched_lock();
+	l->output_count = n;
+	k_sched_unlock();
+}
+
 static void on_hogp_ready(struct bt_hogp *h)
 {
-	int err = bt_hogp_map_read(h, on_map_part, 0, K_NO_WAIT);
+	struct link *l = CONTAINER_OF(h, struct link, hogp);
+	int err;
 
+	copy_outputs(l);
+	err = bt_hogp_map_read(h, on_map_part, 0, K_NO_WAIT);
 	if (err) {
-		fail(CONTAINER_OF(h, struct link, hogp), BLE_STAGE_MAP, err);
+		fail(l, BLE_STAGE_MAP, err);
 	}
 }
 
@@ -447,6 +485,9 @@ static void connection_ended(struct link *l, uint8_t reason)
 	k_sched_lock();
 	conn = l->conn;
 	l->conn = NULL;
+	l->output_count = 0;
+	l->hidpp_out.due = false;
+	l->led_out.due = false;
 	k_sched_unlock();
 	bt_conn_unref(conn);
 	emit(l, (struct ble_event){.type = BLE_DISCONNECTED, .reason = reason});
@@ -1079,28 +1120,146 @@ void ble_power_off(uint8_t slot)
 	disconnect(slot, BT_HCI_ERR_REMOTE_POWER_OFF);
 }
 
-static void on_written(struct bt_hogp *h, struct bt_hogp_rep_info *rep, uint8_t err)
+static uint16_t output_handle(const struct link *l, uint8_t id)
 {
-	ARG_UNUSED(h);
-	ARG_UNUSED(rep);
-	ARG_UNUSED(err);
+	for (uint8_t i = 0; i < l->output_count; i++) {
+		if (l->outputs[i].id == id) {
+			return l->outputs[i].handle;
+		}
+	}
+	return 0;
 }
 
-int ble_write_report(uint8_t slot, uint8_t report_id, const uint8_t *data, uint8_t len)
+static int write_one(struct link *l, uint16_t handle, const uint8_t *data, uint8_t len)
 {
-	struct bt_hogp *hogp = &links[slot].hogp;
-	struct bt_hogp_rep_info *rep;
-	int err = -ENOTCONN;
+	struct bt_conn *conn = link_conn(l);
+	int err;
 
-	/* A disconnect frees the reports from a thread that preempts this one. The lock lapses if
-	 * the write waits for an ATT buffer, and the library then still touches the report. */
+	if (!conn) {
+		return -ENOTCONN;
+	}
+	err = bt_gatt_write_without_response(conn, handle, data, len, false);
+	bt_conn_unref(conn);
+	return err;
+}
+
+/* Runs on the system workqueue, where ATT allocates a write's buffer without waiting and a full
+ * pool returns -ENOMEM. */
+static void write_due(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(writes, write_due);
+
+static void write_due(struct k_work *work)
+{
+	bool again = false;
+
+	ARG_UNUSED(work);
+	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+		struct link *l = &links[s];
+		uint8_t data[HIDPP_LONG_LEN];
+		uint8_t led;
+		bool hidpp_due;
+		bool led_due;
+		uint16_t hidpp_handle;
+		uint16_t led_handle;
+		int err;
+
+		k_sched_lock();
+		hidpp_due = l->hidpp_out.due;
+		memcpy(data, l->hidpp_out.data, sizeof(data));
+		led_due = l->led_out.due;
+		led = l->led_out.value;
+		hidpp_handle = l->hidpp_out.handle;
+		led_handle = l->led_out.handle;
+		k_sched_unlock();
+		if (led_due) {
+			err = write_one(l, led_handle, &led, sizeof(led));
+			if (err == -ENOMEM) {
+				again = true;
+			} else {
+				k_sched_lock();
+				l->led_out.due = l->led_out.value != led;
+				k_sched_unlock();
+				if (err) {
+					printk("bluetooth leds not sent to link %u: %d\n", s, err);
+				}
+			}
+		}
+		if (hidpp_due) {
+			err = write_one(l, hidpp_handle, data, sizeof(data));
+			if (err == -ENOMEM) {
+				again = true;
+				continue;
+			}
+			/* Before the slot is freed, so the loop takes the event before it can ask the
+			 * channel for the next request. */
+			emit(l, (struct ble_event){.type = BLE_WRITTEN});
+			k_sched_lock();
+			l->hidpp_out.due = false;
+			k_sched_unlock();
+		}
+	}
+	if (again) {
+		k_work_schedule(&writes, K_MSEC(1));
+	}
+}
+
+bool ble_hidpp_free(uint8_t slot)
+{
+	bool free;
+
 	k_sched_lock();
-	if (bt_hogp_ready_check(hogp)) {
-		rep = bt_hogp_rep_find(hogp, BT_HIDS_REPORT_TYPE_OUTPUT, report_id);
-		/* The library refuses a write without a completion callback. */
-		err = rep ? bt_hogp_rep_write_wo_rsp(hogp, rep, data, len, on_written) : -ENOENT;
+	free = !links[slot].hidpp_out.due;
+	k_sched_unlock();
+	return free;
+}
+
+int ble_send_hidpp(uint8_t slot, const uint8_t data[HIDPP_LONG_LEN])
+{
+	struct link *l = &links[slot];
+	uint16_t handle;
+	int err = 0;
+
+	k_sched_lock();
+	handle = output_handle(l, HIDPP_LONG_REPORT_ID);
+	if (!l->conn) {
+		err = -ENOTCONN;
+	} else if (handle == 0) {
+		err = -ENOENT;
+	} else if (l->hidpp_out.due) {
+		err = -EBUSY;
+	} else {
+		l->hidpp_out.handle = handle;
+		memcpy(l->hidpp_out.data, data, HIDPP_LONG_LEN);
+		l->hidpp_out.due = true;
 	}
 	k_sched_unlock();
+	if (err == 0) {
+		k_work_schedule(&writes, K_NO_WAIT);
+	}
+	return err;
+}
+
+int ble_send_leds(uint8_t slot, uint8_t report_id, uint8_t leds)
+{
+	struct link *l = &links[slot];
+	uint16_t handle;
+	int err = 0;
+
+	k_sched_lock();
+	handle = output_handle(l, report_id);
+	if (!l->conn) {
+		err = -ENOTCONN;
+	} else if (handle == 0) {
+		err = -ENOENT;
+	} else {
+		l->led_out.handle = handle;
+		l->led_out.value = leds;
+		l->led_out.due = true;
+	}
+	k_sched_unlock();
+	if (err == 0) {
+		k_work_schedule(&writes, K_NO_WAIT);
+	}
 	return err;
 }
 

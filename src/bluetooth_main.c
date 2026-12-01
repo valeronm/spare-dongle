@@ -336,7 +336,7 @@ static void send_leds(uint8_t leds)
 		    btpolicy_slot_kind(&policy, s) != DEVICE_KIND_KEYBOARD || !map->has_leds) {
 			continue;
 		}
-		err = ble_write_report(s, map->led_report_id, &leds, sizeof(leds));
+		err = ble_send_leds(s, map->led_report_id, leds);
 		if (err) {
 			printk("bluetooth leds not sent to link %u: %d\n", s, err);
 		}
@@ -694,6 +694,11 @@ static void on_event(const struct ble_event *ev)
 	case BLE_FORGOTTEN:
 		on_forgotten(ev);
 		break;
+	case BLE_WRITTEN:
+		if (btpolicy_is_ready(&policy, ev->slot)) {
+			hidchan_taken(&runs[ev->slot].chan, k_uptime_get_32());
+		}
+		break;
 	}
 }
 
@@ -824,13 +829,15 @@ static void run_hidpp(uint8_t slot, uint32_t now)
 		return;
 	}
 	hidpp_want_hires(x, usb_mouse_wheel_steps() != 1);
-	if (hidchan_next(ch, HIDPP_DEVICE_INDEX, now, HIDPP_RETRY_MS, &m)) {
+	if (ble_hidpp_free(slot) && hidchan_next(ch, HIDPP_DEVICE_INDEX, now, HIDPP_RETRY_MS, &m)) {
 		uint8_t data[HIDPP_LONG_LEN] = {0};
+		int err;
 
 		hidpp_msg_write(&m, data, sizeof(data));
-		/* A failed write counts as a try, so a report the device lacks ends the run; -EBUSY
-		 * sent nothing, and the channel gives the request again. */
-		if (ble_write_report(slot, HIDPP_LONG_REPORT_ID, data, sizeof(data)) != -EBUSY) {
+		err = ble_send_hidpp(slot, data);
+		/* A failed send counts as a try, so a report the device lacks ends the run; a queued
+		 * write is taken at BLE_WRITTEN. */
+		if (err != 0 && err != -EBUSY) {
 			hidchan_taken(ch, now);
 		}
 	}
