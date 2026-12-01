@@ -28,18 +28,19 @@ struct hidchan {
 	/* Given to the transport by hidchan_next and not yet taken or untaken. */
 	enum hidchan_client handed;
 	bool host_turn;
+	uint32_t retry_ms;
 };
 
 /* Clears the channel for a newly paired device; see hidpp_init. */
-void hidchan_init(struct hidchan *c, enum device_kind kind);
+void hidchan_init(struct hidchan *c, enum device_kind kind, uint32_t retry_ms);
+/* The time a request out is given before it is sent again or, for the host's, given up. */
+void hidchan_set_retry(struct hidchan *c, uint32_t retry_ms);
 /* Takes a request from the host; false while another of the host's waits to be sent or is out
- * within retry_ms. */
-bool hidchan_from_host(struct hidchan *c, const struct hidpp_msg *m, uint64_t now_ms,
-		       uint32_t retry_ms);
+ * within the retry time. */
+bool hidchan_from_host(struct hidchan *c, const struct hidpp_msg *m, uint64_t now_ms);
 /* Writes the request to send now and returns true; false while one is out or handed to the
  * transport. The transport answers each one it is given with hidchan_taken or hidchan_untaken. */
-bool hidchan_next(struct hidchan *c, uint8_t device, uint64_t now_ms, uint32_t retry_ms,
-		  struct hidpp_msg *out);
+bool hidchan_next(struct hidchan *c, uint8_t device, uint64_t now_ms, struct hidpp_msg *out);
 /* Records that the transport took the request hidchan_next last wrote. */
 void hidchan_taken(struct hidchan *c, uint64_t now_ms);
 /* The transport could not send the request hidchan_next last wrote, which is given again. */

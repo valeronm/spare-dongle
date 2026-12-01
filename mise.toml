@@ -44,12 +44,13 @@ run = [
 ]
 
 [tasks.lint]
-description = "Check the tool's formatting and lints, and the shell scripts"
+description = "Check the tool's formatting and lints, the scripts and the HID++ channel's boundary"
 run = [
 	"cargo fmt --all --check",
 	"cargo clippy --all-targets -- -D warnings",
 	"cargo clippy -p diagwire-ffi --profile ffi -- -D warnings",
 	"shellcheck tools/*.sh",
+	"tools/check-hidpp-transport.sh",
 ]
 
 [tasks.flash]

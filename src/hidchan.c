@@ -1,28 +1,33 @@
 #include "hidchan.h"
+#include "hidpp_transport.h"
 
 static uint8_t software_of(const struct hidpp_msg *m)
 {
 	return (m->feature == HIDPP_ERROR ? m->params[0] : m->function) & 0x0f;
 }
 
-void hidchan_init(struct hidchan *c, enum device_kind kind)
+void hidchan_init(struct hidchan *c, enum device_kind kind, uint32_t retry_ms)
 {
-	*c = (struct hidchan){0};
+	*c = (struct hidchan){.retry_ms = retry_ms};
 	hidpp_init(&c->run, kind);
 }
 
-/* The host times out on its own. */
-static void expire_host(struct hidchan *c, uint64_t now_ms, uint32_t retry_ms)
+void hidchan_set_retry(struct hidchan *c, uint32_t retry_ms)
 {
-	if (c->host_state == HIDCHAN_HOST_OUT && now_ms - c->host_out_ms >= retry_ms) {
+	c->retry_ms = retry_ms;
+}
+
+/* The host times out on its own. */
+static void expire_host(struct hidchan *c, uint64_t now_ms)
+{
+	if (c->host_state == HIDCHAN_HOST_OUT && now_ms - c->host_out_ms >= c->retry_ms) {
 		c->host_state = HIDCHAN_HOST_NONE;
 	}
 }
 
-bool hidchan_from_host(struct hidchan *c, const struct hidpp_msg *m, uint64_t now_ms,
-		       uint32_t retry_ms)
+bool hidchan_from_host(struct hidchan *c, const struct hidpp_msg *m, uint64_t now_ms)
 {
-	expire_host(c, now_ms, retry_ms);
+	expire_host(c, now_ms);
 	if (c->host_state != HIDCHAN_HOST_NONE) {
 		return false;
 	}
@@ -39,18 +44,17 @@ static bool give_host(struct hidchan *c, uint8_t device, struct hidpp_msg *out)
 	return true;
 }
 
-bool hidchan_next(struct hidchan *c, uint8_t device, uint64_t now_ms, uint32_t retry_ms,
-		  struct hidpp_msg *out)
+bool hidchan_next(struct hidchan *c, uint8_t device, uint64_t now_ms, struct hidpp_msg *out)
 {
-	expire_host(c, now_ms, retry_ms);
+	expire_host(c, now_ms);
 	if (c->handed != HIDCHAN_NONE || c->host_state == HIDCHAN_HOST_OUT ||
-	    hidpp_awaiting(&c->run, now_ms, retry_ms)) {
+	    hidpp_awaiting(&c->run, now_ms, c->retry_ms)) {
 		return false;
 	}
 	if (c->host_state == HIDCHAN_HOST_WAITING && c->host_turn) {
 		return give_host(c, device, out);
 	}
-	if (hidpp_request(&c->run, device, now_ms, retry_ms, out)) {
+	if (hidpp_request(&c->run, device, now_ms, c->retry_ms, out)) {
 		c->handed = HIDCHAN_RUN;
 		return true;
 	}

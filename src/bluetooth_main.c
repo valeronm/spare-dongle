@@ -200,7 +200,7 @@ static bool receiver_forward(uint8_t number, const uint8_t data[RECEIVER_DATA_LE
 		relay_to_host(number, &answer);
 		return true;
 	}
-	return hidchan_from_host(&runs[slot].chan, &request, k_uptime_get_32(), HIDPP_RETRY_MS);
+	return hidchan_from_host(&runs[slot].chan, &request, k_uptime_get_32());
 }
 
 static const struct core_loop loop = {
@@ -456,7 +456,7 @@ static void on_map_read(uint8_t slot)
 		const uint8_t *peer = btpolicy_peer(&policy, slot);
 
 		if (memcmp(runs[slot].addr, peer, BTPOLICY_ADDR_LEN) != 0) {
-			hidchan_init(&runs[slot].chan, kind);
+			hidchan_init(&runs[slot].chan, kind, HIDPP_RETRY_MS);
 			hidpp_want_ids(&runs[slot].chan.run);
 			memcpy(runs[slot].addr, peer, BTPOLICY_ADDR_LEN);
 		}
@@ -821,7 +821,7 @@ static void run_hidpp(uint8_t slot, uint32_t now)
 		return;
 	}
 	hidpp_want_hires(x, usb_mouse_wheel_steps() != 1);
-	if (hidchan_next(ch, HIDPP_DEVICE_INDEX, now, HIDPP_RETRY_MS, &m)) {
+	if (hidchan_next(ch, HIDPP_DEVICE_INDEX, now, &m)) {
 		uint8_t data[HIDPP_LONG_LEN] = {0};
 
 		hidpp_msg_write(&m, data, sizeof(data));

@@ -1,6 +1,6 @@
 #include <string.h>
 #include "test.h"
-#include "hidpp.h"
+#include "hidpp_transport.h"
 
 #define DEVICE 0xff
 #define UNIFIED_AT 0x06

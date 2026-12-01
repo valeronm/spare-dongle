@@ -1,5 +1,5 @@
 #include <string.h>
-#include "hidpp.h"
+#include "hidpp_transport.h"
 
 #define HIDPP_ROOT 0x00
 #define HIDPP_REPROG_CONTROLS 0x1b04

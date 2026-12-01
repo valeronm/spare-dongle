@@ -198,11 +198,11 @@ static size_t hidpp_frame(const struct hidpp_msg *m, uint8_t out[UNIFYING_FRAME_
 }
 
 static size_t hidpp_request_frame(struct hidchan *c, uint8_t device_index, uint64_t now_ms,
-				  uint32_t retry_ms, uint8_t out[UNIFYING_FRAME_MAX])
+				  uint8_t out[UNIFYING_FRAME_MAX])
 {
 	struct hidpp_msg m;
 
-	return hidchan_next(c, device_index, now_ms, retry_ms, &m) ? hidpp_frame(&m, out) : 0;
+	return hidchan_next(c, device_index, now_ms, &m) ? hidpp_frame(&m, out) : 0;
 }
 
 static bool hidpp_rx_frame(struct hidchan *c, struct unifying_link *l, struct device_battery *b,
@@ -310,6 +310,12 @@ static bool quiet_too_long(const struct unifying_session *s, uint64_t now_ms)
 	return now_ms - since >= 2 * (uint64_t)s->links[s->active].keepalive_ms;
 }
 
+/* An idle keyboard takes a request only with its next keep-alive frame. */
+static uint32_t link_retry_ms(const struct unifying_link *l)
+{
+	return 2U * l->keepalive_ms;
+}
+
 /* True when the old keyboard held keys. */
 static bool activate(struct unifying_session *s, uint8_t place)
 {
@@ -322,7 +328,7 @@ static bool activate(struct unifying_session *s, uint8_t place)
 	s->connect_in_silence = false;
 	s->search_until_ms = 0;
 	s->battery = DEVICE_BATTERY_UNKNOWN;
-	hidchan_init(&s->chan, DEVICE_KIND_KEYBOARD);
+	hidchan_init(&s->chan, DEVICE_KIND_KEYBOARD, link_retry_ms(active_link(s)));
 	hidpp_start(&s->chan.run);
 	unifying_led_resend(&s->led);
 	return held;
@@ -331,7 +337,8 @@ static bool activate(struct unifying_session *s, uint8_t place)
 void unifying_session_init(struct unifying_session *s, const struct unifying_receiver *r)
 {
 	memset(s, 0, sizeof(*s));
-	hidchan_init(&s->chan, DEVICE_KIND_KEYBOARD);
+	/* No keyboard is active yet. */
+	hidchan_init(&s->chan, DEVICE_KIND_KEYBOARD, 0);
 	s->receiver = *r;
 	s->active = UNIFYING_NO_PLACE;
 	s->battery = DEVICE_BATTERY_UNKNOWN;
@@ -566,9 +573,9 @@ void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool led
 	/* The ACK payloads of a pairing attempt share the queue. */
 	if (s->queue.frame == UNIFYING_QUEUED_NONE && !out->send_led &&
 	    unifying_has_device(&s->pairing) && !unifying_pairing_attempting(&s->pairing)) {
+		hidchan_set_retry(&s->chan, link_retry_ms(active_link(s)));
 		out->hidpp_len = hidpp_request_frame(&s->chan, unifying_place_octet(s->active),
-							 now_ms, 2U * active_link(s)->keepalive_ms,
-							 out->hidpp);
+							 now_ms, out->hidpp);
 	}
 	hidpp_take_event(&s->chan.run, &out->hidpp_event);
 	out->attempt_expired = unifying_pairing_expired(&s->pairing, now_ms);
