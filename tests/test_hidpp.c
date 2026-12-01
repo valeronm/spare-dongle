@@ -808,62 +808,6 @@ static void test_a_failed_capability_read_after_a_high_resolution_set_reports_on
 	check_wheel_event(&x, HISTORY_WHEEL_REFUSED, 0);
 }
 
-static void mouse_whose_capability_read_gave_up(struct hidpp *x, struct device_battery *b)
-{
-	struct hidpp_msg m;
-
-	mouse_past_no_battery(x, b);
-	request(x, 20);
-	reply(x, b, 0x00, 0x01, WHEEL_AT, 0x00, 0x00);
-	for (int i = 0; i < HIDPP_TRIES; i++) {
-		request(x, 30 + 1000 * i);
-	}
-	CHECK(!hidpp_request(x, DEVICE, 30 + 1000 * HIDPP_TRIES, 1000, &m));
-}
-
-static void test_a_notches_set_after_an_unanswered_capability_read_reads_nothing(void)
-{
-	struct hidpp x;
-	struct device_battery b;
-	struct hidpp_msg m;
-
-	mouse_whose_capability_read_gave_up(&x, &b);
-	heard(&x, WHEEL_AT, SOLAAR_SET, 0x00);
-	CHECK(!hidpp_request(&x, DEVICE, 5000, 1000, &m));
-	CHECK_EQ(hidpp_wheel_steps(&x), 1);
-}
-
-static void test_a_high_resolution_set_after_an_unanswered_capability_read_reads_it_once(void)
-{
-	struct hidpp x;
-	struct device_battery b;
-	struct hidpp_msg m;
-
-	mouse_whose_capability_read_gave_up(&x, &b);
-	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
-	m = request(&x, 5000);
-	CHECK_EQ(m.feature, WHEEL_AT);
-	CHECK_EQ(m.function, 0x01);
-	reply(&x, &b, WHEEL_AT, 0x01, 8, 0x00, 0x00);
-	CHECK_EQ(hidpp_wheel_steps(&x), 8);
-	CHECK(!hidpp_request(&x, DEVICE, 5010, 1000, &m));
-}
-
-static void test_a_capability_read_that_goes_unanswered_again_waits_for_the_next_set(void)
-{
-	struct hidpp x;
-	struct device_battery b;
-	struct hidpp_msg m;
-
-	mouse_whose_capability_read_gave_up(&x, &b);
-	heard(&x, WHEEL_AT, SOLAAR_SET, 0x02);
-	for (int i = 0; i < HIDPP_TRIES; i++) {
-		request(&x, 5000 + 1000 * i);
-	}
-	CHECK(!hidpp_request(&x, DEVICE, 5000 + 1000 * HIDPP_TRIES, 1000, &m));
-	CHECK(!hidpp_request(&x, DEVICE, 60000, 1000, &m));
-}
-
 #define CONTROLS_AT 0x08
 /* setCidReporting with Solaar's software ID. */
 #define SET_CID_REPORTING 0x3a
@@ -1112,9 +1056,6 @@ int main(void)
 	RUN(test_a_notches_set_before_the_multiplier_is_reported_at_once);
 	RUN(test_a_high_resolution_set_then_notches_before_the_multiplier_reports_notches_only);
 	RUN(test_a_failed_capability_read_after_a_high_resolution_set_reports_only_the_refusal);
-	RUN(test_a_high_resolution_set_after_an_unanswered_capability_read_reads_it_once);
-	RUN(test_a_notches_set_after_an_unanswered_capability_read_reads_nothing);
-	RUN(test_a_capability_read_that_goes_unanswered_again_waits_for_the_next_set);
 	RUN(test_wanted_ids_are_read_after_the_rest_of_the_run);
 	RUN(test_an_error_reading_the_ids_leaves_them_unknown_until_the_next_start);
 	RUN(test_a_run_that_did_not_ask_for_ids_sends_no_info_request);

@@ -8,8 +8,7 @@
 - A NuPhy dongle with no keyboard waits on the pairing channel only, so a keyboard pairs without
   waiting for the dongle to come back to that channel.
 - A Logitech mouse no longer scrolls at the wrong speed until it reconnects when the PC's wheel
-  setting changes while the mouse connects, or when Solaar switches its wheel to high resolution
-  before the dongle could learn the wheel's steps.
+  setting changes while the mouse connects.
 - A patched Solaar shows a Bluetooth device online as soon as it connects, without waiting for the
   dongle to finish reading the device.
 

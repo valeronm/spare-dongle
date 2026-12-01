@@ -120,15 +120,6 @@ static bool wanted(const struct hidpp *x, enum hidpp_step step)
 	}
 }
 
-static bool hidpp_rewind(struct hidpp *x, enum hidpp_step step)
-{
-	if ((x->step == HIDPP_IDLE || x->step > step) && wanted(x, step)) {
-		hidpp_step(x, step);
-		return true;
-	}
-	return false;
-}
-
 static void hidpp_advance(struct hidpp *x)
 {
 	enum hidpp_step next = x->step + 1;
@@ -453,11 +444,6 @@ static void follow_wheel_set(struct hidpp *x, const struct hidpp_msg *m)
 	}
 	x->wheel_set_by_other = true;
 	x->at_start = false;
-	/* A capability read that went unanswered is tried once more for each set to high resolution
-	 * heard, the only mode whose steps it gives. */
-	if (mode == HIDPP_WHEEL_HIRES && hidpp_rewind(x, HIDPP_READ_WHEEL)) {
-		return;
-	}
 	if (x->step == HIDPP_SET_WHEEL) {
 		hidpp_next(x);
 	}
@@ -506,7 +492,9 @@ void hidpp_want_hires(struct hidpp *x, bool on)
 		return;
 	}
 	x->hires_wanted = on;
-	hidpp_rewind(x, HIDPP_SET_WHEEL);
+	if ((x->step == HIDPP_IDLE || x->step > HIDPP_SET_WHEEL) && wanted(x, HIDPP_SET_WHEEL)) {
+		hidpp_step(x, HIDPP_SET_WHEEL);
+	}
 }
 
 uint8_t hidpp_wheel_steps(const struct hidpp *x)
