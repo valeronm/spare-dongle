@@ -8,6 +8,7 @@
 #include "chanpick.h"
 #include "chanwatch.h"
 #include "diagwire.h"
+#include "hidchan.h"
 #include "history.h"
 #include "protocol.h"
 #include "radio.h"
@@ -52,9 +53,11 @@ struct core_loop {
 	bool (*pairing)(void);
 	/* Optional: fills the devices the receiver lists. */
 	void (*receiver_view)(struct receiver_view *v);
-	/* Optional: sends the request to the device with this receiver number; false when the
-	 * device cannot be reached. */
-	bool (*receiver_forward)(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN]);
+	/* Optional: hands the request to the channel of the device with this receiver number;
+	 * refused when the device cannot be reached. */
+	enum hidchan_host_result (*receiver_forward)(uint8_t number,
+						     const struct hidpp_msg *request,
+						     struct hidpp_msg *reply);
 	/* Optional: ends the loop's wait so core_poll runs now. Called on the USB stack thread when
 	 * a receiver request arrives, possibly before the loop has started. */
 	void (*wake)(void);
@@ -122,6 +125,11 @@ void core_rssi(uint8_t slot, int8_t dbm);
 /* The time since the slot's last input, a report that changed what the host sees, as an event
  * records it. */
 uint16_t core_since_input_s(uint8_t slot);
+/* Sends a device's HID++ message to the host under its receiver number; a reply to the dongle's
+ * own request is kept back. */
+void core_hidpp_to_host(uint8_t number, const struct hidpp_msg *m);
+/* Sends the host the error for a request its device left unanswered. */
+void core_hidpp_unanswered(uint8_t number, const struct hidpp_msg *request);
 /* Logs USB suspend changes and closes the minutes that ended. */
 void core_poll(void);
 /* Takes the pending noise readings, which a channel change drops, and counts a change that

@@ -209,18 +209,19 @@ static bool hidpp_rx_frame(struct hidchan *c, struct unifying_link *l, struct de
 			   const struct unifying_frame *f, struct report *out)
 {
 	struct hidpp_msg m;
-	uint16_t usage;
+	struct hidchan_rx rx;
 
 	if (!is_hidpp(f)) {
 		return false;
 	}
 	hidpp_msg_read(&f->bytes[2], f->len - HIDPP_FRAME_OVERHEAD, f->len == UNIFYING_FRAME_MAX,
 		       &m);
-	if (!hidchan_rx(c, b, &m, &usage) || usage == l->divert_usage) {
+	hidchan_rx(c, b, &m, &rx);
+	if (!rx.diverted || rx.usage == l->divert_usage) {
 		return false;
 	}
-	l->divert_usage = usage;
-	*out = reports_consumer(usage, l->media_usage);
+	l->divert_usage = rx.usage;
+	*out = reports_consumer(rx.usage, l->media_usage);
 	return true;
 }
 

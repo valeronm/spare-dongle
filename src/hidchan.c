@@ -25,15 +25,19 @@ static void expire_host(struct hidchan *c, uint64_t now_ms)
 	}
 }
 
-bool hidchan_from_host(struct hidchan *c, const struct hidpp_msg *m, uint64_t now_ms)
+enum hidchan_host_result hidchan_from_host(struct hidchan *c, const struct hidpp_msg *m,
+					   uint64_t now_ms, struct hidpp_msg *reply)
 {
+	if (hidpp_answered(&c->run, m, reply)) {
+		return HIDCHAN_ANSWERED;
+	}
 	expire_host(c, now_ms);
 	if (c->host_state != HIDCHAN_HOST_NONE) {
-		return false;
+		return HIDCHAN_REFUSED;
 	}
 	c->host = *m;
 	c->host_state = HIDCHAN_HOST_WAITING;
-	return true;
+	return HIDCHAN_ACCEPTED;
 }
 
 static bool give_host(struct hidchan *c, uint8_t device, struct hidpp_msg *out)
@@ -79,16 +83,18 @@ void hidchan_untaken(struct hidchan *c)
 	c->handed = HIDCHAN_NONE;
 }
 
-bool hidchan_rx(struct hidchan *c, struct device_battery *b, const struct hidpp_msg *m,
-		uint16_t *usage)
+void hidchan_rx(struct hidchan *c, struct device_battery *b, const struct hidpp_msg *m,
+		struct hidchan_rx *out)
 {
 	uint8_t software = software_of(m);
 
+	*out = (struct hidchan_rx){.host = *m};
+	out->for_host = hidpp_shown(&c->run, &out->host);
 	if (c->host_state == HIDCHAN_HOST_OUT && software != 0 &&
 	    software == software_of(&c->host)) {
 		c->host_state = HIDCHAN_HOST_NONE;
 	}
-	return hidpp_rx(&c->run, b, m, usage);
+	out->diverted = hidpp_rx(&c->run, b, m, &out->usage);
 }
 
 bool hidchan_drop(struct hidchan *c, struct hidpp_msg *unanswered)

@@ -486,6 +486,24 @@ static void send_all(const struct receiver_out *out)
 	}
 }
 
+void core_hidpp_to_host(uint8_t number, const struct hidpp_msg *m)
+{
+	uint8_t data[RECEIVER_DATA_LEN] = {0};
+	struct receiver_msg msg;
+
+	hidpp_msg_write(m, data, sizeof(data));
+	if (receiver_from_device(number, data, &msg)) {
+		usb_hidpp_send(&msg);
+	}
+}
+
+void core_hidpp_unanswered(uint8_t number, const struct hidpp_msg *request)
+{
+	struct receiver_msg msg = receiver_unanswered(number, request->feature, request->function);
+
+	usb_hidpp_send(&msg);
+}
+
 static void poll_forward(void)
 {
 	const struct receiver_forward *f = receiver_waiting(&receiver);
@@ -496,7 +514,16 @@ static void poll_forward(void)
 		return;
 	}
 	if (loop->receiver_forward) {
-		reached = loop->receiver_forward(f->number, f->data);
+		struct hidpp_msg request;
+		struct hidpp_msg reply;
+		enum hidchan_host_result result;
+
+		hidpp_msg_read(f->data, RECEIVER_DATA_LEN, true, &request);
+		result = loop->receiver_forward(f->number, &request, &reply);
+		if (result == HIDCHAN_ANSWERED) {
+			core_hidpp_to_host(f->number, &reply);
+		}
+		reached = result != HIDCHAN_REFUSED;
 	}
 	receiver_sent(&receiver, reached, &out);
 	send_all(&out);

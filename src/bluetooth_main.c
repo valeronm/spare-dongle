@@ -174,33 +174,16 @@ static void receiver_view(struct receiver_view *v)
 	rcvtable_view(&numbers, &list, connected, v);
 }
 
-static void relay_to_host(uint8_t number, const struct hidpp_msg *m)
-{
-	uint8_t data[RECEIVER_DATA_LEN] = {0};
-	struct receiver_msg msg;
-
-	hidpp_msg_write(m, data, sizeof(data));
-	if (receiver_from_device(number, data, &msg)) {
-		usb_hidpp_send(&msg);
-	}
-}
-
-static bool receiver_forward(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN])
+static enum hidchan_host_result receiver_forward(uint8_t number, const struct hidpp_msg *request,
+						 struct hidpp_msg *reply)
 {
 	const uint8_t *addr = rcvtable_address(&numbers, number);
 	uint8_t slot = addr ? btpolicy_slot_of(&policy, addr) : DEVICE_NO_SLOT;
-	struct hidpp_msg request;
-	struct hidpp_msg answer;
 
 	if (slot == DEVICE_NO_SLOT || !btpolicy_is_ready(&policy, slot) || !maps[slot].has_hidpp) {
-		return false;
+		return HIDCHAN_REFUSED;
 	}
-	hidpp_msg_read(data, RECEIVER_DATA_LEN, true, &request);
-	if (hidpp_answered(&runs[slot].chan.run, &request, &answer)) {
-		relay_to_host(number, &answer);
-		return true;
-	}
-	return hidchan_from_host(&runs[slot].chan, &request, k_uptime_get_32());
+	return hidchan_from_host(&runs[slot].chan, request, k_uptime_get_32(), reply);
 }
 
 static const struct core_loop loop = {
@@ -499,10 +482,7 @@ static void answer_unanswered(uint8_t slot)
 	}
 	number = rcvtable_number(&numbers, btpolicy_last_peer(&policy, slot));
 	if (number != 0) {
-		struct receiver_msg msg =
-			receiver_unanswered(number, unanswered.feature, unanswered.function);
-
-		usb_hidpp_send(&msg);
+		core_hidpp_unanswered(number, &unanswered);
 	}
 }
 
@@ -578,20 +558,19 @@ static void on_hidpp_report(const struct ble_event *ev)
 	struct connected *c = &devices[slot];
 	struct device_battery before = c->battery;
 	struct hidpp_msg m;
-	uint16_t usage;
+	struct hidchan_rx rx;
 	uint8_t number = rcvtable_number(&numbers, btpolicy_peer(&policy, slot));
-	struct hidpp_msg shown;
 
 	hidpp_msg_read(ev->report.data, ev->report.len, true, &m);
-	shown = m;
-	if (number != 0 && hidpp_shown(&runs[slot].chan.run, &shown)) {
-		relay_to_host(number, &shown);
+	hidchan_rx(&runs[slot].chan, &c->battery, &m, &rx);
+	if (number != 0 && rx.for_host) {
+		core_hidpp_to_host(number, &rx.host);
 	}
-	if (hidchan_rx(&runs[slot].chan, &c->battery, &m, &usage) && usage != c->divert_usage) {
-		const struct report out = reports_consumer(usage, c->media_usage);
+	if (rx.diverted && rx.usage != c->divert_usage) {
+		const struct report out = reports_consumer(rx.usage, c->media_usage);
 
-		c->divert_usage = usage;
-		if (take_input(slot, usage != 0)) {
+		c->divert_usage = rx.usage;
+		if (take_input(slot, rx.usage != 0)) {
 			core_submit(slot, &out, &ev->report.received_us);
 		}
 	}

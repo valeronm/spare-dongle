@@ -30,12 +30,20 @@ static bool is_run(const struct hidpp_msg *m)
 	return (m->function & 0x0f) == HIDPP_SOFTWARE_ID;
 }
 
+static enum hidchan_host_result from_host(struct hidchan *c, const struct hidpp_msg *h,
+					  uint64_t now)
+{
+	struct hidpp_msg reply;
+
+	return hidchan_from_host(c, h, now, &reply);
+}
+
 static void rx(struct hidchan *c, struct hidpp_msg m)
 {
 	struct device_battery b = DEVICE_BATTERY_UNKNOWN;
-	uint16_t usage;
+	struct hidchan_rx out;
 
-	hidchan_rx(c, &b, &m, &usage);
+	hidchan_rx(c, &b, &m, &out);
 }
 
 static void keyboard(struct hidchan *c)
@@ -51,7 +59,7 @@ static void test_a_host_request_goes_out_when_the_run_has_nothing(void)
 	struct hidpp_msg m;
 
 	hidchan_init(&c, DEVICE_KIND_KEYBOARD, RETRY);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	m = next(&c, 0);
 	CHECK(is_host(&m));
 	CHECK_EQ(m.feature, 0x05);
@@ -67,14 +75,14 @@ static void test_the_run_and_the_host_take_turns(void)
 	keyboard(&c);
 	m = next(&c, 0);
 	CHECK(is_run(&m));
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = 0x00, .function = 0x01,
 				  .params = {0x08}, .is_long = true});
 	m = next(&c, 10);
 	CHECK(is_host(&m));
 	rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = 0x05,
 				  .function = (uint8_t)(1 << 4 | HOST_SW), .is_long = true});
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	m = next(&c, 20);
 	CHECK(is_run(&m));
 }
@@ -86,7 +94,7 @@ static void test_nothing_more_is_given_while_a_request_waits_to_be_taken(void)
 	struct hidpp_msg m;
 
 	keyboard(&c);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	CHECK(hidchan_next(&c, DEVICE, 0, &m));
 	CHECK(is_run(&m));
 	CHECK(!hidchan_next(&c, DEVICE, 10, &m));
@@ -101,7 +109,7 @@ static void test_an_untaken_request_is_given_again(void)
 	struct hidpp_msg m;
 
 	hidchan_init(&c, DEVICE_KIND_KEYBOARD, RETRY);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	CHECK(hidchan_next(&c, DEVICE, 0, &m));
 	CHECK(is_host(&m));
 	hidchan_untaken(&c);
@@ -116,11 +124,11 @@ static void test_a_host_request_out_frees_the_channel_at_its_retry_time_and_is_n
 	struct hidpp_msg m;
 
 	hidchan_init(&c, DEVICE_KIND_KEYBOARD, RETRY);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	next(&c, 0);
 	CHECK(!hidchan_next(&c, DEVICE, RETRY - 1, &m));
 	CHECK(!hidchan_next(&c, DEVICE, RETRY, &m));
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	m = next(&c, RETRY + 1);
 	CHECK(is_host(&m));
 }
@@ -132,11 +140,11 @@ static void test_an_error_for_the_host_request_frees_the_channel(void)
 	struct hidpp_msg m;
 
 	hidchan_init(&c, DEVICE_KIND_KEYBOARD, RETRY);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	next(&c, 0);
 	rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = 0xff, .function = 0x05,
 				  .params = {(uint8_t)(1 << 4 | HOST_SW), 0x02}, .is_long = true});
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	m = next(&c, 10);
 	CHECK(is_host(&m));
 }
@@ -148,11 +156,11 @@ static void test_an_event_does_not_free_the_channel(void)
 	struct hidpp_msg m;
 
 	hidchan_init(&c, DEVICE_KIND_KEYBOARD, RETRY);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	next(&c, 0);
 	rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = 0x05, .function = 0x00,
 				  .is_long = true});
-	CHECK(!hidchan_from_host(&c, &h, 10));
+	CHECK_EQ(from_host(&c, &h, 10), HIDCHAN_REFUSED);
 	CHECK(!hidchan_next(&c, DEVICE, 10, &m));
 }
 
@@ -163,10 +171,10 @@ static void test_a_host_request_after_the_one_out_ran_out_of_time_is_taken(void)
 	struct hidpp_msg m;
 
 	hidchan_init(&c, DEVICE_KIND_KEYBOARD, RETRY);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	next(&c, 0);
-	CHECK(!hidchan_from_host(&c, &h, RETRY - 1));
-	CHECK(hidchan_from_host(&c, &h, RETRY));
+	CHECK_EQ(from_host(&c, &h, RETRY - 1), HIDCHAN_REFUSED);
+	CHECK_EQ(from_host(&c, &h, RETRY), HIDCHAN_ACCEPTED);
 	m = next(&c, RETRY);
 	CHECK(is_host(&m));
 }
@@ -178,8 +186,8 @@ static void test_a_second_host_request_waits_behind_one_not_yet_sent(void)
 
 	keyboard(&c);
 	next(&c, 0);
-	CHECK(hidchan_from_host(&c, &h, 0));
-	CHECK(!hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_REFUSED);
 }
 
 static void test_a_drop_returns_a_waiting_host_request(void)
@@ -190,7 +198,7 @@ static void test_a_drop_returns_a_waiting_host_request(void)
 
 	keyboard(&c);
 	next(&c, 0);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	CHECK(hidchan_drop(&c, &unanswered));
 	CHECK_EQ(unanswered.feature, 0x05);
 	CHECK(!hidchan_drop(&c, &unanswered));
@@ -203,7 +211,7 @@ static void test_a_drop_returns_a_host_request_out(void)
 	struct hidpp_msg unanswered;
 
 	hidchan_init(&c, DEVICE_KIND_KEYBOARD, RETRY);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	next(&c, 0);
 	CHECK(hidchan_drop(&c, &unanswered));
 	CHECK_EQ(unanswered.feature, 0x05);
@@ -227,7 +235,7 @@ static void test_a_host_request_is_taken_while_the_run_is_mid_setup(void)
 
 	keyboard(&c);
 	next(&c, 0);
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	CHECK(!hidchan_next(&c, DEVICE, 10, &m));
 	m = next(&c, RETRY);
 	CHECK(is_host(&m));
@@ -259,7 +267,7 @@ static void test_a_host_wheel_set_taken_before_the_runs_turn_means_no_run_set(vo
 
 	mouse_before_its_set(&c);
 	h.params[0] = 0x02;
-	CHECK(hidchan_from_host(&c, &h, 0));
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	m = next(&c, 40);
 	CHECK(is_host(&m));
 	rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = WHEEL_AT,
@@ -281,6 +289,48 @@ static void test_a_changed_retry_time_applies_to_the_request_out(void)
 	CHECK(hidchan_next(&c, DEVICE, 2 * RETRY, &m));
 }
 
+#define CONTROLS_AT 0x08
+
+static void keyboard_with_controls(struct hidchan *c)
+{
+	keyboard(c);
+	next(c, 0);
+	rx(c, (struct hidpp_msg){.device = DEVICE, .feature = 0x00, .function = 0x01,
+				 .params = {CONTROLS_AT}, .is_long = true});
+}
+
+static void test_an_undivert_of_a_diverted_key_is_answered_in_the_devices_place(void)
+{
+	struct hidchan c;
+	struct hidpp_msg reply;
+	struct hidpp_msg h = host_request(0x05, 1);
+	/* setCidReporting for the brightness up key with only the divert-valid bit set. */
+	struct hidpp_msg undivert = {.device = DEVICE, .feature = CONTROLS_AT,
+				     .function = (uint8_t)(3 << 4 | HOST_SW),
+				     .params = {0x00, 0xc8, 0x02}, .is_long = true};
+
+	keyboard_with_controls(&c);
+	CHECK_EQ(hidchan_from_host(&c, &undivert, 10, &reply), HIDCHAN_ANSWERED);
+	CHECK_EQ(reply.feature, CONTROLS_AT);
+	CHECK_EQ(reply.function, undivert.function);
+	CHECK_EQ(from_host(&c, &h, 10), HIDCHAN_ACCEPTED);
+}
+
+static void test_a_device_notice_is_given_for_the_host(void)
+{
+	struct hidchan c;
+	struct hidchan_rx out;
+	struct device_battery b = DEVICE_BATTERY_UNKNOWN;
+	struct hidpp_msg notice = {.device = DEVICE, .feature = 0x07, .function = 0x00,
+				   .params = {0x64}, .is_long = true};
+
+	keyboard(&c);
+	hidchan_rx(&c, &b, &notice, &out);
+	CHECK(out.for_host);
+	CHECK_EQ(out.host.feature, 0x07);
+	CHECK_EQ(out.host.params[0], 0x64);
+}
+
 int main(void)
 {
 	RUN(test_a_host_request_goes_out_when_the_run_has_nothing);
@@ -298,5 +348,7 @@ int main(void)
 	RUN(test_a_host_request_is_taken_while_the_run_is_mid_setup);
 	RUN(test_a_host_wheel_set_taken_before_the_runs_turn_means_no_run_set);
 	RUN(test_a_changed_retry_time_applies_to_the_request_out);
+	RUN(test_an_undivert_of_a_diverted_key_is_answered_in_the_devices_place);
+	RUN(test_a_device_notice_is_given_for_the_host);
 	return TEST_EXIT();
 }
