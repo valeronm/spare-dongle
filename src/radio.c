@@ -65,6 +65,16 @@ static int stop_rx(void)
 	return esb_stop_rx();
 }
 
+static int start_rx(void)
+{
+	int err = esb_start_rx();
+
+	if (!err) {
+		listening = true;
+	}
+	return err;
+}
+
 static void rssi_start(void)
 {
 	nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_RSSIEND);
@@ -175,11 +185,7 @@ int radio_set_channel(uint8_t channel)
 		return err;
 	}
 	current_channel = channel;
-	err = esb_start_rx();
-	if (!err) {
-		listening = true;
-	}
-	return err;
+	return start_rx();
 }
 
 int radio_listen(uint8_t pipes)
@@ -189,10 +195,7 @@ int radio_listen(uint8_t pipes)
 	stop_rx();
 	esb_flush_tx();
 	err = esb_enable_pipes(pipes);
-	started = esb_start_rx();
-	if (!started) {
-		listening = true;
-	}
+	started = start_rx();
 	return err ? err : started;
 }
 
@@ -254,11 +257,13 @@ static int receiver_off(void)
 	return err;
 }
 
+/* radio_set_channel's flushes would drop a reply that may already have gone out on an ACK, with
+ * ESB's record of it. */
 static int receiver_on(void)
 {
 	NVIC_ClearPendingIRQ(RADIO_IRQn);
 	irq_enable(RADIO_IRQn);
-	return radio_set_channel(current_channel);
+	return start_rx();
 }
 
 int radio_sample(const uint8_t *channels, size_t n, int8_t *dbm, bool fast)

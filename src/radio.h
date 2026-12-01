@@ -50,8 +50,8 @@ int radio_reply(uint8_t pipe, const uint8_t *frame, size_t len);
 uint32_t radio_replies_taken(void);
 
 /* Reads each channel's RSSI once with the receiver off throughout, and returns with it listening on
- * the current channel again; changing channel drops any queued replies. Fast ramp-up shortens the
- * time off, and its readings come out about 0.5 dB higher. */
+ * the current channel again with its queued replies kept. Fast ramp-up shortens the time off, and
+ * its readings come out about 0.5 dB higher. */
 int radio_sample(const uint8_t *channels, size_t n, int8_t *dbm, bool fast);
 
 #endif

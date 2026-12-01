@@ -374,9 +374,6 @@ static void scan(void)
 	if (radio_sample(watch.channels, watch.count, dbm, false) != 0) {
 		return;
 	}
-	if (loop->replies_dropped) {
-		loop->replies_dropped();
-	}
 	chanwatch_round(&watch, dbm, (uint8_t)home, (uint64_t)now);
 	chanwatch_decide(&watch, (uint8_t)home, threshold_bucket(), (uint64_t)now);
 }
@@ -612,9 +609,6 @@ static void poll_survey(void)
 	if (radio_sample(channels, st.count, dbm, true) != 0) {
 		survey_ended(survey_fail(&survey), NULL);
 		return;
-	}
-	if (loop->replies_dropped) {
-		loop->replies_dropped();
 	}
 	callers = survey_read(&survey, dbm, (uint64_t)now);
 	if (callers) {
