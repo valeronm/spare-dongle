@@ -522,6 +522,20 @@ static void test_pairing_stays_active_while_an_attempt_outlasts_the_window(void)
 	CHECK(!unifying_pairing_active(&p, 29990 + UNIFYING_PAIRING_TIMEOUT_MS + 1));
 }
 
+static void test_a_closed_window_ends_the_attempt_it_held(void)
+{
+	struct unifying_pairing p = open_pairing();
+	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
+
+	request_1(f, 0xe1, 0x05);
+	feed(&p, f, sizeof(f), 0, reply);
+	unifying_pairing_close(&p);
+	CHECK(!unifying_pairing_active(&p, 10));
+	CHECK_EQ(unifying_pairing_window(&p, 10), DIAG_WINDOW_CLOSED);
+	request_2(f, 0xe1);
+	CHECK_EQ(feed(&p, f, sizeof(f), 20, reply), 0);
+}
+
 static void test_pairing_closes_the_window(void)
 {
 	struct unifying_pairing p = open_pairing();
@@ -3941,6 +3955,7 @@ int main(void)
 	RUN(test_request_1_before_pairing_opens_is_ignored);
 	RUN(test_the_window_runs_30_s_from_opening);
 	RUN(test_pairing_stays_active_while_an_attempt_outlasts_the_window);
+	RUN(test_a_closed_window_ends_the_attempt_it_held);
 	RUN(test_pairing_closes_the_window);
 	RUN(test_a_paired_dongle_holds_its_channel_with_pairing_closed_or_open);
 	RUN(test_a_restored_device_is_paired_and_a_new_request_still_starts_an_attempt);

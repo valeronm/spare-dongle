@@ -19,6 +19,8 @@ _Static_assert(sizeof(((struct diag_status *)0)->keyboard_serial) == UNIFYING_SE
 
 static struct unifying_session session;
 static uint8_t next_nonce[UNIFYING_NONCE_LEN];
+/* The time the loop's pass gives its tick: a window opened at a later time reads as expired. */
+static uint64_t pass_ms;
 
 static void print_hex(const char *label, const uint8_t *buf, size_t len)
 {
@@ -73,6 +75,21 @@ static void on_paired(uint8_t place)
 				      .UNIFYING_PAIRED = {.wpid = {d->wpid[0], d->wpid[1]},
 							  .kind = d->type,
 							  .store_err = err}});
+}
+
+/* The keyboard is stored before the host is told of it: it expects each step of its pairing
+ * answered within milliseconds, faster than the host asks to pair it. */
+static void report_found(uint8_t place)
+{
+	const struct unifying_device *d = &session.pairing.devices[place];
+	struct receiver_found f = {.kind = DEVICE_KIND_KEYBOARD,
+				   .number = receiver_number_of(place)};
+	uint8_t addr[DIAG_ADDR_LEN];
+
+	unifying_list_address(&session.pairing, place, addr);
+	memcpy(f.addr, addr, sizeof(f.addr));
+	receiver_copy_name(f.name, (const char *)d->name, sizeof(d->name));
+	core_receiver_found(&f);
 }
 
 static int listen(uint8_t pipes)
@@ -206,6 +223,7 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 	}
 	if (out->event == UNIFYING_RX_PAIRED) {
 		on_paired(out->paired_place);
+		report_found(out->paired_place);
 	}
 	if (out->active_identified) {
 		uint8_t addr[DIAG_ADDR_LEN];
@@ -255,6 +273,7 @@ static void apply_tick(const struct unifying_tick_out *out)
 	}
 	if (out->window_closed) {
 		core_log_pairing_closed();
+		core_receiver_discovery_ended();
 	}
 	if (out->set_channel) {
 		core_set_channel(out->channel);
@@ -408,6 +427,16 @@ static void forget_keyboard(const struct diag_request *req)
 	diag_reply(req, NULL, 0, DIAG_AFTER_NONE);
 }
 
+static bool open_pairing(uint64_t now)
+{
+	if (!unifying_session_open_pairing(&session, now)) {
+		return false;
+	}
+	printk("pairing open for %u s\n", DIAG_PAIR_WINDOW_MS / 1000);
+	core_log_pairing_opened();
+	return true;
+}
+
 static void serve_diag(const struct diag_request *req, uint64_t now)
 {
 	switch (req->command) {
@@ -418,12 +447,10 @@ static void serve_diag(const struct diag_request *req, uint64_t now)
 		forget_keyboard(req);
 		break;
 	case DIAG_COMMAND_PAIR:
-		if (!unifying_session_open_pairing(&session, now)) {
+		if (!open_pairing(now)) {
 			diag_reply_error(req, DIAG_ERROR_LIST_FULL, 0);
 			break;
 		}
-		printk("pairing open for %u s\n", DIAG_PAIR_WINDOW_MS / 1000);
-		core_log_pairing_opened();
 		diag_reply(req, NULL, 0, DIAG_AFTER_NONE);
 		break;
 	default:
@@ -459,6 +486,18 @@ static void receiver_forget(uint8_t number)
 							: RECEIVER_FORGOTTEN);
 }
 
+static bool receiver_discover(bool on)
+{
+	if (on) {
+		return open_pairing(pass_ms);
+	}
+	if (unifying_pairing_active(&session.pairing, pass_ms)) {
+		unifying_pairing_close(&session.pairing);
+		core_log_pairing_closed();
+	}
+	return true;
+}
+
 static void send_unanswered(void)
 {
 	struct hidpp_msg request;
@@ -483,6 +522,7 @@ static const struct core_loop loop = {
 	.receiver_view = receiver_view,
 	.receiver_forward = receiver_forward,
 	.receiver_forget = receiver_forget,
+	.receiver_discover = receiver_discover,
 };
 
 FUNC_NORETURN void unifying_run(int store_err)
@@ -523,6 +563,7 @@ FUNC_NORETURN void unifying_run(int store_err)
 		bool got = core_take_rx(&item, K_MSEC(TICK_MS));
 		uint64_t now = (uint64_t)k_uptime_get();
 
+		pass_ms = now;
 		if (got) {
 			unifying_session_taken(&session, radio_replies_taken(), now);
 		}

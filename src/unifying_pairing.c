@@ -108,6 +108,12 @@ bool unifying_pairing_open(struct unifying_pairing *p, uint64_t now_ms)
 	return true;
 }
 
+void unifying_pairing_close(struct unifying_pairing *p)
+{
+	p->attempt = (struct unifying_attempt){0};
+	pairwin_close(&p->window);
+}
+
 uint8_t unifying_listen_pipes(const struct unifying_pairing *p)
 {
 	uint8_t pipes = 1u << UNIFYING_PIPE_PAIRING | 1u << UNIFYING_PIPE_RECEIVER;

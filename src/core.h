@@ -61,6 +61,9 @@ struct core_loop {
 	/* Optional: starts the forget of the listed device with this receiver number, which the
 	 * loop answers through core_receiver_forgotten, at once or later. */
 	void (*receiver_forget)(uint8_t number);
+	/* Optional: opens the pairing window for the host's discovery, or closes it when on is
+	 * false; returns whether it did. */
+	bool (*receiver_discover)(bool on);
 	/* Optional: ends the loop's wait so core_poll runs now. Called on the USB stack thread when
 	 * a receiver request arrives, possibly before the loop has started. */
 	void (*wake)(void);
@@ -136,6 +139,10 @@ void core_hidpp_to_host(uint8_t number, const struct hidpp_msg *m);
 void core_hidpp_unanswered(uint8_t number, const struct hidpp_msg *request);
 /* Answers the host's unpair that loop.receiver_forget started. */
 void core_receiver_forgotten(enum receiver_forget result);
+/* Reports a device found while the host discovers; one already listed carries its number. */
+void core_receiver_found(const struct receiver_found *f);
+/* Reports that the window loop.receiver_discover opened closed. */
+void core_receiver_discovery_ended(void);
 /* Logs USB suspend changes and closes the minutes that ended. */
 void core_poll(void);
 /* Takes the pending noise readings, which a channel change drops, and counts a change that

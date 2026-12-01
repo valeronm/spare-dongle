@@ -494,7 +494,7 @@ void core_hidpp_to_host(uint8_t number, const struct hidpp_msg *m)
 	struct receiver_msg msg;
 
 	hidpp_msg_write(m, data, sizeof(data));
-	if (receiver_from_device(number, data, &msg)) {
+	if (receiver_from_device(&receiver, number, data, &msg)) {
 		usb_hidpp_send(&msg);
 	}
 }
@@ -553,6 +553,36 @@ static void start_unpair(void)
 	}
 }
 
+static void run_action(void)
+{
+	enum receiver_action action = receiver_action(&receiver);
+	static struct receiver_out out;
+	bool done;
+
+	if (action == RECEIVER_ACT_NONE) {
+		return;
+	}
+	done = loop->receiver_discover && loop->receiver_discover(action == RECEIVER_ACT_DISCOVER);
+	receiver_acted(&receiver, done, &out);
+	send_all(&out);
+}
+
+void core_receiver_found(const struct receiver_found *f)
+{
+	static struct receiver_out out;
+
+	receiver_found(&receiver, f, &out);
+	send_all(&out);
+}
+
+void core_receiver_discovery_ended(void)
+{
+	static struct receiver_out out;
+
+	receiver_discovery_ended(&receiver, &out);
+	send_all(&out);
+}
+
 static void poll_receiver(void)
 {
 	static struct receiver_view view;
@@ -571,6 +601,7 @@ static void poll_receiver(void)
 		send_all(&out);
 		poll_forward();
 		start_unpair();
+		run_action();
 	}
 }
 

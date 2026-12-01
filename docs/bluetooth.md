@@ -71,8 +71,8 @@ Solaar 1.1.20. So patched, it shows the dongle in Bluetooth mode as a Logi Bolt 
 - It lists up to six paired Logitech devices, connected or not, and no other makers' devices. A
   device paired with firmware 0.7.0 or earlier appears after its next connection.
 - It configures the connected ones; DPI and scroll resolution were checked.
-- It unpairs a device, which the dongle forgets as `spare-dongle forget` does. It cannot pair, and
-  its pairing button is grayed out.
+- It unpairs a device, which the dongle forgets as `spare-dongle forget` does. It cannot pair: its
+  pairing window fails with "discovery did not start".
 
 The dongle still sets a mouse's wheel and diverts a keyboard's brightness keys at each connect.
 Solaar cannot change what the brightness keys send: their setting in Solaar has no effect, and they

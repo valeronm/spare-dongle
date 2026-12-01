@@ -64,7 +64,7 @@ static void test_the_connection_register_counts_listed_devices(void)
 	struct receiver_view v = view_with_mouse(false);
 	struct receiver_out out = ASK(&r, &v, 0x10, 0xff, 0x81, 0x02, 0, 0, 0);
 
-	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x81, 0x02, 0x00, 0x01, 0x05);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x81, 0x02, 0x00, 0x01, 0x00);
 }
 
 static void test_a_pairing_record_gives_kind_product_and_unit(void)
@@ -153,9 +153,10 @@ static void test_an_offline_device_is_unreachable(void)
 static void test_a_device_reply_takes_its_number(void)
 {
 	const uint8_t data[RECEIVER_DATA_LEN] = {0xff, 0x00, 0x1b, 4, 5, 0x5a};
+	struct receiver r = {0};
 	struct receiver_msg m;
 
-	CHECK(receiver_from_device(2, data, &m));
+	CHECK(receiver_from_device(&r, 2, data, &m));
 	CHECK_LONG(&m, 0x11, 0x02, 0x00, 0x1b, 4, 5, 0x5a);
 }
 
@@ -164,11 +165,12 @@ static void test_replies_to_the_dongle_stay_in_it(void)
 	const uint8_t reply[RECEIVER_DATA_LEN] = {0xff, 0x05, 0x11, 50};
 	const uint8_t error[RECEIVER_DATA_LEN] = {0xff, 0xff, 0x05, 0x11, 2};
 	const uint8_t event[RECEIVER_DATA_LEN] = {0xff, 0x05, 0x00, 50};
+	struct receiver r = {0};
 	struct receiver_msg m;
 
-	CHECK(!receiver_from_device(2, reply, &m));
-	CHECK(!receiver_from_device(2, error, &m));
-	CHECK(receiver_from_device(2, event, &m));
+	CHECK(!receiver_from_device(&r, 2, reply, &m));
+	CHECK(!receiver_from_device(&r, 2, error, &m));
+	CHECK(receiver_from_device(&r, 2, event, &m));
 }
 
 static void test_sync_tells_only_changes_once_notices_are_on(void)
@@ -265,11 +267,11 @@ static void test_a_long_request_to_an_offline_device_is_unreachable(void)
 	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x2d, 0x09);
 }
 
-static void test_a_long_pairing_write_is_refused(void)
+static void test_a_long_pairing_write_of_an_unknown_action_is_refused(void)
 {
 	struct receiver r = {0};
 	struct receiver_view v = view_with_mouse(true);
-	struct receiver_out out = ASK(&r, &v, 0x11, 0xff, 0x82, 0xc1, 0x01, 0x02, 0, 0, 0, 0, 0, 0,
+	struct receiver_out out = ASK(&r, &v, 0x11, 0xff, 0x82, 0xc1, 0x04, 0x02, 0, 0, 0, 0, 0, 0,
 				      0, 0, 0, 0, 0, 0, 0, 0);
 
 	CHECK_EQ(out.count, 1);
@@ -512,6 +514,345 @@ static void test_an_offline_device_keeps_its_error_for_the_dongles_software_id(v
 	CHECK_SHORT(&out.msgs[0], 0x10, 0x03, 0x8f, 0x00, 0x11, 0x08);
 }
 
+static const struct receiver_found keyboard_found = {
+	.addr = {0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3},
+	.kind = DEVICE_KIND_KEYBOARD,
+	.name = "MX Keys",
+	.number = 0x02,
+};
+
+static struct receiver_out act(struct receiver *r, bool done)
+{
+	struct receiver_out out;
+
+	receiver_acted(r, done, &out);
+	return out;
+}
+
+static struct receiver_out discover(struct receiver *r, uint8_t action)
+{
+	struct receiver_view v = view_with_mouse(false);
+
+	return ASK(r, &v, 0x10, 0xff, 0x80, 0xc0, 30, action, 0);
+}
+
+static struct receiver_out found(struct receiver *r, const struct receiver_found *f)
+{
+	struct receiver_out out;
+
+	receiver_found(r, f, &out);
+	return out;
+}
+
+static struct receiver_out pair(struct receiver *r, const uint8_t addr[RECEIVER_ADDR_LEN])
+{
+	struct receiver_view v = view_with_mouse(false);
+	uint8_t report[RECEIVER_LONG_LEN] = {0x11, 0xff, 0x82, 0xc1, 0x01, 0x00};
+	struct receiver_out out;
+
+	memcpy(&report[6], addr, RECEIVER_ADDR_LEN);
+	report[12] = 0x00;
+	report[13] = 20;
+	receiver_from_host(r, &v, report, sizeof(report), &out);
+	return out;
+}
+
+static void test_a_discovery_start_waits_for_the_loop(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out = discover(&r, 0x01);
+
+	CHECK_EQ(out.count, 0);
+	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_DISCOVER);
+}
+
+static void test_an_opened_discovery_is_acknowledged_then_told(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	discover(&r, 0x01);
+	out = act(&r, true);
+	CHECK_EQ(out.count, 2);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x80, 0xc0, 0, 0, 0);
+	CHECK_SHORT(&out.msgs[1], 0x10, 0xff, 0x53, 0x00, 0, 0, 0);
+	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_NONE);
+}
+
+static void test_a_discovery_the_loop_could_not_open_is_a_resource_error(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	discover(&r, 0x01);
+	out = act(&r, false);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x80, 0xc0, 0x09, 0);
+	out = found(&r, &keyboard_found);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_a_cancelled_discovery_is_told_stopped(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	discover(&r, 0x01);
+	act(&r, true);
+	out = discover(&r, 0x02);
+	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_STOP_DISCOVERY);
+	out = act(&r, true);
+	CHECK_EQ(out.count, 2);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x80, 0xc0, 0, 0, 0);
+	CHECK_SHORT(&out.msgs[1], 0x10, 0xff, 0x53, 0x01, 0, 0, 0);
+	out = found(&r, &keyboard_found);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_a_found_device_is_told_by_address_then_name(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	discover(&r, 0x01);
+	act(&r, true);
+	out = found(&r, &keyboard_found);
+	CHECK_EQ(out.count, 2);
+	CHECK_LONG(&out.msgs[0], 0x11, 0xff, 0x4f, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x40,
+		   0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x00, 0x00, 0x00);
+	CHECK_LONG(&out.msgs[1], 0x11, 0xff, 0x4f, 0x00, 0x00, 0x01, 7, 'M', 'X', ' ', 'K', 'e',
+		   'y', 's');
+}
+
+static void test_a_device_that_types_its_passkey_is_told_so(void)
+{
+	struct receiver r = {0};
+	struct receiver_found f = keyboard_found;
+	struct receiver_out out;
+
+	f.typed_passkey = true;
+	discover(&r, 0x01);
+	act(&r, true);
+	out = found(&r, &f);
+	CHECK_EQ(out.msgs[0].bytes[18], 0x01);
+}
+
+static void test_a_device_found_while_not_discovering_is_not_told(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out = found(&r, &keyboard_found);
+
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_only_the_first_device_found_is_told(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	discover(&r, 0x01);
+	act(&r, true);
+	found(&r, &keyboard_found);
+	out = found(&r, &keyboard_found);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_a_discovery_that_ran_out_is_told_stopped_by_timeout(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	discover(&r, 0x01);
+	act(&r, true);
+	receiver_discovery_ended(&r, &out);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x53, 0x01, 0x01, 0, 0);
+	receiver_discovery_ended(&r, &out);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_a_discovery_ending_after_a_find_says_nothing(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	discover(&r, 0x01);
+	act(&r, true);
+	found(&r, &keyboard_found);
+	receiver_discovery_ended(&r, &out);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_pairing_a_listed_find_stops_discovery_then_opens_and_ends_pairing(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	discover(&r, 0x01);
+	act(&r, true);
+	found(&r, &keyboard_found);
+	out = pair(&r, keyboard_found.addr);
+	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_NONE);
+	CHECK_EQ(out.count, 4);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x82, 0xc1, 0, 0, 0);
+	CHECK_SHORT(&out.msgs[1], 0x10, 0xff, 0x53, 0x01, 0, 0, 0);
+	CHECK_LONG(&out.msgs[2], 0x11, 0xff, 0x54, 0x00);
+	CHECK_LONG(&out.msgs[3], 0x11, 0xff, 0x54, 0x02, 0x00, 0, 0, 0, 0, 0, 0, 0x02);
+}
+
+static void test_a_pair_of_another_address_is_an_invalid_value(void)
+{
+	struct receiver r = {0};
+	const uint8_t other[RECEIVER_ADDR_LEN] = {1, 2, 3, 4, 5, 6};
+	struct receiver_out out;
+
+	discover(&r, 0x01);
+	act(&r, true);
+	found(&r, &keyboard_found);
+	out = pair(&r, other);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x82, 0xc1, 0x03, 0);
+}
+
+static void test_a_pair_with_nothing_found_is_an_invalid_value(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out = pair(&r, keyboard_found.addr);
+
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x82, 0xc1, 0x03, 0);
+}
+
+static void test_a_found_number_is_told_connected_only_after_its_pairing_ends(void)
+{
+	struct receiver r = {0};
+	struct receiver_view none = {0};
+	struct receiver_view v = {0};
+	struct receiver_out out;
+
+	ASK(&r, &none, 0x10, 0xff, 0x80, 0x00, 0x00, 0x01, 0x00);
+	discover(&r, 0x01);
+	act(&r, true);
+	v.devices[1] = (struct receiver_device){.listed = true,
+						.online = true,
+						.kind = DEVICE_KIND_KEYBOARD,
+						.wpid = 0x408a,
+						.name = "MX Keys"};
+	found(&r, &keyboard_found);
+	receiver_sync(&r, &v, &out);
+	CHECK_EQ(out.count, 0);
+	pair(&r, keyboard_found.addr);
+	receiver_sync(&r, &v, &out);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x41, 0x10, 0x21, 0x8a, 0x40);
+}
+
+static void test_a_cancelled_discovery_releases_the_found_number(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = {0};
+	struct receiver_out out;
+
+	ASK(&r, &v, 0x10, 0xff, 0x80, 0x00, 0x00, 0x01, 0x00);
+	discover(&r, 0x01);
+	act(&r, true);
+	found(&r, &keyboard_found);
+	discover(&r, 0x02);
+	act(&r, true);
+	v.devices[1] = (struct receiver_device){.listed = true, .kind = DEVICE_KIND_KEYBOARD};
+	receiver_sync(&r, &v, &out);
+	CHECK_EQ(out.count, 1);
+}
+
+static struct receiver_view view_with_found_keyboard(void)
+{
+	struct receiver_view v = {0};
+
+	v.devices[1] = (struct receiver_device){.listed = true,
+						.online = true,
+						.kind = DEVICE_KIND_KEYBOARD,
+						.wpid = 0x408a,
+						.unit_id = {0xb8, 0xbc, 0xd5, 0xb3},
+						.name = "MX Keys"};
+	return v;
+}
+
+static void hold_found_keyboard(struct receiver *r)
+{
+	discover(r, 0x01);
+	act(r, true);
+	found(r, &keyboard_found);
+}
+
+static void test_a_found_device_has_no_records_until_paired(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_found_keyboard();
+	struct receiver_out out;
+
+	hold_found_keyboard(&r);
+	out = ASK(&r, &v, 0x10, 0xff, 0x83, 0xb5, 0x52, 0, 0);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x83, 0xb5, 0x08);
+	out = ASK(&r, &v, 0x10, 0xff, 0x83, 0xb5, 0x62, 0x01, 0);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x83, 0xb5, 0x08);
+	pair(&r, keyboard_found.addr);
+	out = ASK(&r, &v, 0x10, 0xff, 0x83, 0xb5, 0x52, 0, 0);
+	CHECK_EQ(out.msgs[0].bytes[2], 0x83);
+}
+
+static void test_a_found_device_is_unknown_to_requests_until_paired(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_found_keyboard();
+	struct receiver_out out;
+
+	hold_found_keyboard(&r);
+	out = ASK(&r, &v, 0x10, 0x02, 0x00, 0x1b, 0, 0, 0);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x1b, 0x08);
+	CHECK(!receiver_waiting(&r));
+}
+
+static void test_a_found_devices_messages_are_dropped_until_paired(void)
+{
+	struct receiver r = {0};
+	const uint8_t event[RECEIVER_DATA_LEN] = {0xff, 0x05, 0x00, 50};
+	struct receiver_msg m;
+
+	hold_found_keyboard(&r);
+	CHECK(!receiver_from_device(&r, 2, event, &m));
+	CHECK(receiver_from_device(&r, 3, event, &m));
+	pair(&r, keyboard_found.addr);
+	CHECK(receiver_from_device(&r, 2, event, &m));
+}
+
+static void test_a_found_device_is_left_out_of_the_listing_and_the_count(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_found_keyboard();
+	struct receiver_out out;
+
+	hold_found_keyboard(&r);
+	out = ASK(&r, &v, 0x10, 0xff, 0x81, 0x02, 0, 0, 0);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x81, 0x02, 0x00, 0x00, 0x00);
+	out = ASK(&r, &v, 0x10, 0xff, 0x80, 0x02, 0x02, 0, 0);
+	CHECK_EQ(out.count, 1);
+}
+
+static void test_a_found_device_listed_before_pairing_is_told_once_paired(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_found_keyboard();
+	struct receiver_out out;
+
+	ASK(&r, &v, 0x10, 0xff, 0x80, 0x00, 0x00, 0x01, 0x00);
+	hold_found_keyboard(&r);
+	ASK(&r, &v, 0x10, 0xff, 0x80, 0x02, 0x02, 0, 0);
+	pair(&r, keyboard_found.addr);
+	receiver_sync(&r, &v, &out);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x41, 0x10, 0x21, 0x8a, 0x40);
+}
+
 int main(void)
 {
 	RUN(test_the_unique_id_is_the_serial);
@@ -534,7 +875,7 @@ int main(void)
 	RUN(test_a_pending_write_is_acknowledged);
 	RUN(test_a_long_request_is_forwarded_whole);
 	RUN(test_a_long_request_to_an_offline_device_is_unreachable);
-	RUN(test_a_long_pairing_write_is_refused);
+	RUN(test_a_long_pairing_write_of_an_unknown_action_is_refused);
 	RUN(test_an_unpair_waits_for_its_forget);
 	RUN(test_a_forgotten_device_acknowledges_its_unpair);
 	RUN(test_a_forgotten_device_is_told_unpaired_before_the_acknowledgment);
@@ -551,5 +892,25 @@ int main(void)
 	RUN(test_a_request_with_software_id_zero_is_refused);
 	RUN(test_an_offline_device_keeps_its_error_for_software_id_zero);
 	RUN(test_an_offline_device_keeps_its_error_for_the_dongles_software_id);
+	RUN(test_a_discovery_start_waits_for_the_loop);
+	RUN(test_an_opened_discovery_is_acknowledged_then_told);
+	RUN(test_a_discovery_the_loop_could_not_open_is_a_resource_error);
+	RUN(test_a_cancelled_discovery_is_told_stopped);
+	RUN(test_a_found_device_is_told_by_address_then_name);
+	RUN(test_a_device_that_types_its_passkey_is_told_so);
+	RUN(test_a_device_found_while_not_discovering_is_not_told);
+	RUN(test_only_the_first_device_found_is_told);
+	RUN(test_a_discovery_that_ran_out_is_told_stopped_by_timeout);
+	RUN(test_a_discovery_ending_after_a_find_says_nothing);
+	RUN(test_pairing_a_listed_find_stops_discovery_then_opens_and_ends_pairing);
+	RUN(test_a_pair_of_another_address_is_an_invalid_value);
+	RUN(test_a_pair_with_nothing_found_is_an_invalid_value);
+	RUN(test_a_found_number_is_told_connected_only_after_its_pairing_ends);
+	RUN(test_a_cancelled_discovery_releases_the_found_number);
+	RUN(test_a_found_device_has_no_records_until_paired);
+	RUN(test_a_found_device_is_unknown_to_requests_until_paired);
+	RUN(test_a_found_devices_messages_are_dropped_until_paired);
+	RUN(test_a_found_device_is_left_out_of_the_listing_and_the_count);
+	RUN(test_a_found_device_listed_before_pairing_is_told_once_paired);
 	return TEST_EXIT();
 }

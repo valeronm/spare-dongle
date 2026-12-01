@@ -137,6 +137,8 @@ uint8_t unifying_sweep_channel(struct unifying_sweep *s, const struct unifying_p
 /* False, with the window left closed, when every place is stored. */
 bool unifying_pairing_open(struct unifying_pairing *p, uint64_t now_ms);
 
+/* Closes the window and drops an attempt it held. */
+void unifying_pairing_close(struct unifying_pairing *p);
 bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms);
 /* DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
 enum diag_window unifying_pairing_window(const struct unifying_pairing *p, uint64_t now_ms);
