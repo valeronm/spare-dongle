@@ -185,7 +185,7 @@ static void relay_to_host(uint8_t number, const struct hidpp_msg *m)
 	}
 }
 
-static int receiver_forward(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN])
+static bool receiver_forward(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN])
 {
 	const uint8_t *addr = rcvtable_address(&numbers, number);
 	uint8_t slot = addr ? btpolicy_slot_of(&policy, addr) : DEVICE_NO_SLOT;
@@ -193,16 +193,14 @@ static int receiver_forward(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN
 	struct hidpp_msg answer;
 
 	if (slot == DEVICE_NO_SLOT || !btpolicy_is_ready(&policy, slot) || !maps[slot].has_hidpp) {
-		return -ENOTCONN;
+		return false;
 	}
 	hidpp_msg_read(data, RECEIVER_DATA_LEN, true, &request);
 	if (hidpp_answered(&runs[slot].chan.run, &request, &answer)) {
 		relay_to_host(number, &answer);
-		return 0;
+		return true;
 	}
-	return hidchan_from_host(&runs[slot].chan, &request, k_uptime_get_32(), HIDPP_RETRY_MS)
-		       ? 0
-		       : -EBUSY;
+	return hidchan_from_host(&runs[slot].chan, &request, k_uptime_get_32(), HIDPP_RETRY_MS);
 }
 
 static const struct core_loop loop = {
@@ -494,7 +492,6 @@ static bool take_input(uint8_t slot, bool pressed)
 static void answer_unanswered(uint8_t slot)
 {
 	struct hidpp_msg unanswered;
-	struct receiver_msg msg;
 	uint8_t number;
 
 	if (!hidchan_drop(&runs[slot].chan, &unanswered)) {
@@ -502,7 +499,9 @@ static void answer_unanswered(uint8_t slot)
 	}
 	number = rcvtable_number(&numbers, btpolicy_last_peer(&policy, slot));
 	if (number != 0) {
-		receiver_unanswered(number, unanswered.feature, unanswered.function, &msg);
+		struct receiver_msg msg =
+			receiver_unanswered(number, unanswered.feature, unanswered.function);
+
 		usb_hidpp_send(&msg);
 	}
 }

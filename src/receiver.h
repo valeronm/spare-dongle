@@ -68,8 +68,7 @@ const struct receiver_forward *receiver_waiting(const struct receiver *r);
  * its device is answered with an error in out. */
 void receiver_sent(struct receiver *r, bool reached, struct receiver_out *out);
 /* The error a host request gets when its device leaves before answering. */
-void receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function,
-			 struct receiver_msg *out);
+struct receiver_msg receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function);
 /* False for a reply to the dongle's own request. */
 bool receiver_from_device(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],
 			  struct receiver_msg *out);

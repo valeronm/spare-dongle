@@ -222,10 +222,9 @@ const struct receiver_forward *receiver_waiting(const struct receiver *r)
 	return r->waiting.number != 0 ? &r->waiting : NULL;
 }
 
-void receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function,
-			 struct receiver_msg *out)
+struct receiver_msg receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function)
 {
-	*out = error(number, feature, function, ERR_RESOURCE);
+	return error(number, feature, function, ERR_RESOURCE);
 }
 
 void receiver_sent(struct receiver *r, bool reached, struct receiver_out *out)
@@ -235,10 +234,8 @@ void receiver_sent(struct receiver *r, bool reached, struct receiver_out *out)
 		return;
 	}
 	if (!reached) {
-		struct receiver_msg m;
-
-		receiver_unanswered(r->waiting.number, r->waiting.data[1], r->waiting.data[2], &m);
-		push(out, m);
+		push(out, receiver_unanswered(r->waiting.number, r->waiting.data[1],
+					      r->waiting.data[2]));
 	}
 	r->waiting = (struct receiver_forward){0};
 }

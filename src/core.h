@@ -52,9 +52,9 @@ struct core_loop {
 	bool (*pairing)(void);
 	/* Optional: fills the devices the receiver lists. */
 	void (*receiver_view)(struct receiver_view *v);
-	/* Optional: sends the request to the device with this receiver number. Returns 0 once the loop
-	 * has taken it and anything else when the device cannot be reached. */
-	int (*receiver_forward)(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN]);
+	/* Optional: sends the request to the device with this receiver number; false when the
+	 * device cannot be reached. */
+	bool (*receiver_forward)(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN]);
 	/* Optional: ends the loop's wait so core_poll runs now. Called on the USB stack thread when
 	 * a receiver request arrives, possibly before the loop has started. */
 	void (*wake)(void);

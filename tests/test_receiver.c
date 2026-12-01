@@ -350,9 +350,8 @@ static void test_a_result_with_nothing_waiting_says_nothing(void)
 
 static void test_a_request_its_device_left_unanswered_gets_a_resource_error(void)
 {
-	struct receiver_msg m;
+	struct receiver_msg m = receiver_unanswered(0x02, 0x00, 0x1b);
 
-	receiver_unanswered(0x02, 0x00, 0x1b, &m);
 	CHECK_SHORT(&m, 0x10, 0x02, 0x8f, 0x00, 0x1b, 0x09);
 }
 
