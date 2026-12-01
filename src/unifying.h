@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "chanmove.h"
-#include "hidpp.h"
+#include "hidchan.h"
 #include "history.h"
 #include "reports.h"
 #include "unifying_pairing.h"
@@ -130,7 +130,7 @@ struct unifying_session {
 	/* A stored place while any is stored, else UNIFYING_NO_PLACE. */
 	uint8_t active;
 	struct unifying_led led;
-	struct hidpp hidpp;
+	struct hidchan chan;
 	struct device_battery battery;
 	struct unifying_queue queue;
 	struct unifying_sweep sweep;

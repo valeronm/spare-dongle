@@ -198,15 +198,15 @@ static size_t hidpp_frame(const struct hidpp_msg *m, uint8_t out[UNIFYING_FRAME_
 }
 
 /* Call it only while no other frame of the dongle's waits in the queue. */
-static size_t hidpp_request_frame(struct hidpp *x, uint8_t device_index, uint64_t now_ms,
+static size_t hidpp_request_frame(struct hidchan *c, uint8_t device_index, uint64_t now_ms,
 				  uint32_t retry_ms, uint8_t out[UNIFYING_FRAME_MAX])
 {
 	struct hidpp_msg m;
 
-	return hidpp_request(x, device_index, now_ms, retry_ms, &m) ? hidpp_frame(&m, out) : 0;
+	return hidchan_next(c, device_index, now_ms, retry_ms, &m) ? hidpp_frame(&m, out) : 0;
 }
 
-static bool hidpp_rx_frame(struct hidpp *x, struct unifying_link *l, struct device_battery *b,
+static bool hidpp_rx_frame(struct hidchan *c, struct unifying_link *l, struct device_battery *b,
 			   const struct unifying_frame *f, struct report *out)
 {
 	struct hidpp_msg m;
@@ -217,7 +217,7 @@ static bool hidpp_rx_frame(struct hidpp *x, struct unifying_link *l, struct devi
 	}
 	hidpp_msg_read(&f->bytes[2], f->len - HIDPP_FRAME_OVERHEAD, f->len == UNIFYING_FRAME_MAX,
 		       &m);
-	if (!hidpp_rx(x, b, &m, &usage) || usage == l->divert_usage) {
+	if (!hidchan_rx(c, b, &m, &usage) || usage == l->divert_usage) {
 		return false;
 	}
 	l->divert_usage = usage;
@@ -323,8 +323,8 @@ static bool activate(struct unifying_session *s, uint8_t place)
 	s->connect_in_silence = false;
 	s->search_until_ms = 0;
 	s->battery = DEVICE_BATTERY_UNKNOWN;
-	hidpp_init(&s->hidpp, DEVICE_KIND_KEYBOARD);
-	hidpp_start(&s->hidpp);
+	hidchan_init(&s->chan, DEVICE_KIND_KEYBOARD);
+	hidpp_start(&s->chan.run);
 	unifying_led_resend(&s->led);
 	return held;
 }
@@ -332,7 +332,7 @@ static bool activate(struct unifying_session *s, uint8_t place)
 void unifying_session_init(struct unifying_session *s, const struct unifying_receiver *r)
 {
 	memset(s, 0, sizeof(*s));
-	hidpp_init(&s->hidpp, DEVICE_KIND_KEYBOARD);
+	hidchan_init(&s->chan, DEVICE_KIND_KEYBOARD);
 	s->receiver = *r;
 	s->active = UNIFYING_NO_PLACE;
 	s->battery = DEVICE_BATTERY_UNKNOWN;
@@ -417,7 +417,7 @@ static void mark_heard(struct unifying_session *s, int8_t rssi, uint64_t now_ms,
 	}
 	/* The keyboard forgets a divert whenever it reconnects, which a silence can hide. */
 	if (out->heard != UNIFYING_HEARD_NONE) {
-		hidpp_start(&s->hidpp);
+		hidpp_start(&s->chan.run);
 	}
 	s->silent = false;
 	s->connect_in_silence = false;
@@ -465,7 +465,7 @@ static bool place_frame(struct unifying_session *s, uint8_t place, const struct 
 		take_over(s, place, out);
 	}
 	mark_heard(s, rssi, now_ms, out);
-	if (n == 0 && hidpp_rx_frame(&s->hidpp, l, &s->battery, f, &typed[0])) {
+	if (n == 0 && hidpp_rx_frame(&s->chan, l, &s->battery, f, &typed[0])) {
 		n = 1;
 	}
 	out->reports = n;
@@ -489,7 +489,7 @@ static bool receiver_frame(struct unifying_session *s, const struct unifying_fra
 		if (place == s->active) {
 			out->reconnected = true;
 			out->release_all = held;
-			hidpp_start(&s->hidpp);
+			hidpp_start(&s->chan.run);
 			s->connect_in_silence |= s->silent;
 		}
 	}
@@ -529,7 +529,7 @@ bool unifying_session_frame(struct unifying_session *s, uint8_t pipe, const uint
 	}
 	out->pipes = unifying_listen_pipes(&s->pairing);
 	out->listen |= out->pipes != pipes;
-	hidpp_take_event(&s->hidpp, &out->hidpp_event);
+	hidpp_take_event(&s->chan.run, &out->hidpp_event);
 	return handled;
 }
 
@@ -556,7 +556,7 @@ void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool led
 	}
 	if (s->queue.frame != UNIFYING_QUEUED_NONE && taken_count != s->queue.taken_count) {
 		if (s->queue.frame == UNIFYING_QUEUED_HIDPP) {
-			hidpp_taken(&s->hidpp, now_ms);
+			hidchan_taken(&s->chan, now_ms);
 		}
 		s->queue.frame = UNIFYING_QUEUED_NONE;
 	}
@@ -567,11 +567,11 @@ void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool led
 	/* The ACK payloads of a pairing attempt share the queue. */
 	if (s->queue.frame == UNIFYING_QUEUED_NONE && !out->send_led &&
 	    unifying_has_device(&s->pairing) && !unifying_pairing_attempting(&s->pairing)) {
-		out->hidpp_len = hidpp_request_frame(&s->hidpp, unifying_place_octet(s->active),
+		out->hidpp_len = hidpp_request_frame(&s->chan, unifying_place_octet(s->active),
 							 now_ms, 2U * active_link(s)->keepalive_ms,
 							 out->hidpp);
 	}
-	hidpp_take_event(&s->hidpp, &out->hidpp_event);
+	hidpp_take_event(&s->chan.run, &out->hidpp_event);
 	out->attempt_expired = unifying_pairing_expired(&s->pairing, now_ms);
 	if (out->attempt_expired) {
 		_Static_assert(UNIFYING_ANSWERED_1 == 1 && UNIFYING_ANSWERED_2 == 2,

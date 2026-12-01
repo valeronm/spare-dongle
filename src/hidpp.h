@@ -17,6 +17,8 @@
 #define HIDPP_LONG_LEN (HIDPP_HEADER_LEN + HIDPP_PARAMS_MAX)
 /* The software ID of the dongle's own requests. */
 #define HIDPP_SOFTWARE_ID 0x01
+/* The feature of an error reply, which carries the request's feature and function after it. */
+#define HIDPP_ERROR 0xff
 #define HIDPP_BRIGHTNESS_DOWN 0x70
 #define HIDPP_BRIGHTNESS_UP 0x6f
 #define HIDPP_HELD_LEN 8
@@ -135,6 +137,8 @@ bool hidpp_request(struct hidpp *x, uint8_t device, uint64_t now_ms, uint32_t re
 		   struct hidpp_msg *out);
 /* Records that the device took the request hidpp_request wrote. */
 void hidpp_taken(struct hidpp *x, uint64_t now_ms);
+/* Whether a request the device took is still within its retry time. */
+bool hidpp_awaiting(const struct hidpp *x, uint64_t now_ms, uint32_t retry_ms);
 /* Takes a message from the device, updating the battery it reports and following a wheel mode
  * another requester set. Returns true for a diverted-controls event, with the usage of the first
  * held control in the table, or 0. */

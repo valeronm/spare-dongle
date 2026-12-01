@@ -2,7 +2,6 @@
 #include "hidpp.h"
 
 #define HIDPP_ROOT 0x00
-#define HIDPP_ERROR 0xff
 #define HIDPP_REPROG_CONTROLS 0x1b04
 #define HIDPP_BATTERY_STATUS 0x1000
 #define HIDPP_UNIFIED_BATTERY 0x1004
@@ -256,10 +255,15 @@ static uint8_t battery_function(const struct hidpp *x)
 	return x->no_battery_status ? HIDPP_GET_UNIFIED_BATTERY : HIDPP_GET_BATTERY;
 }
 
+bool hidpp_awaiting(const struct hidpp *x, uint64_t now_ms, uint32_t retry_ms)
+{
+	return x->step != HIDPP_IDLE && x->awaiting && now_ms - x->taken_ms < retry_ms;
+}
+
 bool hidpp_request(struct hidpp *x, uint8_t device, uint64_t now_ms, uint32_t retry_ms,
 		   struct hidpp_msg *out)
 {
-	if (x->step == HIDPP_IDLE || (x->awaiting && now_ms - x->taken_ms < retry_ms)) {
+	if (x->step == HIDPP_IDLE || hidpp_awaiting(x, now_ms, retry_ms)) {
 		return false;
 	}
 	if (x->tries >= HIDPP_TRIES) {
