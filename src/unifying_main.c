@@ -411,6 +411,31 @@ static void serve_diag(const struct diag_request *req, uint64_t now)
 	}
 }
 
+static void receiver_view(struct receiver_view *v)
+{
+	unifying_session_view(&session, (uint64_t)k_uptime_get(), v);
+}
+
+static enum hidchan_host_result receiver_forward(uint8_t number, const struct hidpp_msg *request,
+						 struct hidpp_msg *reply)
+{
+	return unifying_session_from_host(&session, number, request, (uint64_t)k_uptime_get(),
+					  reply);
+}
+
+static void send_host_messages(void)
+{
+	struct hidpp_msg m;
+	uint8_t number;
+
+	if (unifying_session_take_for_host(&session, &number, &m)) {
+		core_hidpp_to_host(number, &m);
+	}
+	if (unifying_session_take_unanswered(&session, &number, &m)) {
+		core_hidpp_unanswered(number, &m);
+	}
+}
+
 static const struct core_loop loop = {
 	.home = home,
 	.take_noise = core_take_radio_noise,
@@ -422,6 +447,8 @@ static const struct core_loop loop = {
 	.replies_dropped = replies_dropped,
 	.move = move_on_request,
 	.pairing = pairing,
+	.receiver_view = receiver_view,
+	.receiver_forward = receiver_forward,
 };
 
 FUNC_NORETURN void unifying_run(int store_err)
@@ -462,9 +489,13 @@ FUNC_NORETURN void unifying_run(int store_err)
 		bool got = core_take_rx(&item, K_MSEC(TICK_MS));
 		uint64_t now = (uint64_t)k_uptime_get();
 
+		if (got) {
+			unifying_session_taken(&session, radio_replies_taken(), now);
+		}
 		if (got && unifying_session_frame(&session, item.pipe, item.data, item.len, item.rssi,
 						  now, next_nonce, aes_ecb, &frame_out)) {
 			apply_frame(&frame_out, &item);
+			send_host_messages();
 		}
 		changed = core_take_leds(&leds);
 		core_poll();
@@ -474,6 +505,7 @@ FUNC_NORETURN void unifying_run(int store_err)
 		while (core_take_request(&req)) {
 			serve_diag(&req, now);
 		}
+		send_host_messages();
 		dropped = core_rx_dropped();
 		/* A clear request zeroes the drop count. */
 		if (dropped > reported_drops) {
