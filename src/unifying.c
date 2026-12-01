@@ -205,11 +205,6 @@ static size_t hidpp_request_frame(struct hidchan *c, uint8_t device_index, uint6
 	return hidchan_next(c, device_index, now_ms, &m) ? hidpp_frame(&m, out) : 0;
 }
 
-static uint8_t receiver_number(uint8_t place)
-{
-	return (uint8_t)(place + 1);
-}
-
 static bool hidpp_rx_frame(struct unifying_session *s, struct unifying_link *l,
 			   const struct unifying_frame *f, struct report *out)
 {
@@ -223,7 +218,7 @@ static bool hidpp_rx_frame(struct unifying_session *s, struct unifying_link *l,
 		       &m);
 	hidchan_rx(&s->chan, &s->battery, &m, &rx);
 	if (rx.for_host) {
-		s->for_host = (struct unifying_host_msg){receiver_number(s->active), rx.host};
+		s->for_host = (struct unifying_host_msg){receiver_number_of(s->active), rx.host};
 	}
 	if (!rx.diverted || rx.usage == l->divert_usage) {
 		return false;
@@ -331,7 +326,7 @@ static void drop_host(struct unifying_session *s)
 	struct hidpp_msg request;
 
 	if (s->active != UNIFYING_NO_PLACE && hidchan_drop(&s->chan, &request)) {
-		s->unanswered = (struct unifying_host_msg){receiver_number(s->active), request};
+		s->unanswered = (struct unifying_host_msg){receiver_number_of(s->active), request};
 	}
 }
 
@@ -679,7 +674,7 @@ enum hidchan_host_result unifying_session_from_host(struct unifying_session *s, 
 						    const struct hidpp_msg *request,
 						    uint64_t now_ms, struct hidpp_msg *reply)
 {
-	if (s->active == UNIFYING_NO_PLACE || number != receiver_number(s->active) ||
+	if (s->active == UNIFYING_NO_PLACE || number != receiver_number_of(s->active) ||
 	    !unifying_session_connected(s, now_ms)) {
 		return HIDCHAN_REFUSED;
 	}

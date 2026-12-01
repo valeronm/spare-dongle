@@ -29,12 +29,26 @@ struct receiver_device {
 	char name[RECEIVER_NAME_MAX + 1];
 };
 
-/* devices[n] has number n + 1. */
 struct receiver_view {
 	uint8_t serial[16];
 	uint8_t version[3];
 	struct receiver_device devices[RECEIVER_SLOTS];
 };
+
+static inline uint8_t receiver_number_of(uint8_t index)
+{
+	return (uint8_t)(index + 1);
+}
+
+/* Writes the index in devices of a receiver number; false for a number no device can have. */
+static inline bool receiver_index_of(uint8_t number, uint8_t *index)
+{
+	if (number < 1 || number > RECEIVER_SLOTS) {
+		return false;
+	}
+	*index = (uint8_t)(number - 1);
+	return true;
+}
 
 /* A request for a device, addressed to device index 0xff. */
 struct receiver_forward {

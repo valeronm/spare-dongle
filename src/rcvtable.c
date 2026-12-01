@@ -12,7 +12,7 @@ uint8_t rcvtable_number(const struct rcvtable *t, const uint8_t addr[BTPOLICY_AD
 	for (uint8_t i = 0; i < RECEIVER_SLOTS; i++) {
 		if (wpid_of(&t->records[i]) != 0 &&
 		    memcmp(t->records[i].addr, addr, BTPOLICY_ADDR_LEN) == 0) {
-			return i + 1;
+			return receiver_number_of(i);
 		}
 	}
 	return 0;
@@ -20,35 +20,42 @@ uint8_t rcvtable_number(const struct rcvtable *t, const uint8_t addr[BTPOLICY_AD
 
 const uint8_t *rcvtable_address(const struct rcvtable *t, uint8_t number)
 {
-	if (number == 0 || number > RECEIVER_SLOTS || wpid_of(&t->records[number - 1]) == 0) {
+	const struct rcvtable_record *r;
+	uint8_t index;
+
+	if (!receiver_index_of(number, &index)) {
 		return NULL;
 	}
-	return t->records[number - 1].addr;
+	r = &t->records[index];
+	return wpid_of(r) == 0 ? NULL : r->addr;
 }
 
 bool rcvtable_learned(struct rcvtable *t, const struct btlist *l, const uint8_t addr[BTPOLICY_ADDR_LEN], uint16_t wpid,
 		      const uint8_t unit_id[4])
 {
 	struct rcvtable_record r = {.wpid = {(uint8_t)wpid, (uint8_t)(wpid >> 8)}};
+	struct rcvtable_record *slot;
 	uint8_t number = rcvtable_number(t, addr);
+	uint8_t index;
 
 	if (wpid == 0 || !btlist_has(l, addr)) {
 		return false;
 	}
 	for (uint8_t i = 0; number == 0 && i < RECEIVER_SLOTS; i++) {
 		if (wpid_of(&t->records[i]) == 0) {
-			number = i + 1;
+			number = receiver_number_of(i);
 		}
 	}
-	if (number == 0) {
+	if (!receiver_index_of(number, &index)) {
 		return false;
 	}
 	memcpy(r.addr, addr, BTPOLICY_ADDR_LEN);
 	memcpy(r.unit_id, unit_id, sizeof(r.unit_id));
-	if (memcmp(&t->records[number - 1], &r, sizeof(r)) == 0) {
+	slot = &t->records[index];
+	if (memcmp(slot, &r, sizeof(r)) == 0) {
 		return false;
 	}
-	t->records[number - 1] = r;
+	*slot = r;
 	return true;
 }
 

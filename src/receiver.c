@@ -96,10 +96,12 @@ static void tell(struct receiver *r, uint8_t i, const struct receiver_device *d)
 
 static const struct receiver_device *listed(const struct receiver_view *v, uint8_t number)
 {
-	if (number < 1 || number > RECEIVER_SLOTS || !v->devices[number - 1].listed) {
+	uint8_t index;
+
+	if (!receiver_index_of(number, &index)) {
 		return NULL;
 	}
-	return &v->devices[number - 1];
+	return v->devices[index].listed ? &v->devices[index] : NULL;
 }
 
 static void read_info(const struct receiver_view *v, const uint8_t *params, struct receiver_out *out)
@@ -154,7 +156,7 @@ static void receiver_register(struct receiver *r, const struct receiver_view *v,
 		push(out, m);
 		for (uint8_t i = 0; i < RECEIVER_SLOTS; i++) {
 			if (v->devices[i].listed) {
-				push(out, connection_notice(i + 1, &v->devices[i]));
+				push(out, connection_notice(receiver_number_of(i), &v->devices[i]));
 			}
 			tell(r, i, &v->devices[i]);
 		}
@@ -269,9 +271,11 @@ void receiver_sync(struct receiver *r, const struct receiver_view *v, struct rec
 			continue;
 		}
 		if (notices) {
-			push(out, d->listed ? connection_notice(i + 1, d)
-					    : message(HIDPP_SHORT_REPORT_ID, i + 1, NOTICE_UNPAIRED,
-						      UNPAIRED_ADDRESS));
+			uint8_t number = receiver_number_of(i);
+
+			push(out, d->listed ? connection_notice(number, d)
+					    : message(HIDPP_SHORT_REPORT_ID, number,
+						      NOTICE_UNPAIRED, UNPAIRED_ADDRESS));
 		}
 		tell(r, i, d);
 	}
