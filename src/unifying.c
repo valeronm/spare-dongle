@@ -205,7 +205,12 @@ static size_t hidpp_request_frame(struct hidchan *c, uint8_t device_index, uint6
 	return hidchan_next(c, device_index, now_ms, &m) ? hidpp_frame(&m, out) : 0;
 }
 
-static bool hidpp_rx_frame(struct hidchan *c, struct unifying_link *l, struct device_battery *b,
+static uint8_t receiver_number(uint8_t place)
+{
+	return (uint8_t)(place + 1);
+}
+
+static bool hidpp_rx_frame(struct unifying_session *s, struct unifying_link *l,
 			   const struct unifying_frame *f, struct report *out)
 {
 	struct hidpp_msg m;
@@ -216,7 +221,10 @@ static bool hidpp_rx_frame(struct hidchan *c, struct unifying_link *l, struct de
 	}
 	hidpp_msg_read(&f->bytes[2], f->len - HIDPP_FRAME_OVERHEAD, f->len == UNIFYING_FRAME_MAX,
 		       &m);
-	hidchan_rx(c, b, &m, &rx);
+	hidchan_rx(&s->chan, &s->battery, &m, &rx);
+	if (rx.for_host) {
+		s->for_host = (struct unifying_host_msg){receiver_number(s->active), rx.host};
+	}
 	if (!rx.diverted || rx.usage == l->divert_usage) {
 		return false;
 	}
@@ -317,6 +325,16 @@ static uint32_t link_retry_ms(const struct unifying_link *l)
 	return 2U * l->keepalive_ms;
 }
 
+/* Hands a host request the channel holds to the main loop, to be answered with an error. */
+static void drop_host(struct unifying_session *s)
+{
+	struct hidpp_msg request;
+
+	if (s->active != UNIFYING_NO_PLACE && hidchan_drop(&s->chan, &request)) {
+		s->unanswered = (struct unifying_host_msg){receiver_number(s->active), request};
+	}
+}
+
 /* True when the old keyboard held keys. */
 static bool activate(struct unifying_session *s, uint8_t place)
 {
@@ -325,6 +343,7 @@ static bool activate(struct unifying_session *s, uint8_t place)
 	if (held) {
 		forget_held(active_link(s));
 	}
+	drop_host(s);
 	s->active = place;
 	s->connect_in_silence = false;
 	s->search_until_ms = 0;
@@ -377,8 +396,12 @@ void unifying_session_forget(struct unifying_session *s, uint8_t place,
 	if (!unifying_has_device(&s->pairing)) {
 		struct unifying_receiver r = s->receiver;
 		struct pairwin window = s->pairing.window;
+		struct unifying_host_msg unanswered;
 
+		drop_host(s);
+		unanswered = s->unanswered;
 		unifying_session_init(s, &r);
+		s->unanswered = unanswered;
 		s->pairing.window = window;
 		out->window_closed = pairwin_end_attempt(&s->pairing.window, 0);
 	} else if (was_active) {
@@ -472,7 +495,7 @@ static bool place_frame(struct unifying_session *s, uint8_t place, const struct 
 		take_over(s, place, out);
 	}
 	mark_heard(s, rssi, now_ms, out);
-	if (n == 0 && hidpp_rx_frame(&s->chan, l, &s->battery, f, &typed[0])) {
+	if (n == 0 && hidpp_rx_frame(s, l, f, &typed[0])) {
 		n = 1;
 	}
 	out->reports = n;
@@ -555,18 +578,14 @@ void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool led
 		s->silent_since_ms = now_ms;
 		out->went_silent = true;
 		out->silent_ms = (uint32_t)(now_ms - s->heard_ms);
+		drop_host(s);
 	}
 	out->release_all = unifying_has_device(&s->pairing) && now_ms >= s->search_until_ms &&
 			   unifying_link_silent(active_link(s), now_ms);
 	if (leds_changed) {
 		unifying_led_want(&s->led, host_leds);
 	}
-	if (s->queue.frame != UNIFYING_QUEUED_NONE && taken_count != s->queue.taken_count) {
-		if (s->queue.frame == UNIFYING_QUEUED_HIDPP) {
-			hidchan_taken(&s->chan, now_ms);
-		}
-		s->queue.frame = UNIFYING_QUEUED_NONE;
-	}
+	unifying_session_taken(s, taken_count, now_ms);
 	if (s->queue.frame == UNIFYING_QUEUED_NONE) {
 		out->send_led = unifying_led_due(&s->led, unifying_has_device(&s->pairing),
 						 &out->leds);
@@ -621,6 +640,73 @@ void unifying_session_replies_dropped(struct unifying_session *s)
 		hidchan_untaken(&s->chan);
 	}
 	s->queue.frame = UNIFYING_QUEUED_NONE;
+}
+
+void unifying_session_taken(struct unifying_session *s, uint32_t taken_count, uint64_t now_ms)
+{
+	if (s->queue.frame != UNIFYING_QUEUED_NONE && taken_count != s->queue.taken_count) {
+		if (s->queue.frame == UNIFYING_QUEUED_HIDPP) {
+			hidchan_taken(&s->chan, now_ms);
+		}
+		s->queue.frame = UNIFYING_QUEUED_NONE;
+	}
+}
+
+void unifying_session_view(const struct unifying_session *s, uint64_t now_ms,
+			   struct receiver_view *v)
+{
+	_Static_assert(sizeof(v->devices[0].unit_id) == UNIFYING_SERIAL_LEN,
+		       "a keyboard's serial is its unit ID");
+	_Static_assert(RECEIVER_SLOTS >= UNIFYING_PLACES, "every place has a number");
+	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
+		const struct unifying_device *d = &s->pairing.devices[place];
+		struct receiver_device *out = &v->devices[place];
+
+		*out = (struct receiver_device){0};
+		if (!s->pairing.stored[place]) {
+			continue;
+		}
+		out->listed = true;
+		out->online = place == s->active && unifying_session_connected(s, now_ms);
+		out->kind = DEVICE_KIND_KEYBOARD;
+		out->wpid = (uint16_t)(d->wpid[0] << 8 | d->wpid[1]);
+		memcpy(out->unit_id, d->serial, sizeof(out->unit_id));
+		receiver_copy_name(out->name, (const char *)d->name, sizeof(d->name));
+	}
+}
+
+enum hidchan_host_result unifying_session_from_host(struct unifying_session *s, uint8_t number,
+						    const struct hidpp_msg *request,
+						    uint64_t now_ms, struct hidpp_msg *reply)
+{
+	if (s->active == UNIFYING_NO_PLACE || number != receiver_number(s->active) ||
+	    !unifying_session_connected(s, now_ms)) {
+		return HIDCHAN_REFUSED;
+	}
+	return hidchan_from_host(&s->chan, request, now_ms, reply);
+}
+
+static bool take_host_msg(struct unifying_host_msg *w, uint8_t *number, struct hidpp_msg *m)
+{
+	if (w->number == 0) {
+		return false;
+	}
+	*number = w->number;
+	*m = w->m;
+	*w = (struct unifying_host_msg){0};
+	return true;
+}
+
+bool unifying_session_take_for_host(struct unifying_session *s, uint8_t *number,
+				    struct hidpp_msg *m)
+{
+	return take_host_msg(&s->for_host, number, m);
+}
+
+bool unifying_session_take_unanswered(struct unifying_session *s, uint8_t *number,
+				      struct hidpp_msg *request)
+{
+	return take_host_msg(&s->unanswered, number, request);
 }
 
 bool unifying_session_connected(const struct unifying_session *s, uint64_t now_ms)

@@ -3393,6 +3393,161 @@ static void test_a_media_key_takes_over_and_its_release_does_not(void)
 	CHECK_EQ(out.report[0].usage, 0xe9);
 }
 
+static const struct hidpp_msg host_ping = {.device = 0xff, .feature = 0x00, .function = 0x1b,
+					   .params = {0, 0, 0x5a}, .is_long = true};
+
+static void session_run_done(struct unifying_session *s)
+{
+	struct unifying_tick_out tick;
+	struct unifying_frame_out out;
+	struct hidpp_msg m;
+	uint8_t number;
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	session_diverted(s);
+	tick_unqueued(s, 80, &tick);
+	hidpp(f, 0x00, 0x01, 0x07, 0x00, 0x00);
+	session_feed(s, f, sizeof(f), 90, &out);
+	tick_unqueued(s, 100, &tick);
+	hidpp(f, 0x07, 0x01, 0x55, 0x32, 0x01);
+	session_feed(s, f, sizeof(f), 110, &out);
+	while (unifying_session_take_for_host(s, &number, &m)) {
+	}
+}
+
+static void test_a_host_reply_in_the_frame_that_proves_the_take_reaches_the_host(void)
+{
+	struct unifying_session s;
+	struct unifying_tick_out tick;
+	struct unifying_frame_out out;
+	struct hidpp_msg reply;
+	struct hidpp_msg m;
+	uint8_t number;
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	session_run_done(&s);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 200, &reply), HIDCHAN_ACCEPTED);
+	tick_queue(&s, 210, 3, &tick);
+	CHECK(tick.hidpp_len != 0);
+	unifying_session_taken(&s, 4, 240);
+	hidpp(f, 0x00, 0x1b, 0x04, 0x05, 0x5a);
+	session_feed(&s, f, sizeof(f), 240, &out);
+	CHECK(unifying_session_take_for_host(&s, &number, &m));
+	CHECK_EQ(number, 1);
+	CHECK_EQ(m.function, 0x1b);
+	CHECK_EQ(m.params[2], 0x5a);
+	tick_queue(&s, 250, 4, &tick);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 250, &reply), HIDCHAN_ACCEPTED);
+}
+
+static void test_the_session_offers_the_host_each_keyboard_message_once(void)
+{
+	struct unifying_session s;
+	struct hidpp_msg m;
+	uint8_t number;
+
+	session_found_the_feature(&s);
+	CHECK(unifying_session_take_for_host(&s, &number, &m));
+	CHECK_EQ(number, 1);
+	CHECK_EQ(m.function & 0x0f, HIDPP_SOFTWARE_ID);
+	CHECK(!unifying_session_take_for_host(&s, &number, &m));
+}
+
+static void test_a_held_host_request_is_answered_when_its_keyboard_is_forgotten(void)
+{
+	struct unifying_session s;
+	struct unifying_forget_out forgot;
+	struct hidpp_msg reply;
+	struct hidpp_msg m;
+	uint8_t number;
+
+	session_run_done(&s);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 200, &reply), HIDCHAN_ACCEPTED);
+	unifying_session_forget(&s, 0, &forgot);
+	CHECK(unifying_session_take_unanswered(&s, &number, &m));
+	CHECK_EQ(number, 1);
+	CHECK_EQ(m.function, 0x1b);
+	CHECK(!unifying_session_take_unanswered(&s, &number, &m));
+}
+
+static void test_a_held_host_request_is_answered_when_the_keyboard_goes_silent(void)
+{
+	struct unifying_session s;
+	struct unifying_tick_out tick;
+	struct hidpp_msg reply;
+	struct hidpp_msg m;
+	uint8_t number;
+
+	session_run_done(&s);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 200, &reply), HIDCHAN_ACCEPTED);
+	tick_queue(&s, 100000, 3, &tick);
+	CHECK(tick.went_silent);
+	CHECK(unifying_session_take_unanswered(&s, &number, &m));
+	CHECK_EQ(number, 1);
+	CHECK_EQ(m.function, 0x1b);
+}
+
+static void test_a_held_host_request_is_answered_when_another_keyboard_takes_over(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct hidpp_msg reply;
+	struct hidpp_msg m;
+	uint8_t number;
+
+	session_with_places(&s, 2);
+	hear(&s, 1000, &out);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 1000, &reply), HIDCHAN_ACCEPTED);
+	send(&s, 1, media_volume_up, sizeof(media_volume_up), 1020, &out);
+	CHECK_EQ(s.active, 1);
+	CHECK(unifying_session_take_unanswered(&s, &number, &m));
+	CHECK_EQ(number, 1);
+}
+
+static void test_another_place_and_a_silent_keyboard_refuse_host_requests(void)
+{
+	struct unifying_session s;
+	struct hidpp_msg reply;
+
+	session_run_done(&s);
+	CHECK_EQ(unifying_session_from_host(&s, 0, &host_ping, 200, &reply), HIDCHAN_REFUSED);
+	CHECK_EQ(unifying_session_from_host(&s, 2, &host_ping, 200, &reply), HIDCHAN_REFUSED);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 100000, &reply), HIDCHAN_REFUSED);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 200, &reply), HIDCHAN_ACCEPTED);
+}
+
+static void test_the_view_lists_stored_places_with_only_the_heard_active_one_online(void)
+{
+	struct unifying_session s;
+	struct receiver_view v;
+	const struct unifying_device *d;
+
+	session_run_done(&s);
+	d = &s.pairing.devices[0];
+	unifying_session_view(&s, 200, &v);
+	CHECK(v.devices[0].listed);
+	CHECK(v.devices[0].online);
+	CHECK_EQ(v.devices[0].kind, DEVICE_KIND_KEYBOARD);
+	CHECK_EQ(v.devices[0].wpid, d->wpid[0] << 8 | d->wpid[1]);
+	CHECK_MEM(v.devices[0].unit_id, d->serial, sizeof(v.devices[0].unit_id));
+	CHECK_MEM(v.devices[0].name, d->name, RECEIVER_NAME_MAX);
+	CHECK(!v.devices[1].listed);
+	unifying_session_view(&s, 100000, &v);
+	CHECK(v.devices[0].listed);
+	CHECK(!v.devices[0].online);
+}
+
+static void test_the_view_shows_a_name_byte_outside_ascii_as_a_question_mark(void)
+{
+	struct unifying_session s;
+	struct receiver_view v;
+
+	session_paired(&s);
+	memcpy(s.pairing.devices[0].name, "K\xe9y", 4);
+	unifying_session_view(&s, 0, &v);
+	CHECK_EQ(strcmp(v.devices[0].name, "K?y"), 0);
+}
+
 static void test_each_place_keeps_its_counter_across_takeovers(void)
 {
 	struct unifying_session s;
@@ -3910,6 +4065,14 @@ int main(void)
 	RUN(test_any_valid_frame_takes_over_from_a_silent_keyboard);
 	RUN(test_a_place_outside_the_table_changes_nothing);
 	RUN(test_a_media_key_takes_over_and_its_release_does_not);
+	RUN(test_a_host_reply_in_the_frame_that_proves_the_take_reaches_the_host);
+	RUN(test_the_session_offers_the_host_each_keyboard_message_once);
+	RUN(test_a_held_host_request_is_answered_when_its_keyboard_is_forgotten);
+	RUN(test_a_held_host_request_is_answered_when_the_keyboard_goes_silent);
+	RUN(test_a_held_host_request_is_answered_when_another_keyboard_takes_over);
+	RUN(test_another_place_and_a_silent_keyboard_refuse_host_requests);
+	RUN(test_the_view_lists_stored_places_with_only_the_heard_active_one_online);
+	RUN(test_the_view_shows_a_name_byte_outside_ascii_as_a_question_mark);
 	RUN(test_each_place_keeps_its_counter_across_takeovers);
 	RUN(test_a_connect_frame_resets_only_its_own_places_counter);
 	RUN(test_a_new_pairing_takes_a_place_beside_the_stored_one);

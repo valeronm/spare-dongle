@@ -276,3 +276,11 @@ void receiver_sync(struct receiver *r, const struct receiver_view *v, struct rec
 		tell(r, i, d);
 	}
 }
+
+/* Solaar decodes a name as ASCII, and one other byte fails its whole listing. */
+void receiver_copy_name(char out[RECEIVER_NAME_MAX + 1], const char *name, size_t len)
+{
+	for (size_t n = 0; n < RECEIVER_NAME_MAX && n < len && name[n]; n++) {
+		out[n] = name[n] >= ' ' && name[n] <= '~' ? name[n] : '?';
+	}
+}

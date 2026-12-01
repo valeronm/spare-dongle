@@ -65,14 +65,6 @@ bool rcvtable_reconcile(struct rcvtable *t, const struct btlist *l)
 	return changed;
 }
 
-/* Solaar decodes a name as ASCII, and one other byte fails its whole listing. */
-static void copy_name(char *out, const char *name, size_t len)
-{
-	for (size_t n = 0; n < RECEIVER_NAME_MAX && n < len && name[n]; n++) {
-		out[n] = name[n] >= ' ' && name[n] <= '~' ? name[n] : '?';
-	}
-}
-
 void rcvtable_view(const struct rcvtable *t, const struct btlist *l,
 		   const uint8_t *const connected[DEVICE_SLOTS], struct receiver_view *v)
 {
@@ -90,7 +82,7 @@ void rcvtable_view(const struct rcvtable *t, const struct btlist *l,
 		d->kind = (enum device_kind)e->kind;
 		d->wpid = wpid_of(r);
 		memcpy(d->unit_id, r->unit_id, sizeof(d->unit_id));
-		copy_name(d->name, e->name, BTLIST_NAME_LEN);
+		receiver_copy_name(d->name, e->name, BTLIST_NAME_LEN);
 		d->online = btlist_slot(connected, r->addr) != DEVICE_NO_SLOT;
 	}
 }
