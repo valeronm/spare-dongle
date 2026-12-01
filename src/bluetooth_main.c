@@ -494,7 +494,6 @@ static bool take_input(uint8_t slot, bool pressed)
 static void answer_unanswered(uint8_t slot)
 {
 	struct hidpp_msg unanswered;
-	uint8_t data[RECEIVER_DATA_LEN] = {0};
 	struct receiver_msg msg;
 	uint8_t number;
 
@@ -503,8 +502,7 @@ static void answer_unanswered(uint8_t slot)
 	}
 	number = rcvtable_number(&numbers, btpolicy_last_peer(&policy, slot));
 	if (number != 0) {
-		hidpp_msg_write(&unanswered, data, sizeof(data));
-		receiver_unanswered(number, data, &msg);
+		receiver_unanswered(number, unanswered.feature, unanswered.function, &msg);
 		usb_hidpp_send(&msg);
 	}
 }
@@ -694,11 +692,6 @@ static void on_event(const struct ble_event *ev)
 	case BLE_FORGOTTEN:
 		on_forgotten(ev);
 		break;
-	case BLE_WRITTEN:
-		if (btpolicy_is_ready(&policy, ev->slot)) {
-			hidchan_taken(&runs[ev->slot].chan, k_uptime_get_32());
-		}
-		break;
 	}
 }
 
@@ -829,15 +822,14 @@ static void run_hidpp(uint8_t slot, uint32_t now)
 		return;
 	}
 	hidpp_want_hires(x, usb_mouse_wheel_steps() != 1);
-	if (ble_hidpp_free(slot) && hidchan_next(ch, HIDPP_DEVICE_INDEX, now, HIDPP_RETRY_MS, &m)) {
+	if (hidchan_next(ch, HIDPP_DEVICE_INDEX, now, HIDPP_RETRY_MS, &m)) {
 		uint8_t data[HIDPP_LONG_LEN] = {0};
-		int err;
 
 		hidpp_msg_write(&m, data, sizeof(data));
-		err = ble_send_hidpp(slot, data);
-		/* A failed send counts as a try, so a report the device lacks ends the run; a queued
-		 * write is taken at BLE_WRITTEN. */
-		if (err != 0 && err != -EBUSY) {
+		/* A failed send counts as a try, so a report the device lacks ends the run. */
+		if (ble_send_hidpp(slot, data) == -EBUSY) {
+			hidchan_untaken(ch);
+		} else {
 			hidchan_taken(ch, now);
 		}
 	}

@@ -20,7 +20,7 @@ struct hidchan {
 	bool host_waiting;
 	bool host_out;
 	uint64_t host_out_ms;
-	/* Given to the transport by hidchan_next and not yet taken. */
+	/* Given to the transport by hidchan_next and not yet taken or untaken. */
 	enum hidchan_client handed;
 	bool host_turn;
 };
@@ -31,17 +31,17 @@ void hidchan_init(struct hidchan *c, enum device_kind kind);
  * within retry_ms. */
 bool hidchan_from_host(struct hidchan *c, const struct hidpp_msg *m, uint64_t now_ms,
 		       uint32_t retry_ms);
-/* Writes the request to send now and returns true; false while one is out. Call it again until the
- * transport takes one: an untaken request is given again. */
+/* Writes the request to send now and returns true; false while one is out or handed to the
+ * transport. The transport answers each one it is given with hidchan_taken or hidchan_untaken. */
 bool hidchan_next(struct hidchan *c, uint8_t device, uint64_t now_ms, uint32_t retry_ms,
 		  struct hidpp_msg *out);
 /* Records that the transport took the request hidchan_next last wrote. */
 void hidchan_taken(struct hidchan *c, uint64_t now_ms);
+/* The transport could not send the request hidchan_next last wrote, which is given again. */
+void hidchan_untaken(struct hidchan *c);
 /* Takes a message from the device; returns what hidpp_rx returns. */
 bool hidchan_rx(struct hidchan *c, struct device_battery *b, const struct hidpp_msg *m,
 		uint16_t *usage);
-/* Whether the host is to see the message: anything but a reply to the dongle's own request. */
-bool hidchan_for_host(const struct hidpp_msg *m);
 /* The device disconnected. Returns true, with the request in unanswered, when a host request was
  * waiting or out. */
 bool hidchan_drop(struct hidchan *c, struct hidpp_msg *unanswered);

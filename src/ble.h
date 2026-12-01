@@ -34,8 +34,6 @@ enum ble_event_type {
 	BLE_REPORT,
 	BLE_BATTERY,
 	BLE_FORGOTTEN,
-	/* The HID++ request ble_send_hidpp queued was handed to the stack, or failed. */
-	BLE_WRITTEN,
 };
 
 enum ble_stage {
@@ -130,9 +128,6 @@ size_t ble_copy_map(uint8_t slot, uint8_t *out, size_t cap);
 void ble_disconnect(uint8_t slot);
 /* Disconnects as a host that is powering off does. */
 void ble_power_off(uint8_t slot);
-/* Whether the device's HID++ send slot is free. Asking the channel for a request between a queued
- * write and its BLE_WRITTEN could switch clients and credit the write to the wrong one. */
-bool ble_hidpp_free(uint8_t slot);
 /* Queues a HID++ long report for the device; -EBUSY while the last one waits to be written,
  * -ENOTCONN without a connection, -ENOENT when the device has no such report. */
 int ble_send_hidpp(uint8_t slot, const uint8_t data[HIDPP_LONG_LEN]);

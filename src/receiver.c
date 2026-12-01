@@ -12,7 +12,6 @@ _Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same 
 #define GET_SHORT 0x81
 #define GET_LONG 0x83
 #define ERROR_REPLY 0x8f
-#define HIDPP2_ERROR 0xff
 
 #define REG_NOTIFICATIONS 0x00
 #define REG_CONNECTION 0x02
@@ -223,22 +222,22 @@ const struct receiver_forward *receiver_waiting(const struct receiver *r)
 	return r->waiting.number != 0 ? &r->waiting : NULL;
 }
 
-void receiver_unanswered(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],
+void receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function,
 			 struct receiver_msg *out)
 {
-	*out = error(number, data[1], data[2], ERR_RESOURCE);
+	*out = error(number, feature, function, ERR_RESOURCE);
 }
 
-void receiver_sent(struct receiver *r, enum receiver_send result, struct receiver_out *out)
+void receiver_sent(struct receiver *r, bool reached, struct receiver_out *out)
 {
 	*out = (struct receiver_out){0};
 	if (r->waiting.number == 0) {
 		return;
 	}
-	if (result != RECEIVER_SENT) {
+	if (!reached) {
 		struct receiver_msg m;
 
-		receiver_unanswered(r->waiting.number, r->waiting.data, &m);
+		receiver_unanswered(r->waiting.number, r->waiting.data[1], r->waiting.data[2], &m);
 		push(out, m);
 	}
 	r->waiting = (struct receiver_forward){0};
@@ -247,7 +246,7 @@ void receiver_sent(struct receiver *r, enum receiver_send result, struct receive
 bool receiver_from_device(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],
 			  struct receiver_msg *out)
 {
-	uint8_t function = data[1] == HIDPP2_ERROR ? data[3] : data[2];
+	uint8_t function = data[1] == HIDPP_ERROR ? data[3] : data[2];
 
 	if ((function & 0x0f) == HIDPP_SOFTWARE_ID) {
 		return false;

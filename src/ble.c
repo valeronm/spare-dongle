@@ -1190,9 +1190,6 @@ static void write_due(struct k_work *work)
 				again = true;
 				continue;
 			}
-			/* Before the slot is freed, so the loop takes the event before it can ask the
-			 * channel for the next request. */
-			emit(l, (struct ble_event){.type = BLE_WRITTEN});
 			k_sched_lock();
 			l->hidpp_out.due = false;
 			k_sched_unlock();
@@ -1201,16 +1198,6 @@ static void write_due(struct k_work *work)
 	if (again) {
 		k_work_schedule(&writes, K_MSEC(1));
 	}
-}
-
-bool ble_hidpp_free(uint8_t slot)
-{
-	bool free;
-
-	k_sched_lock();
-	free = !links[slot].hidpp_out.due;
-	k_sched_unlock();
-	return free;
 }
 
 int ble_send_hidpp(uint8_t slot, const uint8_t data[HIDPP_LONG_LEN])

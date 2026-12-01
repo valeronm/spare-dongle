@@ -197,12 +197,14 @@ static size_t hidpp_frame(const struct hidpp_msg *m, uint8_t out[UNIFYING_FRAME_
 	return unifying_frame_seal(out, len);
 }
 
-/* Call it only while no other frame of the dongle's waits in the queue. */
+/* Call it only while no frame of the dongle's waits in the queue: a request handed earlier was then
+ * never queued or its frame was dropped. */
 static size_t hidpp_request_frame(struct hidchan *c, uint8_t device_index, uint64_t now_ms,
 				  uint32_t retry_ms, uint8_t out[UNIFYING_FRAME_MAX])
 {
 	struct hidpp_msg m;
 
+	hidchan_untaken(c);
 	return hidchan_next(c, device_index, now_ms, retry_ms, &m) ? hidpp_frame(&m, out) : 0;
 }
 

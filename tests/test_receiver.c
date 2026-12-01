@@ -299,11 +299,11 @@ static void test_malformed_reports_give_nothing(void)
 	CHECK(!receiver_waiting(&r));
 }
 
-static struct receiver_out sent(struct receiver *r, enum receiver_send result)
+static struct receiver_out sent(struct receiver *r, bool reached)
 {
 	struct receiver_out out;
 
-	receiver_sent(r, result, &out);
+	receiver_sent(r, reached, &out);
 	return out;
 }
 
@@ -323,7 +323,7 @@ static void test_a_sent_request_stops_waiting(void)
 	struct receiver_out out;
 
 	forwarded(&r);
-	out = sent(&r, RECEIVER_SENT);
+	out = sent(&r, true);
 	CHECK_EQ(out.count, 0);
 	CHECK(!receiver_waiting(&r));
 }
@@ -334,7 +334,7 @@ static void test_an_unreachable_device_is_answered_at_once(void)
 	struct receiver_out out;
 
 	forwarded(&r);
-	out = sent(&r, RECEIVER_UNREACHABLE);
+	out = sent(&r, false);
 	CHECK_EQ(out.count, 1);
 	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x00, 0x1b, 0x09);
 	CHECK(!receiver_waiting(&r));
@@ -343,17 +343,16 @@ static void test_an_unreachable_device_is_answered_at_once(void)
 static void test_a_result_with_nothing_waiting_says_nothing(void)
 {
 	struct receiver r = {0};
-	struct receiver_out out = sent(&r, RECEIVER_UNREACHABLE);
+	struct receiver_out out = sent(&r, false);
 
 	CHECK_EQ(out.count, 0);
 }
 
 static void test_a_request_its_device_left_unanswered_gets_a_resource_error(void)
 {
-	const uint8_t data[RECEIVER_DATA_LEN] = {0xff, 0x00, 0x1b};
 	struct receiver_msg m;
 
-	receiver_unanswered(0x02, data, &m);
+	receiver_unanswered(0x02, 0x00, 0x1b, &m);
 	CHECK_SHORT(&m, 0x10, 0x02, 0x8f, 0x00, 0x1b, 0x09);
 }
 

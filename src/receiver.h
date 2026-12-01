@@ -59,21 +59,16 @@ struct receiver_out {
 	size_t count;
 };
 
-enum receiver_send {
-	RECEIVER_SENT,
-	RECEIVER_UNREACHABLE,
-};
-
 /* A request for a device that is online starts waiting; not called while one waits. */
 void receiver_from_host(struct receiver *r, const struct receiver_view *v, const uint8_t *report,
 			size_t len, struct receiver_out *out);
 /* The request to send to its device, or NULL when none waits. */
 const struct receiver_forward *receiver_waiting(const struct receiver *r);
-/* Takes the outcome of sending the waiting request, which stops waiting. An unreachable one is
- * answered with an error in out. */
-void receiver_sent(struct receiver *r, enum receiver_send result, struct receiver_out *out);
+/* Takes the outcome of sending the waiting request, which stops waiting. One that did not reach
+ * its device is answered with an error in out. */
+void receiver_sent(struct receiver *r, bool reached, struct receiver_out *out);
 /* The error a host request gets when its device leaves before answering. */
-void receiver_unanswered(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],
+void receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function,
 			 struct receiver_msg *out);
 /* False for a reply to the dongle's own request. */
 bool receiver_from_device(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],

@@ -498,7 +498,7 @@ static void poll_forward(void)
 	if (loop->receiver_forward) {
 		reached = loop->receiver_forward(f->number, f->data) == 0;
 	}
-	receiver_sent(&receiver, reached ? RECEIVER_SENT : RECEIVER_UNREACHABLE, &out);
+	receiver_sent(&receiver, reached, &out);
 	send_all(&out);
 }
 

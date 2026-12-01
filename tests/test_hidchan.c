@@ -93,6 +93,21 @@ static void test_the_run_and_the_host_take_turns(void)
 	CHECK(is_run(&m));
 }
 
+static void test_nothing_more_is_given_while_a_request_waits_to_be_taken(void)
+{
+	struct hidchan c;
+	struct hidpp_msg h = host_request(0x05, 1);
+	struct hidpp_msg m;
+
+	keyboard(&c);
+	CHECK(hidchan_from_host(&c, &h, 0, RETRY));
+	CHECK(hidchan_next(&c, DEVICE, 0, RETRY, &m));
+	CHECK(is_run(&m));
+	CHECK(!hidchan_next(&c, DEVICE, 10, RETRY, &m));
+	hidchan_taken(&c, 10);
+	CHECK(!hidchan_next(&c, DEVICE, 20, RETRY, &m));
+}
+
 static void test_an_untaken_request_is_given_again(void)
 {
 	struct hidchan c;
@@ -103,6 +118,7 @@ static void test_an_untaken_request_is_given_again(void)
 	CHECK(hidchan_from_host(&c, &h, 0, RETRY));
 	CHECK(hidchan_next(&c, DEVICE, 0, RETRY, &m));
 	CHECK(is_host(&m));
+	hidchan_untaken(&c);
 	CHECK(hidchan_next(&c, DEVICE, 10, RETRY, &m));
 	CHECK(is_host(&m));
 }
@@ -178,19 +194,6 @@ static void test_a_second_host_request_waits_behind_one_not_yet_sent(void)
 	next(&c, 0);
 	CHECK(hidchan_from_host(&c, &h, 0, RETRY));
 	CHECK(!hidchan_from_host(&c, &h, 0, RETRY));
-}
-
-static void test_replies_to_the_dongle_stay_in_it_and_the_rest_reach_the_host(void)
-{
-	struct hidpp_msg own = {.feature = 0x00, .function = 0x01};
-	struct hidpp_msg own_error = {.feature = 0xff, .function = 0x00, .params = {0x01}};
-	struct hidpp_msg host = {.feature = 0x05, .function = 0x1b};
-	struct hidpp_msg event = {.feature = 0x05, .function = 0x00};
-
-	CHECK(!hidchan_for_host(&own));
-	CHECK(!hidchan_for_host(&own_error));
-	CHECK(hidchan_for_host(&host));
-	CHECK(hidchan_for_host(&event));
 }
 
 static void test_a_drop_returns_a_waiting_host_request(void)
@@ -285,13 +288,13 @@ int main(void)
 	RUN(test_a_host_request_goes_out_when_the_run_has_nothing);
 	RUN(test_nothing_goes_out_while_the_runs_request_is_out);
 	RUN(test_the_run_and_the_host_take_turns);
+	RUN(test_nothing_more_is_given_while_a_request_waits_to_be_taken);
 	RUN(test_an_untaken_request_is_given_again);
 	RUN(test_a_host_request_out_frees_the_channel_at_its_retry_time_and_is_not_sent_again);
 	RUN(test_an_error_for_the_host_request_frees_the_channel);
 	RUN(test_an_event_does_not_free_the_channel);
 	RUN(test_a_host_request_after_the_one_out_ran_out_of_time_is_taken);
 	RUN(test_a_second_host_request_waits_behind_one_not_yet_sent);
-	RUN(test_replies_to_the_dongle_stay_in_it_and_the_rest_reach_the_host);
 	RUN(test_a_drop_returns_a_waiting_host_request);
 	RUN(test_a_drop_returns_a_host_request_out);
 	RUN(test_a_drop_with_no_host_request_returns_nothing);
