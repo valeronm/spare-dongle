@@ -1920,6 +1920,7 @@ static void test_a_move_holds_keys_and_silence_while_the_keyboard_searches(void)
 	struct unifying_session s;
 	struct unifying_tick_out out;
 	uint64_t found_by = 100 + UNIFYING_MOVE_SEARCH_MS;
+	uint64_t idle_gap = 2 * (uint64_t)UNIFYING_KEEPALIVE_DEFAULT_MS;
 
 	holding_a_key(&s);
 	CHECK_EQ(unifying_session_move(&s, 41, 100), CHANMOVE_DONE);
@@ -1928,9 +1929,9 @@ static void test_a_move_holds_keys_and_silence_while_the_keyboard_searches(void)
 	CHECK(!out.went_silent);
 	tick_unqueued(&s, found_by, &out);
 	CHECK(out.release_all);
-	tick_unqueued(&s, found_by + 2 * s.links[0].keepalive_ms - 1, &out);
+	tick_unqueued(&s, found_by + idle_gap - 1, &out);
 	CHECK(!out.went_silent);
-	tick_unqueued(&s, found_by + 2 * s.links[0].keepalive_ms, &out);
+	tick_unqueued(&s, found_by + idle_gap, &out);
 	CHECK(out.went_silent);
 }
 
@@ -1957,7 +1958,7 @@ static void test_a_move_to_the_current_channel_keeps_the_silence_timer(void)
 
 	holding_a_key(&s);
 	CHECK_EQ(unifying_session_move(&s, s.channel, 100), CHANMOVE_DONE);
-	tick_unqueued(&s, 30 + 2 * s.links[0].keepalive_ms, &out);
+	tick_unqueued(&s, 30 + 2 * (uint64_t)UNIFYING_KEEPALIVE_DEFAULT_MS, &out);
 	CHECK(out.went_silent);
 }
 
@@ -2868,6 +2869,23 @@ static void test_silence_is_reported_once_and_the_next_frame_ends_it(void)
 	hear(&s, silent + 5000, &out);
 	CHECK_EQ(out.heard, UNIFYING_HEARD_AGAIN);
 	CHECK_EQ(out.down_ms, 5000);
+}
+
+static void test_a_gap_an_idle_keyboard_could_leave_is_no_silence_after_a_short_keep_alive(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out frame;
+	struct unifying_tick_out out;
+	uint64_t idle_gap = 2 * (uint64_t)UNIFYING_KEEPALIVE_DEFAULT_MS;
+
+	session_heard(&s);
+	unifying_session_frame(&s, PIPE_0, set_keep_alive_88, sizeof(set_keep_alive_88), -60, 30,
+			       nonce, fake_aes, &frame);
+	tick_unqueued(&s, 30 + 2 * 88 + 1, &out);
+	CHECK(!out.went_silent);
+	CHECK(unifying_session_connected(&s, 30 + idle_gap - 1));
+	tick_unqueued(&s, 30 + idle_gap, &out);
+	CHECK(out.went_silent);
 }
 
 static void test_a_connect_frame_during_the_silence_makes_it_a_wake(void)
@@ -4057,6 +4075,7 @@ int main(void)
 	RUN(test_a_session_releases_a_held_key_on_a_connect_frame_only);
 	RUN(test_the_first_frame_is_first_contact_counted_from_the_start);
 	RUN(test_silence_is_reported_once_and_the_next_frame_ends_it);
+	RUN(test_a_gap_an_idle_keyboard_could_leave_is_no_silence_after_a_short_keep_alive);
 	RUN(test_a_connect_frame_during_the_silence_makes_it_a_wake);
 	RUN(test_a_connect_frame_while_connected_is_a_reconnect_not_a_wake);
 	RUN(test_an_unpaired_session_never_goes_silent);

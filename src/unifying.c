@@ -300,9 +300,15 @@ static struct unifying_link *active_link(struct unifying_session *s)
 	return &s->links[s->active];
 }
 
+/* A busy keyboard shortens its keep-alive to tens of milliseconds, too short to judge silence by. */
 static bool quiet_too_long(const struct unifying_session *s, uint64_t now_ms)
 {
 	uint64_t since = s->heard_ms;
+	uint16_t keepalive = s->links[s->active].keepalive_ms;
+
+	if (keepalive < UNIFYING_KEEPALIVE_DEFAULT_MS) {
+		keepalive = UNIFYING_KEEPALIVE_DEFAULT_MS;
+	}
 
 	if (s->search_until_ms > since) {
 		since = s->search_until_ms;
@@ -312,7 +318,7 @@ static bool quiet_too_long(const struct unifying_session *s, uint64_t now_ms)
 	if (now_ms <= since) {
 		return false;
 	}
-	return now_ms - since >= 2 * (uint64_t)s->links[s->active].keepalive_ms;
+	return now_ms - since >= 2 * (uint64_t)keepalive;
 }
 
 /* An idle keyboard takes a request only with its next keep-alive frame. */
