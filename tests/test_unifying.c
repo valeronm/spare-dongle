@@ -775,6 +775,14 @@ static void test_a_record_is_kept_per_place(void)
 
 static void session_paired(struct unifying_session *s);
 
+static void tick_unqueued(struct unifying_session *s, uint64_t now, struct unifying_tick_out *out)
+{
+	unifying_session_tick(s, now, false, 0, 0, out);
+	if (out->hidpp_len != 0) {
+		unifying_session_hidpp_unqueued(s);
+	}
+}
+
 static void test_a_window_that_ran_out_stays_closed_past_32_bits_of_uptime(void)
 {
 	struct unifying_session s;
@@ -784,7 +792,7 @@ static void test_a_window_that_ran_out_stays_closed_past_32_bits_of_uptime(void)
 
 	session_paired(&s);
 	unifying_session_open_pairing(&s, 0);
-	unifying_session_tick(&s, DIAG_PAIR_WINDOW_MS, false, 0, 0, &tick);
+	tick_unqueued(&s, DIAG_PAIR_WINDOW_MS, &tick);
 	request_1(f, 0xe1, 0x05);
 	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, (1ULL << 32) + 10, nonce,
 			       NULL, &out);
@@ -1845,10 +1853,10 @@ static void test_the_tick_moves_the_channel_while_pairing_is_open(void)
 
 	unifying_session_init(&s, &receiver);
 	unifying_session_open_pairing(&s, 0);
-	unifying_session_tick(&s, UNIFYING_SWEEP_DWELL_MS, false, 0, 0, &out);
+	tick_unqueued(&s, UNIFYING_SWEEP_DWELL_MS, &out);
 	CHECK(out.set_channel);
 	CHECK_EQ(out.channel, s.channel);
-	unifying_session_tick(&s, UNIFYING_SWEEP_DWELL_MS + 1, false, 0, 0, &out);
+	tick_unqueued(&s, UNIFYING_SWEEP_DWELL_MS + 1, &out);
 	CHECK(!out.set_channel);
 }
 
@@ -1859,7 +1867,7 @@ static void test_a_move_sets_the_channel_and_holds_while_pairing_is_closed(void)
 
 	session_paired(&s);
 	CHECK_EQ(unifying_session_move(&s, 41, 1000), CHANMOVE_DONE);
-	unifying_session_tick(&s, 1001, false, 0, 0, &out);
+	tick_unqueued(&s, 1001, &out);
 	CHECK(!out.set_channel);
 	CHECK_EQ(s.channel, 41);
 }
@@ -1873,7 +1881,7 @@ static void test_a_stored_keyboard_keeps_its_channel_while_pairing_is_open(void)
 	CHECK_EQ(unifying_session_move(&s, 41, 1000), CHANMOVE_DONE);
 	unifying_session_open_pairing(&s, 1000);
 	for (uint64_t t = 1000; t < 1000 + DIAG_PAIR_WINDOW_MS; t += UNIFYING_SWEEP_DWELL_MS) {
-		unifying_session_tick(&s, t, false, 0, 0, &out);
+		tick_unqueued(&s, t, &out);
 		CHECK(!out.set_channel);
 	}
 	CHECK_EQ(s.channel, 41);
@@ -1915,14 +1923,14 @@ static void test_a_move_holds_keys_and_silence_while_the_keyboard_searches(void)
 
 	holding_a_key(&s);
 	CHECK_EQ(unifying_session_move(&s, 41, 100), CHANMOVE_DONE);
-	unifying_session_tick(&s, found_by - 1, false, 0, 0, &out);
+	tick_unqueued(&s, found_by - 1, &out);
 	CHECK(!out.release_all);
 	CHECK(!out.went_silent);
-	unifying_session_tick(&s, found_by, false, 0, 0, &out);
+	tick_unqueued(&s, found_by, &out);
 	CHECK(out.release_all);
-	unifying_session_tick(&s, found_by + 2 * s.links[0].keepalive_ms - 1, false, 0, 0, &out);
+	tick_unqueued(&s, found_by + 2 * s.links[0].keepalive_ms - 1, &out);
 	CHECK(!out.went_silent);
-	unifying_session_tick(&s, found_by + 2 * s.links[0].keepalive_ms, false, 0, 0, &out);
+	tick_unqueued(&s, found_by + 2 * s.links[0].keepalive_ms, &out);
 	CHECK(out.went_silent);
 }
 
@@ -1936,9 +1944,9 @@ static void test_hearing_the_keyboard_after_a_move_ends_the_wait(void)
 	CHECK_EQ(unifying_session_move(&s, 41, 100), CHANMOVE_DONE);
 	unifying_session_frame(&s, PIPE_0, keep_alive_1100, sizeof(keep_alive_1100),
 			       -60, 150, nonce, fake_aes, &out);
-	unifying_session_tick(&s, 150 + 2 * s.links[0].keepalive_ms, false, 0, 0, &tick);
+	tick_unqueued(&s, 150 + 2 * s.links[0].keepalive_ms, &tick);
 	CHECK(tick.went_silent);
-	unifying_session_tick(&s, 150 + 2 * s.links[0].keepalive_ms + 1, false, 0, 0, &tick);
+	tick_unqueued(&s, 150 + 2 * s.links[0].keepalive_ms + 1, &tick);
 	CHECK(tick.release_all);
 }
 
@@ -1949,7 +1957,7 @@ static void test_a_move_to_the_current_channel_keeps_the_silence_timer(void)
 
 	holding_a_key(&s);
 	CHECK_EQ(unifying_session_move(&s, s.channel, 100), CHANMOVE_DONE);
-	unifying_session_tick(&s, 30 + 2 * s.links[0].keepalive_ms, false, 0, 0, &out);
+	tick_unqueued(&s, 30 + 2 * s.links[0].keepalive_ms, &out);
 	CHECK(out.went_silent);
 }
 
@@ -1983,7 +1991,7 @@ static void test_a_move_works_on_a_silent_paired_keyboard(void)
 	struct unifying_tick_out out;
 
 	holding_a_key(&s);
-	unifying_session_tick(&s, 100000, false, 0, 0, &out);
+	tick_unqueued(&s, 100000, &out);
 	CHECK_EQ(unifying_session_move(&s, 44, 100000), CHANMOVE_DONE);
 	CHECK_EQ(s.channel, 44);
 }
@@ -2089,7 +2097,7 @@ static void session_found_the_feature(struct unifying_session *s)
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_heard(s);
-	unifying_session_tick(s, 20, false, 0, 0, &tick);
+	tick_unqueued(s, 20, &tick);
 	hidpp(f, 0x00, 0x01, 0x08, 0x00, 0x04);
 	session_feed(s, f, sizeof(f), 30, &out);
 }
@@ -2101,10 +2109,10 @@ static void session_diverted(struct unifying_session *s)
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_found_the_feature(s);
-	unifying_session_tick(s, 40, false, 0, 0, &tick);
+	tick_unqueued(s, 40, &tick);
 	divert_reply(f, 0xc7);
 	session_feed(s, f, sizeof(f), 50, &out);
-	unifying_session_tick(s, 60, false, 0, 0, &tick);
+	tick_unqueued(s, 60, &tick);
 	divert_reply(f, 0xc8);
 	session_feed(s, f, sizeof(f), 70, &out);
 }
@@ -2163,7 +2171,7 @@ static void test_a_heard_keyboard_is_asked_where_its_reprogrammable_controls_are
 	struct unifying_tick_out out;
 
 	session_heard(&s);
-	unifying_session_tick(&s, 20, false, 0, 0, &out);
+	tick_unqueued(&s, 20, &out);
 	check_hidpp(&out, find_request, sizeof(find_request));
 }
 
@@ -2176,20 +2184,20 @@ static void test_the_brightness_keys_are_diverted_in_turn_and_reported_once(void
 	uint8_t want[UNIFYING_FRAME_MAX];
 
 	session_found_the_feature(&s);
-	unifying_session_tick(&s, 40, false, 0, 0, &tick);
+	tick_unqueued(&s, 40, &tick);
 	divert_request(want, 0xc7);
 	check_hidpp(&tick, want, sizeof(want));
 	CHECK_EQ(want[UNIFYING_FRAME_MAX - 1], 0xe5);
 	divert_reply(f, 0xc7);
 	session_feed(&s, f, sizeof(f), 50, &out);
 	CHECK(!out.hidpp_event.pending);
-	unifying_session_tick(&s, 60, false, 0, 0, &tick);
+	tick_unqueued(&s, 60, &tick);
 	divert_request(want, 0xc8);
 	check_hidpp(&tick, want, sizeof(want));
 	divert_reply(f, 0xc8);
 	session_feed(&s, f, sizeof(f), 70, &out);
 	check_end(&out.hidpp_event, HISTORY_DIVERT_FINISHED, 2, 0, 0);
-	unifying_session_tick(&s, 80, false, 0, 0, &tick);
+	tick_unqueued(&s, 80, &tick);
 	check_hidpp(&tick, find_battery_request, sizeof(find_battery_request));
 	CHECK(!tick.hidpp_event.pending);
 }
@@ -2204,7 +2212,7 @@ static void test_an_unanswered_lookup_is_sent_again_then_given_up(void)
 
 	session_heard(&s);
 	now = run_out_retries(&s, 20, &taken, find_request, sizeof(find_request));
-	unifying_session_tick(&s, now, false, 0, 0, &out);
+	tick_unqueued(&s, now, &out);
 	CHECK_EQ(out.hidpp_len, 0);
 	check_end(&out.hidpp_event, HISTORY_DIVERT_UNANSWERED, 0, 0, 0);
 	tick_queue(&s, now + 1, taken, &out);
@@ -2224,7 +2232,7 @@ static void test_an_unanswered_divert_reports_its_control(void)
 	session_found_the_feature(&s);
 	divert_request(want, 0xc7);
 	now = run_out_retries(&s, 40, &taken, want, sizeof(want));
-	unifying_session_tick(&s, now, false, 0, 0, &out);
+	tick_unqueued(&s, now, &out);
 	check_end(&out.hidpp_event, HISTORY_DIVERT_UNANSWERED, 0, 0, 0x00c7);
 }
 
@@ -2236,11 +2244,11 @@ static void test_a_keyboard_without_reprogrammable_controls_is_reported_and_left
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_heard(&s);
-	unifying_session_tick(&s, 20, false, 0, 0, &tick);
+	tick_unqueued(&s, 20, &tick);
 	hidpp(f, 0x00, 0x01, 0x00, 0x00, 0x00);
 	session_feed(&s, f, sizeof(f), 30, &out);
 	check_end(&out.hidpp_event, HISTORY_DIVERT_NO_FEATURE, 0, 0, 0);
-	unifying_session_tick(&s, 40, false, 0, 0, &tick);
+	tick_unqueued(&s, 40, &tick);
 	check_hidpp(&tick, find_battery_request, sizeof(find_battery_request));
 }
 
@@ -2253,10 +2261,10 @@ static void test_a_refused_divert_is_counted_and_moves_on_to_the_other_key(void)
 	uint8_t want[UNIFYING_FRAME_MAX];
 
 	session_found_the_feature(&s);
-	unifying_session_tick(&s, 40, false, 0, 0, &tick);
+	tick_unqueued(&s, 40, &tick);
 	divert_refusal(f);
 	session_feed(&s, f, sizeof(f), 50, &out);
-	unifying_session_tick(&s, 60, false, 0, 0, &tick);
+	tick_unqueued(&s, 60, &tick);
 	divert_request(want, 0xc8);
 	check_hidpp(&tick, want, sizeof(want));
 	divert_reply(f, 0xc8);
@@ -2343,7 +2351,7 @@ static void test_no_divert_request_goes_out_during_a_pairing_attempt(void)
 	request_1(f, 0xe1, 0x05);
 	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 16, nonce, fake_aes,
 			       &out);
-	unifying_session_tick(&s, 20, false, 0, 0, &tick);
+	tick_unqueued(&s, 20, &tick);
 	CHECK_EQ(tick.hidpp_len, 0);
 }
 
@@ -2387,6 +2395,37 @@ static void test_resends_while_a_frame_is_queued_are_sent_once_after_it_is_taken
 	unifying_session_led_queued(&s, tick.leds, 8);
 	unifying_session_tick(&s, 5, false, 0x02, 9, &tick);
 	CHECK(!tick.send_led);
+}
+
+static void test_a_hidpp_frame_not_queued_is_given_again_once_reported(void)
+{
+	struct unifying_session s;
+	struct unifying_tick_out first;
+	struct unifying_tick_out out;
+
+	session_heard(&s);
+	unifying_session_tick(&s, 20, false, 0, 0, &first);
+	CHECK(first.hidpp_len != 0);
+	unifying_session_tick(&s, 30, false, 0, 0, &out);
+	CHECK_EQ(out.hidpp_len, 0);
+	unifying_session_hidpp_unqueued(&s);
+	unifying_session_tick(&s, 40, false, 0, 0, &out);
+	check_hidpp(&out, first.hidpp, first.hidpp_len);
+}
+
+static void test_a_dropped_hidpp_frame_is_given_again(void)
+{
+	struct unifying_session s;
+	struct unifying_tick_out first;
+	struct unifying_tick_out out;
+
+	session_heard(&s);
+	unifying_session_tick(&s, 20, false, 0, 7, &first);
+	CHECK(first.hidpp_len != 0);
+	unifying_session_hidpp_queued(&s, 7);
+	unifying_session_replies_dropped(&s);
+	unifying_session_tick(&s, 30, false, 0, 7, &out);
+	check_hidpp(&out, first.hidpp, first.hidpp_len);
 }
 
 static void test_a_dropped_led_frame_is_sent_again(void)
@@ -2462,7 +2501,7 @@ static void test_a_wake_sends_the_divert_once(void)
 
 	session_diverted(&s);
 	silent = silence_after(&s, 70) + 1;
-	unifying_session_tick(&s, silent, false, 0, 0, &tick);
+	tick_unqueued(&s, silent, &tick);
 	unifying_session_frame(&s, UNIFYING_PIPE_RECEIVER, connect_10, sizeof(connect_10), 0,
 			       silent + 10, nonce, fake_aes, &out);
 	tick_queue(&s, silent + 11, 0, &tick);
@@ -2522,7 +2561,7 @@ static void session_battery_answered(struct unifying_session *s, uint8_t index)
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_diverted(s);
-	unifying_session_tick(s, 80, false, 0, 0, &tick);
+	tick_unqueued(s, 80, &tick);
 	hidpp(f, 0x00, 0x01, index, 0x00, 0x00);
 	session_feed(s, f, sizeof(f), 90, &out);
 }
@@ -2539,7 +2578,7 @@ static void session_battery_read(struct unifying_session *s)
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_battery_found(s);
-	unifying_session_tick(s, 100, false, 0, 0, &tick);
+	tick_unqueued(s, 100, &tick);
 	hidpp(f, 0x07, 0x01, 0x55, 0x32, 0x01);
 	session_feed(s, f, sizeof(f), 110, &out);
 }
@@ -2552,17 +2591,17 @@ static void test_the_battery_is_read_once_after_the_divert(void)
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_diverted(&s);
-	unifying_session_tick(&s, 80, false, 0, 0, &tick);
+	tick_unqueued(&s, 80, &tick);
 	check_hidpp(&tick, find_battery_request, sizeof(find_battery_request));
 	hidpp(f, 0x00, 0x01, 0x07, 0x00, 0x00);
 	session_feed(&s, f, sizeof(f), 90, &out);
-	unifying_session_tick(&s, 100, false, 0, 0, &tick);
+	tick_unqueued(&s, 100, &tick);
 	check_hidpp(&tick, read_battery_request, sizeof(read_battery_request));
 	hidpp(f, 0x07, 0x01, 0x55, 0x32, 0x01);
 	session_feed(&s, f, sizeof(f), 110, &out);
 	CHECK_EQ(s.battery.level, 85);
 	CHECK_EQ(s.battery.charging, DEVICE_CHARGING_CHARGING);
-	unifying_session_tick(&s, 120, false, 0, 0, &tick);
+	tick_unqueued(&s, 120, &tick);
 	CHECK_EQ(tick.hidpp_len, 0);
 }
 
@@ -2621,7 +2660,7 @@ static void test_a_keyboard_without_battery_status_is_asked_for_unified_battery(
 	struct unifying_tick_out out;
 
 	session_battery_answered(&s, 0x00);
-	unifying_session_tick(&s, 100, false, 0, 0, &out);
+	tick_unqueued(&s, 100, &out);
 	check_hidpp(&out, find_unified_battery_request, sizeof(find_unified_battery_request));
 }
 
@@ -2633,10 +2672,10 @@ static void test_a_keyboard_without_a_battery_feature_is_not_asked_its_level(voi
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_battery_answered(&s, 0x00);
-	unifying_session_tick(&s, 100, false, 0, 0, &tick);
+	tick_unqueued(&s, 100, &tick);
 	hidpp(f, 0x00, 0x01, 0x00, 0x00, 0x00);
 	session_feed(&s, f, sizeof(f), 110, &out);
-	unifying_session_tick(&s, 120, false, 0, 0, &tick);
+	tick_unqueued(&s, 120, &tick);
 	CHECK_EQ(tick.hidpp_len, 0);
 	CHECK_EQ(s.battery.level, DEVICE_NO_BATTERY);
 }
@@ -2694,14 +2733,14 @@ static void test_a_reconnect_reads_no_battery_after_the_divert(void)
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_reconnected_after_a_full_run(&s);
-	unifying_session_tick(&s, 210, false, 0, 0, &tick);
+	tick_unqueued(&s, 210, &tick);
 	divert_reply(f, 0xc7);
 	session_feed(&s, f, sizeof(f), 220, &out);
-	unifying_session_tick(&s, 230, false, 0, 0, &tick);
+	tick_unqueued(&s, 230, &tick);
 	divert_reply(f, 0xc8);
 	session_feed(&s, f, sizeof(f), 240, &out);
 	check_end(&out.hidpp_event, HISTORY_DIVERT_FINISHED, 2, 0, 0);
-	unifying_session_tick(&s, 250, false, 0, 0, &tick);
+	tick_unqueued(&s, 250, &tick);
 	CHECK_EQ(tick.hidpp_len, 0);
 }
 
@@ -2740,7 +2779,7 @@ static void test_pairing_a_keyboard_forgets_the_old_ones_battery(void)
 			       &out);
 	CHECK_EQ(out.event, UNIFYING_RX_PAIRED);
 	CHECK_EQ(s.battery.level, DEVICE_NO_BATTERY);
-	unifying_session_tick(&s, 240, false, 0, 0, &tick);
+	tick_unqueued(&s, 240, &tick);
 	CHECK(tick.send_led);
 	unifying_session_led_queued(&s, tick.leds, 0);
 	unifying_session_tick(&s, 250, false, 0, 1, &tick);
@@ -2771,11 +2810,11 @@ static void test_a_session_releases_a_held_key_once_after_twice_the_keep_alive(v
 
 	session_holding_a_key(&s);
 	limit = 20 + 2 * (uint64_t)s.links[0].keepalive_ms;
-	unifying_session_tick(&s, limit, false, 0, 0, &out);
+	tick_unqueued(&s, limit, &out);
 	CHECK(!out.release_all);
-	unifying_session_tick(&s, limit + 1, false, 0, 0, &out);
+	tick_unqueued(&s, limit + 1, &out);
 	CHECK(out.release_all);
-	unifying_session_tick(&s, limit + 1000, false, 0, 0, &out);
+	tick_unqueued(&s, limit + 1000, &out);
 	CHECK(!out.release_all);
 }
 
@@ -2819,12 +2858,12 @@ static void test_silence_is_reported_once_and_the_next_frame_ends_it(void)
 	session_paired(&s);
 	hear(&s, 1000, &out);
 	silent = silence_after(&s, 1000);
-	unifying_session_tick(&s, silent - 1, false, 0, 0, &tick);
+	tick_unqueued(&s, silent - 1, &tick);
 	CHECK(!tick.went_silent);
-	unifying_session_tick(&s, silent, false, 0, 0, &tick);
+	tick_unqueued(&s, silent, &tick);
 	CHECK(tick.went_silent);
 	CHECK_EQ(tick.silent_ms, silent - 1000);
-	unifying_session_tick(&s, silent + 10, false, 0, 0, &tick);
+	tick_unqueued(&s, silent + 10, &tick);
 	CHECK(!tick.went_silent);
 	hear(&s, silent + 5000, &out);
 	CHECK_EQ(out.heard, UNIFYING_HEARD_AGAIN);
@@ -2841,7 +2880,7 @@ static void test_a_connect_frame_during_the_silence_makes_it_a_wake(void)
 	session_paired(&s);
 	hear(&s, 1000, &out);
 	silent = silence_after(&s, 1000);
-	unifying_session_tick(&s, silent, false, 0, 0, &tick);
+	tick_unqueued(&s, silent, &tick);
 	unifying_session_frame(&s, UNIFYING_PIPE_RECEIVER, connect_10, sizeof(connect_10), 0,
 			       silent + 100, nonce, fake_aes, &out);
 	CHECK(out.reconnected);
@@ -2880,7 +2919,7 @@ static void test_an_unpaired_session_never_goes_silent(void)
 
 	unifying_session_init(&s, &receiver);
 	hear(&s, 1000, &out);
-	unifying_session_tick(&s, 100000, false, 0, 0, &tick);
+	tick_unqueued(&s, 100000, &tick);
 	CHECK(!tick.went_silent);
 }
 
@@ -2911,7 +2950,7 @@ static void test_silence_after_a_pairing_counts_from_its_last_frame(void)
 	unifying_session_open_pairing(&s, 0);
 	request_1(f, 0xe1, 0x05);
 	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 0, nonce, NULL, &out);
-	unifying_session_tick(&s, 5, false, 0, 0, &tick);
+	tick_unqueued(&s, 5, &tick);
 	request_2(f, 0xe1);
 	unifying_session_frame(&s, PIPE_0, f, sizeof(f), 0, 10, nonce, fake_aes, &out);
 	request_3(f, 0x00);
@@ -2932,7 +2971,7 @@ static void test_silence_after_pairing_another_keyboard_counts_from_its_last_fra
 
 	session_paired(&s);
 	unifying_session_open_pairing(&s, 0);
-	unifying_session_tick(&s, 1, false, 0, 0, &tick);
+	tick_unqueued(&s, 1, &tick);
 	request_1(f, 0xe1, 0x05);
 	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 2, nonce, NULL, &out);
 	request_2(f, 0xe1);
@@ -2943,7 +2982,7 @@ static void test_silence_after_pairing_another_keyboard_counts_from_its_last_fra
 			       &out);
 	CHECK_EQ(out.event, UNIFYING_RX_PAIRED);
 	CHECK(out.active_identified);
-	unifying_session_tick(&s, 30, false, 0, 0, &tick);
+	tick_unqueued(&s, 30, &tick);
 	unifying_session_tick(&s, silence_after(&s, 20) - 1, false, 0, 0, &tick);
 	CHECK(!tick.went_silent);
 	unifying_session_tick(&s, silence_after(&s, 20), false, 0, 0, &tick);
@@ -2997,11 +3036,11 @@ static void test_a_window_that_runs_out_is_reported_closed_once(void)
 
 	session_paired(&s);
 	unifying_session_open_pairing(&s, 0);
-	unifying_session_tick(&s, DIAG_PAIR_WINDOW_MS - 1, false, 0, 0, &out);
+	tick_unqueued(&s, DIAG_PAIR_WINDOW_MS - 1, &out);
 	CHECK(!out.window_closed);
-	unifying_session_tick(&s, DIAG_PAIR_WINDOW_MS, false, 0, 0, &out);
+	tick_unqueued(&s, DIAG_PAIR_WINDOW_MS, &out);
 	CHECK(out.window_closed);
-	unifying_session_tick(&s, DIAG_PAIR_WINDOW_MS + 10, false, 0, 0, &out);
+	tick_unqueued(&s, DIAG_PAIR_WINDOW_MS + 10, &out);
 	CHECK(!out.window_closed);
 }
 
@@ -3021,7 +3060,7 @@ static void test_a_window_closed_by_pairing_is_not_reported(void)
 	request_3(f, 0x00);
 	unifying_session_frame(&s, PIPE_0, f, sizeof(f), 0, 20, nonce, fake_aes, &out);
 	CHECK_EQ(out.event, UNIFYING_RX_PAIRED);
-	unifying_session_tick(&s, 30, false, 0, 0, &tick);
+	tick_unqueued(&s, 30, &tick);
 	CHECK(!tick.window_closed);
 }
 
@@ -3036,7 +3075,7 @@ static void test_an_expired_attempt_reports_the_step_it_reached(void)
 	unifying_session_open_pairing(&s, 0);
 	request_1(f, 0xe1, 0x05);
 	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 0, nonce, NULL, &out);
-	unifying_session_tick(&s, UNIFYING_PAIRING_TIMEOUT_MS + 1, false, 0, 0, &tick);
+	tick_unqueued(&s, UNIFYING_PAIRING_TIMEOUT_MS + 1, &tick);
 	CHECK(tick.attempt_expired);
 	CHECK_EQ(tick.expired_step, 1);
 }
@@ -3054,7 +3093,7 @@ static void test_a_window_is_not_reported_closed_while_an_attempt_finishes(void)
 	request_1(f, 0xe1, 0x05);
 	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, end - 1, nonce, NULL,
 			       &out);
-	unifying_session_tick(&s, end, false, 0, 0, &tick);
+	tick_unqueued(&s, end, &tick);
 	CHECK(!tick.window_closed);
 	request_2(f, 0xe1);
 	unifying_session_frame(&s, PIPE_0, f, sizeof(f), 0, end + 10, nonce, fake_aes,
@@ -3063,7 +3102,7 @@ static void test_a_window_is_not_reported_closed_while_an_attempt_finishes(void)
 	unifying_session_frame(&s, PIPE_0, f, sizeof(f), 0, end + 20, nonce, fake_aes,
 			       &out);
 	CHECK_EQ(out.event, UNIFYING_RX_PAIRED);
-	unifying_session_tick(&s, end + 30, false, 0, 0, &tick);
+	tick_unqueued(&s, end + 30, &tick);
 	CHECK(!tick.window_closed);
 }
 
@@ -3079,12 +3118,12 @@ static void test_a_window_is_reported_closed_when_the_attempt_it_outlasted_expir
 	unifying_session_open_pairing(&s, 0);
 	request_1(f, 0xe1, 0x05);
 	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, last, nonce, NULL, &out);
-	unifying_session_tick(&s, DIAG_PAIR_WINDOW_MS, false, 0, 0, &tick);
+	tick_unqueued(&s, DIAG_PAIR_WINDOW_MS, &tick);
 	CHECK(!tick.window_closed);
-	unifying_session_tick(&s, last + UNIFYING_PAIRING_TIMEOUT_MS + 1, false, 0, 0, &tick);
+	tick_unqueued(&s, last + UNIFYING_PAIRING_TIMEOUT_MS + 1, &tick);
 	CHECK(tick.attempt_expired);
 	CHECK(tick.window_closed);
-	unifying_session_tick(&s, last + UNIFYING_PAIRING_TIMEOUT_MS + 2, false, 0, 0, &tick);
+	tick_unqueued(&s, last + UNIFYING_PAIRING_TIMEOUT_MS + 2, &tick);
 	CHECK(!tick.window_closed);
 }
 
@@ -3107,7 +3146,7 @@ static void test_a_session_with_no_keyboard_closes_pairing_after_30_s(void)
 
 	unifying_session_init(&s, &receiver);
 	unifying_session_open_pairing(&s, 0);
-	unifying_session_tick(&s, DIAG_PAIR_WINDOW_MS, false, 0, 0, &out);
+	tick_unqueued(&s, DIAG_PAIR_WINDOW_MS, &out);
 	CHECK(out.window_closed);
 	CHECK(!unifying_pairing_window_open(&s.pairing, DIAG_PAIR_WINDOW_MS));
 	CHECK(!unifying_has_device(&s.pairing));
@@ -3241,7 +3280,7 @@ static void test_a_keyboard_heard_again_after_silence_is_not_identified_again(vo
 	session_with_places(&s, 2);
 	hear(&s, 1000, &out);
 	silent_at = silence_after(&s, 1000);
-	unifying_session_tick(&s, silent_at, false, 0, 0, &tick);
+	tick_unqueued(&s, silent_at, &tick);
 	CHECK(tick.went_silent);
 	hear(&s, silent_at + 10, &out);
 	CHECK_EQ(out.heard, UNIFYING_HEARD_AGAIN);
@@ -3304,7 +3343,7 @@ static void test_any_valid_frame_takes_over_from_a_silent_keyboard(void)
 	session_with_places(&s, 2);
 	hear(&s, 1000, &out);
 	silent_at = 1000 + 2 * (uint64_t)s.links[0].keepalive_ms;
-	unifying_session_tick(&s, silent_at, false, 0, 0, &tick);
+	tick_unqueued(&s, silent_at, &tick);
 	CHECK(tick.went_silent);
 	send(&s, 1, keep_alive_1100, sizeof(keep_alive_1100), silent_at + 10, &out);
 	CHECK_EQ(s.active, 1);
@@ -3444,7 +3483,7 @@ static void test_an_expired_attempt_stops_listening_on_its_place(void)
 	request_1(f, 0xe1, 0x05);
 	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 10, nonce, fake_aes,
 			       &out);
-	unifying_session_tick(&s, 11 + UNIFYING_PAIRING_TIMEOUT_MS, false, 0, 0, &tick);
+	tick_unqueued(&s, 11 + UNIFYING_PAIRING_TIMEOUT_MS, &tick);
 	CHECK(tick.attempt_expired);
 	CHECK(tick.listen);
 	CHECK_EQ(tick.pipes, before);
@@ -3563,7 +3602,7 @@ static void test_hidpp_requests_carry_the_active_places_octet(void)
 	session_with_places(&s, 2);
 	send(&s, 1, keep_alive_1100, sizeof(keep_alive_1100), 1000, &out);
 	CHECK_EQ(s.active, 1);
-	unifying_session_tick(&s, 1001, false, 0, 0, &tick);
+	tick_unqueued(&s, 1001, &tick);
 	CHECK(tick.send_led);
 	unifying_session_led_queued(&s, tick.leds, 0);
 	unifying_session_tick(&s, 1002, false, 0, 1, &tick);
@@ -3617,7 +3656,7 @@ static void test_a_takeover_forgets_the_battery_and_restarts_hidpp(void)
 	send_key(&s, 1, 501, press_a, 210, &out);
 	CHECK_EQ(s.active, 1);
 	CHECK_EQ(s.battery.level, DEVICE_NO_BATTERY);
-	unifying_session_tick(&s, 220, false, 0, 0, &tick);
+	tick_unqueued(&s, 220, &tick);
 	CHECK(tick.send_led);
 	unifying_session_led_queued(&s, tick.leds, 0);
 	unifying_session_tick(&s, 230, false, 0, 1, &tick);
@@ -3833,6 +3872,8 @@ int main(void)
 	RUN(test_an_led_change_waits_until_the_queued_frame_is_taken);
 	RUN(test_resends_while_a_frame_is_queued_are_sent_once_after_it_is_taken);
 	RUN(test_a_dropped_led_frame_is_sent_again);
+	RUN(test_a_hidpp_frame_not_queued_is_given_again_once_reported);
+	RUN(test_a_dropped_hidpp_frame_is_given_again);
 	RUN(test_a_divert_request_waits_behind_a_queued_led_frame);
 	RUN(test_a_request_the_sleeping_keyboard_never_takes_is_not_sent_again);
 	RUN(test_a_dropped_request_is_sent_again_without_counting_a_try);

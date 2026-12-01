@@ -122,6 +122,26 @@ static void queue_leds(uint8_t leds)
 	}
 }
 
+static void queue_hidpp(const uint8_t *frame, size_t len)
+{
+	uint32_t taken;
+	uint8_t pipe;
+	int err;
+
+	if (!active_pipe(&pipe)) {
+		unifying_session_hidpp_unqueued(&session);
+		return;
+	}
+	taken = radio_replies_taken();
+	err = radio_reply(pipe, frame, len);
+	if (err) {
+		printk("queueing HID++ request failed: %d\n", err);
+		unifying_session_hidpp_unqueued(&session);
+		return;
+	}
+	unifying_session_hidpp_queued(&session, taken);
+}
+
 static uint8_t link_up_kind(enum unifying_heard h)
 {
 	switch (h) {
@@ -203,8 +223,6 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 
 static void apply_tick(const struct unifying_tick_out *out)
 {
-	uint8_t pipe;
-
 	if (out->listen) {
 		listen(out->pipes);
 	}
@@ -214,15 +232,8 @@ static void apply_tick(const struct unifying_tick_out *out)
 	if (out->send_led) {
 		queue_leds(out->leds);
 	}
-	if (out->hidpp_len != 0 && active_pipe(&pipe)) {
-		uint32_t taken = radio_replies_taken();
-		int err = radio_reply(pipe, out->hidpp, out->hidpp_len);
-
-		if (err) {
-			printk("queueing HID++ request failed: %d\n", err);
-		} else {
-			unifying_session_hidpp_queued(&session, taken);
-		}
+	if (out->hidpp_len != 0) {
+		queue_hidpp(out->hidpp, out->hidpp_len);
 	}
 	if (out->went_silent) {
 		core_log(0, DEVICE_KIND_KEYBOARD,

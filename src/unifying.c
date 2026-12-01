@@ -197,14 +197,11 @@ static size_t hidpp_frame(const struct hidpp_msg *m, uint8_t out[UNIFYING_FRAME_
 	return unifying_frame_seal(out, len);
 }
 
-/* Call it only while no frame of the dongle's waits in the queue: a request handed earlier was then
- * never queued or its frame was dropped. */
 static size_t hidpp_request_frame(struct hidchan *c, uint8_t device_index, uint64_t now_ms,
 				  uint32_t retry_ms, uint8_t out[UNIFYING_FRAME_MAX])
 {
 	struct hidpp_msg m;
 
-	hidchan_untaken(c);
 	return hidchan_next(c, device_index, now_ms, retry_ms, &m) ? hidpp_frame(&m, out) : 0;
 }
 
@@ -603,10 +600,17 @@ void unifying_session_hidpp_queued(struct unifying_session *s, uint32_t taken_co
 	s->queue = (struct unifying_queue){.frame = UNIFYING_QUEUED_HIDPP, .taken_count = taken_count};
 }
 
+void unifying_session_hidpp_unqueued(struct unifying_session *s)
+{
+	hidchan_untaken(&s->chan);
+}
+
 void unifying_session_replies_dropped(struct unifying_session *s)
 {
 	if (s->queue.frame == UNIFYING_QUEUED_LED) {
 		unifying_led_resend(&s->led);
+	} else if (s->queue.frame == UNIFYING_QUEUED_HIDPP) {
+		hidchan_untaken(&s->chan);
 	}
 	s->queue.frame = UNIFYING_QUEUED_NONE;
 }

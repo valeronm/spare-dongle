@@ -241,6 +241,8 @@ enum chanmove_result unifying_session_move(struct unifying_session *s, uint8_t c
 void unifying_session_led_queued(struct unifying_session *s, uint8_t leds, uint32_t taken_count);
 
 void unifying_session_hidpp_queued(struct unifying_session *s, uint32_t taken_count);
+/* The HID++ frame the last tick gave could not be queued; it is given again. */
+void unifying_session_hidpp_unqueued(struct unifying_session *s);
 
 /* The replies queued on the radio were dropped. */
 void unifying_session_replies_dropped(struct unifying_session *s);
