@@ -5,7 +5,6 @@
 
 _Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same length in both");
 
-#define FORWARD_WAIT_MS 500
 #define RECEIVER_INDEX 0xff
 #define DEVICE_INDEX 0xff
 
@@ -184,7 +183,7 @@ static void receiver_register(struct receiver *r, const struct receiver_view *v,
 }
 
 void receiver_from_host(struct receiver *r, const struct receiver_view *v, const uint8_t *report,
-			size_t len, uint64_t now_ms, struct receiver_out *out)
+			size_t len, struct receiver_out *out)
 {
 	uint8_t data[RECEIVER_DATA_LEN] = {0};
 	const struct receiver_device *d;
@@ -217,7 +216,6 @@ void receiver_from_host(struct receiver *r, const struct receiver_view *v, const
 	r->waiting.number = number;
 	memcpy(r->waiting.data, data, sizeof(data));
 	r->waiting.data[0] = DEVICE_INDEX;
-	r->waiting_since_ms = now_ms;
 }
 
 const struct receiver_forward *receiver_waiting(const struct receiver *r)
@@ -225,19 +223,23 @@ const struct receiver_forward *receiver_waiting(const struct receiver *r)
 	return r->waiting.number != 0 ? &r->waiting : NULL;
 }
 
-void receiver_sent(struct receiver *r, enum receiver_send result, uint64_t now_ms,
-		   struct receiver_out *out)
+void receiver_unanswered(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],
+			 struct receiver_msg *out)
+{
+	*out = error(number, data[1], data[2], ERR_RESOURCE);
+}
+
+void receiver_sent(struct receiver *r, enum receiver_send result, struct receiver_out *out)
 {
 	*out = (struct receiver_out){0};
 	if (r->waiting.number == 0) {
 		return;
 	}
-	if (result == RECEIVER_BUSY && now_ms - r->waiting_since_ms < FORWARD_WAIT_MS) {
-		return;
-	}
 	if (result != RECEIVER_SENT) {
-		push(out, error(r->waiting.number, r->waiting.data[1], r->waiting.data[2],
-				ERR_RESOURCE));
+		struct receiver_msg m;
+
+		receiver_unanswered(r->waiting.number, r->waiting.data, &m);
+		push(out, m);
 	}
 	r->waiting = (struct receiver_forward){0};
 }

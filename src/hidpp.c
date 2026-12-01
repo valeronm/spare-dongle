@@ -137,7 +137,6 @@ static void hidpp_advance(struct hidpp *x)
 		next++;
 	}
 	x->control_index = 0;
-	x->finished = x->finished || next >= HIDPP_STEPS;
 	hidpp_step(x, next < HIDPP_STEPS ? next : HIDPP_IDLE);
 }
 
@@ -184,7 +183,6 @@ void hidpp_start(struct hidpp *x)
 	x->wheel_mode = HIDPP_WHEEL_UNKNOWN;
 	x->wheel_set_by_other = false;
 	x->step = HIDPP_IDLE;
-	x->finished = false;
 	if (x->controls_known && x->controls == 0) {
 		divert_end(x, HISTORY_DIVERT_NO_FEATURE, 0);
 	}
@@ -193,11 +191,6 @@ void hidpp_start(struct hidpp *x)
 	}
 	hidpp_advance(x);
 	x->at_start = x->step != HIDPP_IDLE;
-}
-
-bool hidpp_finished(const struct hidpp *x)
-{
-	return x->finished;
 }
 
 static void hidpp_next(struct hidpp *x)

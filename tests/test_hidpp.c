@@ -864,95 +864,6 @@ static void test_a_capability_read_that_goes_unanswered_again_waits_for_the_next
 	CHECK(!hidpp_request(&x, DEVICE, 60000, 1000, &m));
 }
 
-static void test_a_run_is_not_finished_before_its_requests_are_answered(void)
-{
-	struct hidpp x;
-	struct device_battery b;
-
-	mouse_past_no_battery(&x, &b);
-	CHECK(!hidpp_finished(&x));
-	request(&x, 20);
-	reply(&x, &b, 0x00, 0x01, WHEEL_AT, 0x00, 0x00);
-	request(&x, 30);
-	reply(&x, &b, WHEEL_AT, 0x01, 8, 0x00, 0x00);
-	CHECK(!hidpp_finished(&x));
-}
-
-static void test_a_run_is_finished_once_it_reaches_idle(void)
-{
-	struct hidpp x;
-	struct device_battery b;
-
-	mouse_run_done(&x, &b);
-	CHECK(hidpp_finished(&x));
-}
-
-static void test_a_run_that_gave_up_is_finished(void)
-{
-	struct hidpp x;
-	struct hidpp_msg m;
-
-	hidpp_init(&x, DEVICE_NO_KIND);
-	hidpp_start(&x);
-	request(&x, 0);
-	request(&x, 1000);
-	request(&x, 2000);
-	CHECK(!hidpp_finished(&x));
-	CHECK(!hidpp_request(&x, DEVICE, 3000, 1000, &m));
-	CHECK(hidpp_finished(&x));
-}
-
-static void test_a_start_with_nothing_to_do_is_finished(void)
-{
-	struct hidpp x;
-	struct device_battery b;
-
-	mouse_past_no_battery(&x, &b);
-	request(&x, 20);
-	reply(&x, &b, 0x00, 0x01, 0x00, 0x00, 0x00);
-	CHECK(hidpp_finished(&x));
-	hidpp_start(&x);
-	CHECK(hidpp_finished(&x));
-}
-
-static void test_a_new_start_makes_a_finished_run_unfinished(void)
-{
-	struct hidpp x;
-	struct device_battery b;
-
-	mouse_run_done(&x, &b);
-	hidpp_start(&x);
-	CHECK(!hidpp_finished(&x));
-	request(&x, 100);
-	reply(&x, &b, WHEEL_AT, 0x21, 0x00, 0x00, 0x00);
-	CHECK(hidpp_finished(&x));
-}
-
-static void test_a_request_made_while_idle_does_not_unfinish_the_run(void)
-{
-	struct hidpp x;
-	struct device_battery b;
-
-	mouse_run_done(&x, &b);
-	hidpp_want_hires(&x, true);
-	CHECK(hidpp_finished(&x));
-	request(&x, 50);
-	CHECK(hidpp_finished(&x));
-	reply(&x, &b, WHEEL_AT, 0x21, 0x02, 0x00, 0x00);
-	CHECK(hidpp_finished(&x));
-}
-
-static void test_a_second_start_on_the_first_request_leaves_the_run_unfinished(void)
-{
-	struct hidpp x;
-
-	hidpp_init(&x, DEVICE_KIND_MOUSE);
-	hidpp_start(&x);
-	request(&x, 0);
-	hidpp_start(&x);
-	CHECK(!hidpp_finished(&x));
-}
-
 #define CONTROLS_AT 0x08
 /* setCidReporting with Solaar's software ID. */
 #define SET_CID_REPORTING 0x3a
@@ -1232,12 +1143,5 @@ int main(void)
 	RUN(test_a_unified_battery_reply_gives_the_level_and_charging);
 	RUN(test_a_unified_battery_event_updates_the_battery);
 	RUN(test_a_device_with_neither_battery_feature_asks_nothing_more);
-	RUN(test_a_run_is_not_finished_before_its_requests_are_answered);
-	RUN(test_a_run_is_finished_once_it_reaches_idle);
-	RUN(test_a_run_that_gave_up_is_finished);
-	RUN(test_a_start_with_nothing_to_do_is_finished);
-	RUN(test_a_new_start_makes_a_finished_run_unfinished);
-	RUN(test_a_request_made_while_idle_does_not_unfinish_the_run);
-	RUN(test_a_second_start_on_the_first_request_leaves_the_run_unfinished);
 	return TEST_EXIT();
 }

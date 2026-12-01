@@ -10,6 +10,7 @@
 #include "diag.h"
 #include "hidkeys.h"
 #include "hidmap.h"
+#include "hidchan.h"
 #include "hidpp.h"
 #include "rcvtable.h"
 #include "store.h"
@@ -57,7 +58,7 @@ static struct connected devices[DEVICE_SLOTS];
  * reconnects. */
 static struct {
 	uint8_t addr[BTPOLICY_ADDR_LEN];
-	struct hidpp hidpp;
+	struct hidchan chan;
 } runs[DEVICE_SLOTS];
 static uint32_t rssi_tried_ms;
 /* The device that paired last, until it is first ready: a device can drop the link after pairing
@@ -165,24 +166,11 @@ static void connected_addresses(const uint8_t *connected[DEVICE_SLOTS])
 	}
 }
 
-/* Solaar sends its own requests to a device it is told is online, and two requests out to one
- * device lose one of them. */
-static bool reported_online(uint8_t slot)
-{
-	return btpolicy_is_ready(&policy, slot) &&
-	       (!maps[slot].has_hidpp || hidpp_finished(&runs[slot].hidpp));
-}
-
 static void receiver_view(struct receiver_view *v)
 {
 	const uint8_t *connected[DEVICE_SLOTS];
 
 	connected_addresses(connected);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
-		if (!reported_online(s)) {
-			connected[s] = NULL;
-		}
-	}
 	rcvtable_view(&numbers, &list, connected, v);
 }
 
@@ -204,15 +192,17 @@ static int receiver_forward(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN
 	struct hidpp_msg request;
 	struct hidpp_msg answer;
 
-	if (slot == DEVICE_NO_SLOT || !btpolicy_is_ready(&policy, slot)) {
+	if (slot == DEVICE_NO_SLOT || !btpolicy_is_ready(&policy, slot) || !maps[slot].has_hidpp) {
 		return -ENOTCONN;
 	}
 	hidpp_msg_read(data, RECEIVER_DATA_LEN, true, &request);
-	if (maps[slot].has_hidpp && hidpp_answered(&runs[slot].hidpp, &request, &answer)) {
+	if (hidpp_answered(&runs[slot].chan.run, &request, &answer)) {
 		relay_to_host(number, &answer);
 		return 0;
 	}
-	return ble_write_report(slot, HIDPP_LONG_REPORT_ID, data, RECEIVER_DATA_LEN);
+	return hidchan_from_host(&runs[slot].chan, &request, k_uptime_get_32(), HIDPP_RETRY_MS)
+		       ? 0
+		       : -EBUSY;
 }
 
 static const struct core_loop loop = {
@@ -468,11 +458,11 @@ static void on_map_read(uint8_t slot)
 		const uint8_t *peer = btpolicy_peer(&policy, slot);
 
 		if (memcmp(runs[slot].addr, peer, BTPOLICY_ADDR_LEN) != 0) {
-			hidpp_init(&runs[slot].hidpp, kind);
-			hidpp_want_ids(&runs[slot].hidpp);
+			hidchan_init(&runs[slot].chan, kind);
+			hidpp_want_ids(&runs[slot].chan.run);
 			memcpy(runs[slot].addr, peer, BTPOLICY_ADDR_LEN);
 		}
-		hidpp_start(&runs[slot].hidpp);
+		hidpp_start(&runs[slot].chan.run);
 	}
 	if (kind == DEVICE_KIND_KEYBOARD) {
 		uint8_t leds;
@@ -501,6 +491,24 @@ static bool take_input(uint8_t slot, bool pressed)
 	return r.input != BTPOLICY_INPUT_STANDBY;
 }
 
+static void answer_unanswered(uint8_t slot)
+{
+	struct hidpp_msg unanswered;
+	uint8_t data[RECEIVER_DATA_LEN] = {0};
+	struct receiver_msg msg;
+	uint8_t number;
+
+	if (!hidchan_drop(&runs[slot].chan, &unanswered)) {
+		return;
+	}
+	number = rcvtable_number(&numbers, btpolicy_last_peer(&policy, slot));
+	if (number != 0) {
+		hidpp_msg_write(&unanswered, data, sizeof(data));
+		receiver_unanswered(number, data, &msg);
+		usb_hidpp_send(&msg);
+	}
+}
+
 static void on_disconnected(uint8_t slot, uint8_t reason)
 {
 	uint8_t promoted;
@@ -516,6 +524,7 @@ static void on_disconnected(uint8_t slot, uint8_t reason)
 		release_slot(slot);
 	}
 	attempt_failed(slot, false);
+	answer_unanswered(slot);
 	connection_over(slot);
 	promoted = btpolicy_disconnected(&policy, slot, k_uptime_get_32(),
 					 reason == BLE_REASON_NOT_ESTABLISHED);
@@ -534,7 +543,7 @@ static size_t mouse_report(uint8_t slot, const struct ble_event *ev, struct repo
 		return 0;
 	}
 	wheel = reports_scale_wheel(&c->wheel_carry, out->mouse.wheel,
-				    hidpp_wheel_steps(&runs[slot].hidpp), usb_mouse_wheel_steps());
+				    hidpp_wheel_steps(&runs[slot].chan.run), usb_mouse_wheel_steps());
 	out->mouse.wheel = (int8_t)reports_clamp(wheel, -INT8_MAX, INT8_MAX);
 	reports_mute_buttons(&c->buttons_muted, out);
 	return 1;
@@ -578,10 +587,10 @@ static void on_hidpp_report(const struct ble_event *ev)
 
 	hidpp_msg_read(ev->report.data, ev->report.len, true, &m);
 	shown = m;
-	if (number != 0 && reported_online(slot) && hidpp_shown(&runs[slot].hidpp, &shown)) {
+	if (number != 0 && hidpp_shown(&runs[slot].chan.run, &shown)) {
 		relay_to_host(number, &shown);
 	}
-	if (hidpp_rx(&runs[slot].hidpp, &c->battery, &m, &usage) && usage != c->divert_usage) {
+	if (hidchan_rx(&runs[slot].chan, &c->battery, &m, &usage) && usage != c->divert_usage) {
 		const struct report out = reports_consumer(usage, c->media_usage);
 
 		c->divert_usage = usage;
@@ -806,7 +815,8 @@ static void read_rssi(uint32_t now)
 
 static void run_hidpp(uint8_t slot, uint32_t now)
 {
-	struct hidpp *x = &runs[slot].hidpp;
+	struct hidchan *ch = &runs[slot].chan;
+	struct hidpp *x = &ch->run;
 	struct hidpp_event event;
 	struct hidpp_msg m;
 
@@ -814,14 +824,14 @@ static void run_hidpp(uint8_t slot, uint32_t now)
 		return;
 	}
 	hidpp_want_hires(x, usb_mouse_wheel_steps() != 1);
-	if (hidpp_request(x, HIDPP_DEVICE_INDEX, now, HIDPP_RETRY_MS, &m)) {
+	if (hidchan_next(ch, HIDPP_DEVICE_INDEX, now, HIDPP_RETRY_MS, &m)) {
 		uint8_t data[HIDPP_LONG_LEN] = {0};
 
 		hidpp_msg_write(&m, data, sizeof(data));
 		/* A failed write counts as a try, so a report the device lacks ends the run; -EBUSY
-		 * sent nothing and does not count. */
+		 * sent nothing, and the channel gives the request again. */
 		if (ble_write_report(slot, HIDPP_LONG_REPORT_ID, data, sizeof(data)) != -EBUSY) {
-			hidpp_taken(x, now);
+			hidchan_taken(ch, now);
 		}
 	}
 	if (hidpp_take_event(x, &event)) {
