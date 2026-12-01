@@ -14,8 +14,8 @@ void hidchan_init(struct hidchan *c, enum device_kind kind)
 /* The host times out on its own. */
 static void expire_host(struct hidchan *c, uint64_t now_ms, uint32_t retry_ms)
 {
-	if (c->host_out && now_ms - c->host_out_ms >= retry_ms) {
-		c->host_out = false;
+	if (c->host_state == HIDCHAN_HOST_OUT && now_ms - c->host_out_ms >= retry_ms) {
+		c->host_state = HIDCHAN_HOST_NONE;
 	}
 }
 
@@ -23,11 +23,11 @@ bool hidchan_from_host(struct hidchan *c, const struct hidpp_msg *m, uint64_t no
 		       uint32_t retry_ms)
 {
 	expire_host(c, now_ms, retry_ms);
-	if (c->host_waiting || c->host_out) {
+	if (c->host_state != HIDCHAN_HOST_NONE) {
 		return false;
 	}
 	c->host = *m;
-	c->host_waiting = true;
+	c->host_state = HIDCHAN_HOST_WAITING;
 	return true;
 }
 
@@ -43,17 +43,18 @@ bool hidchan_next(struct hidchan *c, uint8_t device, uint64_t now_ms, uint32_t r
 		  struct hidpp_msg *out)
 {
 	expire_host(c, now_ms, retry_ms);
-	if (c->handed != HIDCHAN_NONE || c->host_out || hidpp_awaiting(&c->run, now_ms, retry_ms)) {
+	if (c->handed != HIDCHAN_NONE || c->host_state == HIDCHAN_HOST_OUT ||
+	    hidpp_awaiting(&c->run, now_ms, retry_ms)) {
 		return false;
 	}
-	if (c->host_waiting && c->host_turn) {
+	if (c->host_state == HIDCHAN_HOST_WAITING && c->host_turn) {
 		return give_host(c, device, out);
 	}
 	if (hidpp_request(&c->run, device, now_ms, retry_ms, out)) {
 		c->handed = HIDCHAN_RUN;
 		return true;
 	}
-	return c->host_waiting && give_host(c, device, out);
+	return c->host_state == HIDCHAN_HOST_WAITING && give_host(c, device, out);
 }
 
 void hidchan_taken(struct hidchan *c, uint64_t now_ms)
@@ -62,8 +63,7 @@ void hidchan_taken(struct hidchan *c, uint64_t now_ms)
 		hidpp_taken(&c->run, now_ms);
 		c->host_turn = true;
 	} else if (c->handed == HIDCHAN_HOST) {
-		c->host_waiting = false;
-		c->host_out = true;
+		c->host_state = HIDCHAN_HOST_OUT;
 		c->host_out_ms = now_ms;
 		c->host_turn = false;
 	}
@@ -80,21 +80,21 @@ bool hidchan_rx(struct hidchan *c, struct device_battery *b, const struct hidpp_
 {
 	uint8_t software = software_of(m);
 
-	if (c->host_out && software != 0 && software == software_of(&c->host)) {
-		c->host_out = false;
+	if (c->host_state == HIDCHAN_HOST_OUT && software != 0 &&
+	    software == software_of(&c->host)) {
+		c->host_state = HIDCHAN_HOST_NONE;
 	}
 	return hidpp_rx(&c->run, b, m, usage);
 }
 
 bool hidchan_drop(struct hidchan *c, struct hidpp_msg *unanswered)
 {
-	bool held = c->host_waiting || c->host_out;
+	bool held = c->host_state != HIDCHAN_HOST_NONE;
 
 	if (held) {
 		*unanswered = c->host;
 	}
-	c->host_waiting = false;
-	c->host_out = false;
+	c->host_state = HIDCHAN_HOST_NONE;
 	c->handed = HIDCHAN_NONE;
 	return held;
 }

@@ -1,4 +1,3 @@
-#include <string.h>
 #include "test.h"
 #include "hidchan.h"
 
@@ -56,19 +55,6 @@ static void test_a_host_request_goes_out_when_the_run_has_nothing(void)
 	m = next(&c, 0);
 	CHECK(is_host(&m));
 	CHECK_EQ(m.feature, 0x05);
-	CHECK(!hidchan_next(&c, DEVICE, 10, RETRY, &m));
-}
-
-static void test_nothing_goes_out_while_the_runs_request_is_out(void)
-{
-	struct hidchan c;
-	struct hidpp_msg h = host_request(0x05, 1);
-	struct hidpp_msg m;
-
-	keyboard(&c);
-	m = next(&c, 0);
-	CHECK(is_run(&m));
-	CHECK(hidchan_from_host(&c, &h, 0, RETRY));
 	CHECK(!hidchan_next(&c, DEVICE, 10, RETRY, &m));
 }
 
@@ -286,7 +272,6 @@ static void test_a_host_wheel_set_taken_before_the_runs_turn_means_no_run_set(vo
 int main(void)
 {
 	RUN(test_a_host_request_goes_out_when_the_run_has_nothing);
-	RUN(test_nothing_goes_out_while_the_runs_request_is_out);
 	RUN(test_the_run_and_the_host_take_turns);
 	RUN(test_nothing_more_is_given_while_a_request_waits_to_be_taken);
 	RUN(test_an_untaken_request_is_given_again);

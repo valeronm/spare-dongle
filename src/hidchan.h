@@ -12,13 +12,18 @@ enum hidchan_client {
 	HIDCHAN_HOST,
 };
 
+enum hidchan_host {
+	HIDCHAN_HOST_NONE,
+	HIDCHAN_HOST_WAITING,
+	HIDCHAN_HOST_OUT,
+};
+
 /* A device keeps only the later of two requests it is sent at once, so the dongle's run and the
  * host's request take turns with one out at a time. */
 struct hidchan {
 	struct hidpp run;
 	struct hidpp_msg host;
-	bool host_waiting;
-	bool host_out;
+	enum hidchan_host host_state;
 	uint64_t host_out_ms;
 	/* Given to the transport by hidchan_next and not yet taken or untaken. */
 	enum hidchan_client handed;
