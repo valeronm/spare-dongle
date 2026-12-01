@@ -51,14 +51,19 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Events | no | connects, silences, refused keystrokes, channel moves and pairings | 🟢 |
 | **[Logitech HID++](#hid)** | | | |
 | HID++ used by the dongle | no: left to software on the PC | brightness keys and battery ([HID++](#hid)) | 🟢 |
-| HID++ passed to Logitech Options and Solaar | yes[^solaar] | no | 🔴 |
+| HID++ passed to Logitech Options and Solaar | yes[^solaar] | to Solaar patched to know the dongle; Logitech Options not tried | 🔴 |
 
 On the PC, Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] speaks HID++. SpareDongle
 stores up to six keyboards and types from one at a time: a stored keyboard takes over when a key is
 pressed on it. Each pairing takes a free place, so pairing the same Easy-Switch key again leaves its
 earlier pairing stored until it is forgotten. SpareDongle and the Unifying receiver both pair a
 keyboard that is switched off and on while pairing is open[^solaar-pair] ([Pairing](#pairing)).
-Logitech's software cannot see the keyboard through SpareDongle.
+
+In Unifying mode the dongle passes HID++ between the PC and the keyboard typing, as in Bluetooth
+mode, and what can be configured is up to the program on the PC. Solaar, once patched to know the
+dongle as for [Bluetooth](bluetooth.md#features), lists the stored keyboards, shows the one typing
+online while the dongle hears it, and reads and changes its settings; the Fn swap was checked, and a
+first read of the MX Keys takes about 5 s.
 
 ## Reliability
 
@@ -172,6 +177,9 @@ not show:
 - The keyboard reads a HID++ request from an ACK payload whose type is `0x10` or `0x11`, and copies
   its device index byte into the reply unchecked. A request typed `0x50` got no reply.
 - A request can go unanswered, with the keyboard heard meanwhile.
+- The MX Keys answers a request about 30 ms after it is queued, in the frame that also tells the
+  receiver the ACK payload was taken, and answers each copy of a request it takes.
+- While requests keep coming, the MX Keys shortens its keep-alive from 1.1 s to 88 ms or less.
 - The MX Keys has feature `0x1B04` at index 8 and lists Fn as control `0x0034` in its events, though
   nothing diverts it.
 - The MX Keys forgets a divert whenever it reconnects, a receiver restart included.

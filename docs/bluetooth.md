@@ -78,10 +78,10 @@ Solaar cannot change what the brightness keys send: their setting in Solaar has 
 keep changing the screen brightness. A wheel resolution Solaar sets overrides the PC's
 high-resolution switch, and scrolling speed stays right. A reconnect ends the override only if the
 setting is set to be ignored in Solaar: otherwise Solaar sets its saved resolution again at every
-connect, for as long as it runs. In NuPhy and Unifying mode a patched Solaar shows an empty
-receiver. Without the patch, Solaar shows the dongle, in every mode, as an unrecognized device,
-"Unknown device 4E44", with nothing to configure. The patched Solaar was tried on Linux only, and
-forgetting a device while it runs was not tried.
+connect, for as long as it runs. In NuPhy mode a patched Solaar shows an empty receiver, and
+Unifying mode is on [its own page](unifying.md#features). Without the patch, Solaar shows the
+dongle, in every mode, as an unrecognized device, "Unknown device 4E44", with nothing to configure.
+The patched Solaar was tried on Linux only, and forgetting a device while it runs was not tried.
 
 When the PC sleeps the dongle drops every link, and the Air75 V2 turns its lights off. A device
 that reconnects while the PC sleeps, as the Air75 V2 does within seconds, wakes it only with a key

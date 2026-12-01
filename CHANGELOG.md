@@ -11,6 +11,10 @@
   setting changes while the mouse connects.
 - A patched Solaar shows a Bluetooth device online as soon as it connects, without waiting for the
   dongle to finish reading the device.
+- In Unifying mode the dongle passes HID++ between the PC and the keyboard typing, as in Bluetooth
+  mode, so a program that speaks it can read and change the keyboard's settings, as Solaar does once
+  patched to know the dongle.
+- In Unifying mode a few lost frames from a busy keyboard no longer show as a silence in the events.
 
 ## [0.8.0] - 2026-11-30
 
