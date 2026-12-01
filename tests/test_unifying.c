@@ -2142,7 +2142,7 @@ static void tick_queue(struct unifying_session *s, uint64_t now, uint32_t taken,
 		unifying_session_led_queued(s, out->leds, taken);
 	}
 	if (out->hidpp_len != 0) {
-		unifying_session_hidpp_queued(s, taken);
+		unifying_session_hidpp_queued(s, taken, 0);
 	}
 }
 
@@ -2422,8 +2422,8 @@ static void test_a_dropped_hidpp_frame_is_given_again(void)
 	session_heard(&s);
 	unifying_session_tick(&s, 20, false, 0, 7, &first);
 	CHECK(first.hidpp_len != 0);
-	unifying_session_hidpp_queued(&s, 7);
-	unifying_session_replies_dropped(&s);
+	unifying_session_hidpp_queued(&s, 7, 0);
+	unifying_session_replies_dropped(&s, 0, 25);
 	unifying_session_tick(&s, 30, false, 0, 7, &out);
 	check_hidpp(&out, first.hidpp, first.hidpp_len);
 }
@@ -2436,13 +2436,13 @@ static void test_a_dropped_led_frame_is_sent_again(void)
 	session_paired(&s);
 	unifying_session_tick(&s, 0, true, 0x02, 7, &out);
 	unifying_session_led_queued(&s, out.leds, 7);
-	unifying_session_replies_dropped(&s);
+	unifying_session_replies_dropped(&s, 1, 0);
 	unifying_session_tick(&s, 1, false, 0x02, 7, &out);
 	CHECK(out.send_led);
 	unifying_session_led_queued(&s, out.leds, 7);
 	unifying_session_tick(&s, 2, false, 0x02, 8, &out);
 	CHECK(!out.send_led);
-	unifying_session_replies_dropped(&s);
+	unifying_session_replies_dropped(&s, 1, 2);
 	unifying_session_tick(&s, 3, false, 0x02, 8, &out);
 	CHECK(!out.send_led);
 }
@@ -2485,7 +2485,7 @@ static void test_a_dropped_request_is_sent_again_without_counting_a_try(void)
 
 	session_heard(&s);
 	tick_queue(&s, 20, taken, &out);
-	unifying_session_replies_dropped(&s);
+	unifying_session_replies_dropped(&s, 0, 20);
 	now = run_out_retries(&s, 21, &taken, find_request, sizeof(find_request));
 	tick_queue(&s, now, taken, &out);
 	check_end(&out.hidpp_event, HISTORY_DIVERT_UNANSWERED, 0, 0, 0);
@@ -3513,6 +3513,27 @@ static void test_another_place_and_a_silent_keyboard_refuse_host_requests(void)
 	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 200, &reply), HIDCHAN_ACCEPTED);
 }
 
+static void test_a_dropped_host_request_a_keyboard_frame_may_have_carried_is_not_given_again(void)
+{
+	struct unifying_session s;
+	struct unifying_tick_out tick;
+	struct unifying_frame_out out;
+	struct hidpp_msg reply;
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	session_run_done(&s);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 200, &reply), HIDCHAN_ACCEPTED);
+	tick_queue(&s, 210, 3, &tick);
+	CHECK(tick.hidpp_len != 0);
+	unifying_session_replies_dropped(&s, 1, 220);
+	tick_queue(&s, 230, 3, &tick);
+	CHECK_EQ(tick.hidpp_len, 0);
+	hidpp(f, 0x00, 0x1b, 0x04, 0x05, 0x5a);
+	session_feed(&s, f, sizeof(f), 240, &out);
+	CHECK_EQ(out.for_host.number, 1);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 250, &reply), HIDCHAN_ACCEPTED);
+}
+
 static void test_the_view_lists_stored_places_with_only_the_heard_active_one_online(void)
 {
 	struct unifying_session s;
@@ -3739,7 +3760,7 @@ static void test_a_takeover_drops_a_reply_queued_for_the_old_keyboard(void)
 	send_key(&s, 1, 501, press_a, 1020, &out);
 	CHECK(out.listen);
 	CHECK_EQ(out.pipes, unifying_listen_pipes(&s.pairing));
-	unifying_session_replies_dropped(&s);
+	unifying_session_replies_dropped(&s, 1, 1020);
 	unifying_session_tick(&s, 1030, false, 0x02, 0, &tick);
 	CHECK(tick.send_led);
 	CHECK_EQ(tick.leds, 0x02);
@@ -4023,6 +4044,7 @@ int main(void)
 	RUN(test_pairing_a_keyboard_forgets_the_old_ones_battery);
 	RUN(test_an_led_change_waits_until_the_queued_frame_is_taken);
 	RUN(test_resends_while_a_frame_is_queued_are_sent_once_after_it_is_taken);
+	RUN(test_a_dropped_host_request_a_keyboard_frame_may_have_carried_is_not_given_again);
 	RUN(test_a_dropped_led_frame_is_sent_again);
 	RUN(test_a_hidpp_frame_not_queued_is_given_again_once_reported);
 	RUN(test_a_dropped_hidpp_frame_is_given_again);

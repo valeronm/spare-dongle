@@ -17,6 +17,7 @@ static volatile bool listening;
 static volatile uint32_t listen_generation;
 static volatile uint32_t payloads_seen;
 static atomic_t replies_taken;
+static atomic_t frames_received[CONFIG_ESB_PIPE_COUNT];
 static bool mpsl_down;
 
 static void on_esb_event(const struct esb_evt *evt)
@@ -32,6 +33,9 @@ static void on_esb_event(const struct esb_evt *evt)
 	}
 	while (esb_read_rx_payload(&rx) == 0) {
 		payloads_seen++;
+		if (rx.pipe < ARRAY_SIZE(frames_received)) {
+			atomic_inc(&frames_received[rx.pipe]);
+		}
 		rx_cb(rx.data, rx.length, rx.pipe, -(int8_t)rx.rssi);
 	}
 }
@@ -208,6 +212,14 @@ uint8_t radio_noise_take(struct noise_tally *t)
 	noise = (struct noise_tally){0};
 	irq_unlock(key);
 	return channel;
+}
+
+uint32_t radio_frames_received(uint8_t pipe)
+{
+	if (pipe >= ARRAY_SIZE(frames_received)) {
+		return 0;
+	}
+	return (uint32_t)atomic_get(&frames_received[pipe]);
 }
 
 uint32_t radio_replies_taken(void)

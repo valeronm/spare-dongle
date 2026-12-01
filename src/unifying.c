@@ -618,9 +618,13 @@ void unifying_session_led_queued(struct unifying_session *s, uint8_t leds, uint3
 	s->queue = (struct unifying_queue){.frame = UNIFYING_QUEUED_LED, .taken_count = taken_count};
 }
 
-void unifying_session_hidpp_queued(struct unifying_session *s, uint32_t taken_count)
+void unifying_session_hidpp_queued(struct unifying_session *s, uint32_t taken_count,
+				   uint32_t frames_count)
 {
-	s->queue = (struct unifying_queue){.frame = UNIFYING_QUEUED_HIDPP, .taken_count = taken_count};
+	s->queue = (struct unifying_queue){.frame = UNIFYING_QUEUED_HIDPP,
+					   .taken_count = taken_count,
+					   .frames_count = frames_count,
+					   .pipe = unifying_place_pipe(s->active)};
 }
 
 void unifying_session_hidpp_unqueued(struct unifying_session *s)
@@ -628,12 +632,18 @@ void unifying_session_hidpp_unqueued(struct unifying_session *s)
 	hidchan_untaken(&s->chan);
 }
 
-void unifying_session_replies_dropped(struct unifying_session *s)
+void unifying_session_replies_dropped(struct unifying_session *s, uint32_t frames_count,
+				      uint64_t now_ms)
 {
 	if (s->queue.frame == UNIFYING_QUEUED_LED) {
 		unifying_led_resend(&s->led);
 	} else if (s->queue.frame == UNIFYING_QUEUED_HIDPP) {
-		hidchan_untaken(&s->chan);
+		/* The keyboard may have the request, and answers each copy it takes. */
+		if (frames_count != s->queue.frames_count) {
+			hidchan_taken(&s->chan, now_ms);
+		} else {
+			hidchan_untaken(&s->chan);
+		}
 	}
 	s->queue.frame = UNIFYING_QUEUED_NONE;
 }

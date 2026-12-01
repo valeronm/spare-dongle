@@ -125,6 +125,7 @@ static void queue_leds(uint8_t leds)
 static void queue_hidpp(const uint8_t *frame, size_t len)
 {
 	uint32_t taken;
+	uint32_t frames;
 	uint8_t pipe;
 	int err;
 
@@ -133,13 +134,14 @@ static void queue_hidpp(const uint8_t *frame, size_t len)
 		return;
 	}
 	taken = radio_replies_taken();
+	frames = radio_frames_received(pipe);
 	err = radio_reply(pipe, frame, len);
 	if (err) {
 		printk("queueing HID++ request failed: %d\n", err);
 		unifying_session_hidpp_unqueued(&session);
 		return;
 	}
-	unifying_session_hidpp_queued(&session, taken);
+	unifying_session_hidpp_queued(&session, taken, frames);
 }
 
 static uint8_t link_up_kind(enum unifying_heard h)
@@ -291,7 +293,8 @@ static int movable(void)
 
 static void replies_dropped(void)
 {
-	unifying_session_replies_dropped(&session);
+	unifying_session_replies_dropped(&session, radio_frames_received(session.queue.pipe),
+					 (uint64_t)k_uptime_get());
 }
 
 static enum chanmove_result move_on_request(uint8_t channel, uint8_t *from)

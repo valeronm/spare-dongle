@@ -49,6 +49,9 @@ int radio_reply(uint8_t pipe, const uint8_t *frame, size_t len);
  */
 uint32_t radio_replies_taken(void);
 
+/* A frame counted after a reply was queued on pipe had the reply on its ACK. */
+uint32_t radio_frames_received(uint8_t pipe);
+
 /* Reads each channel's RSSI once with the receiver off throughout, and returns with it listening on
  * the current channel again with its queued replies kept. Fast ramp-up shortens the time off, and
  * its readings come out about 0.5 dB higher. */

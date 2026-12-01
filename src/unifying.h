@@ -110,6 +110,10 @@ enum unifying_queued {
 struct unifying_queue {
 	enum unifying_queued frame;
 	uint32_t taken_count;
+	/* The radio's count of frames on pipe, sampled before queueing: a frame after it carried
+	 * the queued frame on its acknowledgment. */
+	uint32_t frames_count;
+	uint8_t pipe;
 };
 
 /* Records any frame from the keyboard, including one that failed its checksum. */
@@ -250,12 +254,14 @@ enum chanmove_result unifying_session_move(struct unifying_session *s, uint8_t c
 
 void unifying_session_led_queued(struct unifying_session *s, uint8_t leds, uint32_t taken_count);
 
-void unifying_session_hidpp_queued(struct unifying_session *s, uint32_t taken_count);
+void unifying_session_hidpp_queued(struct unifying_session *s, uint32_t taken_count,
+				   uint32_t frames_count);
 /* The HID++ frame the last tick gave could not be queued; it is given again. */
 void unifying_session_hidpp_unqueued(struct unifying_session *s);
 
 /* The replies queued on the radio were dropped. */
-void unifying_session_replies_dropped(struct unifying_session *s);
+void unifying_session_replies_dropped(struct unifying_session *s, uint32_t frames_count,
+				      uint64_t now_ms);
 
 /* False when every place is stored. */
 bool unifying_session_open_pairing(struct unifying_session *s, uint64_t now_ms);
