@@ -38,6 +38,13 @@ enum discovery {
 	DISCOVERY_BATTERY,
 };
 
+struct output {
+	bool due;
+	uint16_t handle;
+	uint8_t len;
+	uint8_t data[HIDPP_LONG_LEN];
+};
+
 struct link {
 	struct bt_conn *conn;
 	struct bt_hogp hogp;
@@ -59,16 +66,8 @@ struct link {
 		uint16_t handle;
 	} outputs[BLE_OUTPUTS_MAX];
 	uint8_t output_count;
-	struct {
-		bool due;
-		uint16_t handle;
-		uint8_t data[HIDPP_LONG_LEN];
-	} hidpp_out;
-	struct {
-		bool due;
-		uint16_t handle;
-		uint8_t value;
-	} led_out;
+	struct output hidpp_out;
+	struct output led_out;
 };
 
 static struct link links[DEVICE_SLOTS];
@@ -1148,6 +1147,33 @@ static int write_one(struct link *l, uint16_t handle, const uint8_t *data, uint8
 static void write_due(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(writes, write_due);
 
+/* Returns true when ATT had no buffer, which leaves the report due. */
+static bool write_output(struct link *l, struct output *o)
+{
+	struct output was;
+	int err;
+
+	k_sched_lock();
+	was = *o;
+	k_sched_unlock();
+	if (!was.due) {
+		return false;
+	}
+	err = write_one(l, was.handle, was.data, was.len);
+	if (err == -ENOMEM) {
+		return true;
+	}
+	k_sched_lock();
+	/* A value queued while this one was written stays due. */
+	o->due = o->len != was.len || memcmp(o->data, was.data, was.len) != 0;
+	k_sched_unlock();
+	if (err) {
+		printk("bluetooth report 0x%04x not sent to link %u: %d\n", was.handle,
+		       slot_of_link(l), err);
+	}
+	return false;
+}
+
 static void write_due(struct k_work *work)
 {
 	bool again = false;
@@ -1155,69 +1181,36 @@ static void write_due(struct k_work *work)
 	ARG_UNUSED(work);
 	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
 		struct link *l = &links[s];
-		uint8_t data[HIDPP_LONG_LEN];
-		uint8_t led;
-		bool hidpp_due;
-		bool led_due;
-		uint16_t hidpp_handle;
-		uint16_t led_handle;
-		int err;
 
-		k_sched_lock();
-		hidpp_due = l->hidpp_out.due;
-		memcpy(data, l->hidpp_out.data, sizeof(data));
-		led_due = l->led_out.due;
-		led = l->led_out.value;
-		hidpp_handle = l->hidpp_out.handle;
-		led_handle = l->led_out.handle;
-		k_sched_unlock();
-		if (led_due) {
-			err = write_one(l, led_handle, &led, sizeof(led));
-			if (err == -ENOMEM) {
-				again = true;
-			} else {
-				k_sched_lock();
-				l->led_out.due = l->led_out.value != led;
-				k_sched_unlock();
-				if (err) {
-					printk("bluetooth leds not sent to link %u: %d\n", s, err);
-				}
-			}
-		}
-		if (hidpp_due) {
-			err = write_one(l, hidpp_handle, data, sizeof(data));
-			if (err == -ENOMEM) {
-				again = true;
-				continue;
-			}
-			k_sched_lock();
-			l->hidpp_out.due = false;
-			k_sched_unlock();
-		}
+		again |= write_output(l, &l->led_out);
+		again |= write_output(l, &l->hidpp_out);
 	}
 	if (again) {
 		k_work_schedule(&writes, K_MSEC(1));
 	}
 }
 
-int ble_send_hidpp(uint8_t slot, const uint8_t data[HIDPP_LONG_LEN])
+/* -EBUSY while a write is due, unless replace lets the new data take its place. */
+static int queue_output(struct link *l, struct output *o, uint8_t id, const uint8_t *data,
+			uint8_t len, bool replace)
 {
-	struct link *l = &links[slot];
 	uint16_t handle;
 	int err = 0;
 
+	__ASSERT_NO_MSG(len <= sizeof(o->data));
 	k_sched_lock();
-	handle = output_handle(l, HIDPP_LONG_REPORT_ID);
+	handle = output_handle(l, id);
 	if (!l->conn) {
 		err = -ENOTCONN;
 	} else if (handle == 0) {
 		err = -ENOENT;
-	} else if (l->hidpp_out.due) {
+	} else if (o->due && !replace) {
 		err = -EBUSY;
 	} else {
-		l->hidpp_out.handle = handle;
-		memcpy(l->hidpp_out.data, data, HIDPP_LONG_LEN);
-		l->hidpp_out.due = true;
+		o->handle = handle;
+		o->len = len;
+		memcpy(o->data, data, len);
+		o->due = true;
 	}
 	k_sched_unlock();
 	if (err == 0) {
@@ -1226,28 +1219,18 @@ int ble_send_hidpp(uint8_t slot, const uint8_t data[HIDPP_LONG_LEN])
 	return err;
 }
 
+int ble_send_hidpp(uint8_t slot, const uint8_t data[HIDPP_LONG_LEN])
+{
+	struct link *l = &links[slot];
+
+	return queue_output(l, &l->hidpp_out, HIDPP_LONG_REPORT_ID, data, HIDPP_LONG_LEN, false);
+}
+
 int ble_send_leds(uint8_t slot, uint8_t report_id, uint8_t leds)
 {
 	struct link *l = &links[slot];
-	uint16_t handle;
-	int err = 0;
 
-	k_sched_lock();
-	handle = output_handle(l, report_id);
-	if (!l->conn) {
-		err = -ENOTCONN;
-	} else if (handle == 0) {
-		err = -ENOENT;
-	} else {
-		l->led_out.handle = handle;
-		l->led_out.value = leds;
-		l->led_out.due = true;
-	}
-	k_sched_unlock();
-	if (err == 0) {
-		k_work_schedule(&writes, K_NO_WAIT);
-	}
-	return err;
+	return queue_output(l, &l->led_out, report_id, &leds, sizeof(leds), true);
 }
 
 bool ble_bond_secure(const uint8_t addr[BTPOLICY_ADDR_LEN])
