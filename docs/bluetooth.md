@@ -99,8 +99,9 @@ most recently connected, show as not connected until they return, and the MX Key
 at its next key press, which reaches the PC a second or two late. Pairing a new device with four
 connected drops the device used longest ago, never the keyboard or mouse used last.
 
-A patched Solaar shows a device online about 0.5 to 1.5 s after it reconnects, and its first read of
-the MX Keys takes about 6 s. Mouse input was unaffected while Solaar read the devices.
+A patched Solaar learns that a device connected as soon as the dongle has it ready. Its first read
+then takes about 3 s for the MX Master 3S and about 7 s for the MX Keys, and about 1.5 s for the MX
+Keys when it reconnects later. Mouse input was unaffected while Solaar read the devices.
 
 ## Security
 
@@ -227,9 +228,10 @@ The dongle answers HID++ on a USB interface of its own as a Logi Bolt receiver d
 request for a listed device to that device's link and its replies and events back.
 
 The interface is in `src/usb.c`, the receiver's queries and the relaying in `src/receiver.c`, the
-device numbers in `src/rcvtable.c`, the link side in `src/bluetooth_main.c`, and the product and
-unit IDs, the following of a wheel mode, the undivert of the brightness keys answered in the
-device's place and the filtering of their held-controls events in `src/hidpp.c`.
+device numbers in `src/rcvtable.c`, the turns of the dongle's requests and Solaar's in
+`src/hidchan.c`, the link side in `src/bluetooth_main.c`, and the product and unit IDs, the
+following of a wheel mode, the undivert of the brightness keys answered in the device's place and
+the filtering of their held-controls events in `src/hidpp.c`.
 
 What the code does not show:
 
@@ -238,6 +240,8 @@ What the code does not show:
   entry. It takes any other HID++ interface for one directly attached device, which cannot list
   paired devices that are away. All of this is read from Solaar 1.1.20's source.
 - Solaar signs its requests with software ID `0x0B`, apart from the dongle's own.
+- A device keeps only the later of two HID++ requests it is sent at once, so the dongle sends a
+  device one at a time, its own and Solaar's taking turns.
 - A Bluetooth device takes long HID++ reports only, so the dongle pads a short request to a long
   one.
 - Solaar sends a few hundred requests to read one device.
