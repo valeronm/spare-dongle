@@ -219,6 +219,9 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 		core_submit(0, &out->report[i], &item->received_us);
 	}
 	log_hidpp_event(&out->hidpp_event);
+	if (out->for_host.number != 0) {
+		core_hidpp_to_host(out->for_host.number, &out->for_host.m);
+	}
 }
 
 static void apply_tick(const struct unifying_tick_out *out)
@@ -423,16 +426,13 @@ static enum hidchan_host_result receiver_forward(uint8_t number, const struct hi
 					  reply);
 }
 
-static void send_host_messages(void)
+static void send_unanswered(void)
 {
-	struct hidpp_msg m;
+	struct hidpp_msg request;
 	uint8_t number;
 
-	if (unifying_session_take_for_host(&session, &number, &m)) {
-		core_hidpp_to_host(number, &m);
-	}
-	if (unifying_session_take_unanswered(&session, &number, &m)) {
-		core_hidpp_unanswered(number, &m);
+	if (unifying_session_take_unanswered(&session, &number, &request)) {
+		core_hidpp_unanswered(number, &request);
 	}
 }
 
@@ -495,7 +495,6 @@ FUNC_NORETURN void unifying_run(int store_err)
 		if (got && unifying_session_frame(&session, item.pipe, item.data, item.len, item.rssi,
 						  now, next_nonce, aes_ecb, &frame_out)) {
 			apply_frame(&frame_out, &item);
-			send_host_messages();
 		}
 		changed = core_take_leds(&leds);
 		core_poll();
@@ -505,7 +504,7 @@ FUNC_NORETURN void unifying_run(int store_err)
 		while (core_take_request(&req)) {
 			serve_diag(&req, now);
 		}
-		send_host_messages();
+		send_unanswered();
 		dropped = core_rx_dropped();
 		/* A clear request zeroes the drop count. */
 		if (dropped > reported_drops) {

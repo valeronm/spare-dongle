@@ -125,7 +125,7 @@ void unifying_link_keepalive(struct unifying_link *l, const struct unifying_fram
 bool unifying_link_silent(struct unifying_link *l, uint64_t now_ms);
 
 struct unifying_host_msg {
-	/* The keyboard's receiver number, or 0 when none waits. */
+	/* The keyboard's receiver number, or 0 when there is no message. */
 	uint8_t number;
 	struct hidpp_msg m;
 };
@@ -151,9 +151,7 @@ struct unifying_session {
 	/* After a move, silence detection and the release of held keys wait until this time or
 	 * until the keyboard is heard. */
 	uint64_t search_until_ms;
-	/* Waiting for the main loop: a keyboard message for the host, and a host request the
-	 * keyboard left unanswered. */
-	struct unifying_host_msg for_host;
+	/* A host request the keyboard left unanswered, waiting for the main loop. */
 	struct unifying_host_msg unanswered;
 };
 
@@ -192,6 +190,7 @@ struct unifying_frame_out {
 	bool listen;
 	uint8_t pipes;
 	struct hidpp_event hidpp_event;
+	struct unifying_host_msg for_host;
 };
 
 /* What the caller must do after a tick; zeroed by the call. */
@@ -271,9 +270,6 @@ void unifying_session_view(const struct unifying_session *s, uint64_t now_ms,
 enum hidchan_host_result unifying_session_from_host(struct unifying_session *s, uint8_t number,
 						    const struct hidpp_msg *request,
 						    uint64_t now_ms, struct hidpp_msg *reply);
-/* Takes the keyboard message waiting for the host, with its receiver number. */
-bool unifying_session_take_for_host(struct unifying_session *s, uint8_t *number,
-				    struct hidpp_msg *m);
 /* Takes the host request the keyboard left unanswered, with its receiver number. */
 bool unifying_session_take_unanswered(struct unifying_session *s, uint8_t *number,
 				      struct hidpp_msg *request);

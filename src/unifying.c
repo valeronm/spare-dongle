@@ -206,7 +206,8 @@ static size_t hidpp_request_frame(struct hidchan *c, uint8_t device_index, uint6
 }
 
 static bool hidpp_rx_frame(struct unifying_session *s, struct unifying_link *l,
-			   const struct unifying_frame *f, struct report *out)
+			   const struct unifying_frame *f, struct unifying_host_msg *for_host,
+			   struct report *out)
 {
 	struct hidpp_msg m;
 	struct hidchan_rx rx;
@@ -218,7 +219,7 @@ static bool hidpp_rx_frame(struct unifying_session *s, struct unifying_link *l,
 		       &m);
 	hidchan_rx(&s->chan, &s->battery, &m, &rx);
 	if (rx.for_host) {
-		s->for_host = (struct unifying_host_msg){receiver_number_of(s->active), rx.host};
+		*for_host = (struct unifying_host_msg){receiver_number_of(s->active), rx.host};
 	}
 	if (!rx.diverted || rx.usage == l->divert_usage) {
 		return false;
@@ -490,7 +491,7 @@ static bool place_frame(struct unifying_session *s, uint8_t place, const struct 
 		take_over(s, place, out);
 	}
 	mark_heard(s, rssi, now_ms, out);
-	if (n == 0 && hidpp_rx_frame(s, l, f, &typed[0])) {
+	if (n == 0 && hidpp_rx_frame(s, l, f, &out->for_host, &typed[0])) {
 		n = 1;
 	}
 	out->reports = n;
@@ -681,27 +682,16 @@ enum hidchan_host_result unifying_session_from_host(struct unifying_session *s, 
 	return hidchan_from_host(&s->chan, request, now_ms, reply);
 }
 
-static bool take_host_msg(struct unifying_host_msg *w, uint8_t *number, struct hidpp_msg *m)
-{
-	if (w->number == 0) {
-		return false;
-	}
-	*number = w->number;
-	*m = w->m;
-	*w = (struct unifying_host_msg){0};
-	return true;
-}
-
-bool unifying_session_take_for_host(struct unifying_session *s, uint8_t *number,
-				    struct hidpp_msg *m)
-{
-	return take_host_msg(&s->for_host, number, m);
-}
-
 bool unifying_session_take_unanswered(struct unifying_session *s, uint8_t *number,
 				      struct hidpp_msg *request)
 {
-	return take_host_msg(&s->unanswered, number, request);
+	if (s->unanswered.number == 0) {
+		return false;
+	}
+	*number = s->unanswered.number;
+	*request = s->unanswered.m;
+	s->unanswered = (struct unifying_host_msg){0};
+	return true;
 }
 
 bool unifying_session_connected(const struct unifying_session *s, uint64_t now_ms)

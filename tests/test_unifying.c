@@ -3400,8 +3400,6 @@ static void session_run_done(struct unifying_session *s)
 {
 	struct unifying_tick_out tick;
 	struct unifying_frame_out out;
-	struct hidpp_msg m;
-	uint8_t number;
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_diverted(s);
@@ -3411,8 +3409,6 @@ static void session_run_done(struct unifying_session *s)
 	tick_unqueued(s, 100, &tick);
 	hidpp(f, 0x07, 0x01, 0x55, 0x32, 0x01);
 	session_feed(s, f, sizeof(f), 110, &out);
-	while (unifying_session_take_for_host(s, &number, &m)) {
-	}
 }
 
 static void test_a_host_reply_in_the_frame_that_proves_the_take_reaches_the_host(void)
@@ -3421,8 +3417,6 @@ static void test_a_host_reply_in_the_frame_that_proves_the_take_reaches_the_host
 	struct unifying_tick_out tick;
 	struct unifying_frame_out out;
 	struct hidpp_msg reply;
-	struct hidpp_msg m;
-	uint8_t number;
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	session_run_done(&s);
@@ -3432,25 +3426,28 @@ static void test_a_host_reply_in_the_frame_that_proves_the_take_reaches_the_host
 	unifying_session_taken(&s, 4, 240);
 	hidpp(f, 0x00, 0x1b, 0x04, 0x05, 0x5a);
 	session_feed(&s, f, sizeof(f), 240, &out);
-	CHECK(unifying_session_take_for_host(&s, &number, &m));
-	CHECK_EQ(number, 1);
-	CHECK_EQ(m.function, 0x1b);
-	CHECK_EQ(m.params[2], 0x5a);
+	CHECK_EQ(out.for_host.number, 1);
+	CHECK_EQ(out.for_host.m.function, 0x1b);
+	CHECK_EQ(out.for_host.m.params[2], 0x5a);
 	tick_queue(&s, 250, 4, &tick);
 	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 250, &reply), HIDCHAN_ACCEPTED);
 }
 
-static void test_the_session_offers_the_host_each_keyboard_message_once(void)
+static void test_a_keyboard_hidpp_frame_carries_its_message_for_the_host(void)
 {
 	struct unifying_session s;
-	struct hidpp_msg m;
-	uint8_t number;
+	struct unifying_tick_out tick;
+	struct unifying_frame_out out;
+	uint8_t f[UNIFYING_FRAME_MAX];
 
-	session_found_the_feature(&s);
-	CHECK(unifying_session_take_for_host(&s, &number, &m));
-	CHECK_EQ(number, 1);
-	CHECK_EQ(m.function & 0x0f, HIDPP_SOFTWARE_ID);
-	CHECK(!unifying_session_take_for_host(&s, &number, &m));
+	session_heard(&s);
+	tick_unqueued(&s, 20, &tick);
+	hidpp(f, 0x00, 0x01, 0x08, 0x00, 0x04);
+	session_feed(&s, f, sizeof(f), 30, &out);
+	CHECK_EQ(out.for_host.number, 1);
+	CHECK_EQ(out.for_host.m.function & 0x0f, HIDPP_SOFTWARE_ID);
+	hear(&s, 40, &out);
+	CHECK_EQ(out.for_host.number, 0);
 }
 
 static void test_a_held_host_request_is_answered_when_its_keyboard_is_forgotten(void)
@@ -4066,7 +4063,7 @@ int main(void)
 	RUN(test_a_place_outside_the_table_changes_nothing);
 	RUN(test_a_media_key_takes_over_and_its_release_does_not);
 	RUN(test_a_host_reply_in_the_frame_that_proves_the_take_reaches_the_host);
-	RUN(test_the_session_offers_the_host_each_keyboard_message_once);
+	RUN(test_a_keyboard_hidpp_frame_carries_its_message_for_the_host);
 	RUN(test_a_held_host_request_is_answered_when_its_keyboard_is_forgotten);
 	RUN(test_a_held_host_request_is_answered_when_the_keyboard_goes_silent);
 	RUN(test_a_held_host_request_is_answered_when_another_keyboard_takes_over);
