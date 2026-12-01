@@ -36,7 +36,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Tells the keyboard the PC suspended | not checked | yes | |
 | **Pairing** | | | |
 | Pairing opens | in Logi Options+ or Solaar; devices sold with the receiver come paired[^white-paper] | on request from the tool | ⚪ |
-| Forgets a device | in Logi Options+ or Solaar | yes, with the tool | ⚪ |
+| Forgets a device | in Logi Options+ or Solaar | yes, with the tool or a patched Solaar | ⚪ |
 | **Use** | | | |
 | Boot menus | yes, on a USB 2 port without a hub or dock[^bios] | yes | ⚪ |
 | Moves to another PC with the dongle | yes | yes | ⚪ |

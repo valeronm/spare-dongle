@@ -364,21 +364,18 @@ static void send_devices(const struct diag_request *req, uint64_t now)
 	core_reply_devices(req, devices, n);
 }
 
-static void forget_keyboard(const struct diag_request *req)
+/* A store failure keeps the keyboard; a radio failure comes after it is forgotten. */
+static enum diag_error forget_place(uint8_t place)
 {
 	struct unifying_forget_out out;
-	uint8_t place = unifying_find_place(&session.pairing, req->data);
+	uint8_t addr[DIAG_ADDR_LEN];
 	int radio_err = 0;
 	int listen_err;
 
-	if (place == UNIFYING_NO_PLACE) {
-		diag_reply_error(req, DIAG_ERROR_NO_SUCH_DEVICE, 0);
-		return;
-	}
 	if (store_delete_unifying(place) != 0) {
-		diag_reply_error(req, DIAG_ERROR_STORE, 0);
-		return;
+		return DIAG_ERROR_STORE;
 	}
+	unifying_list_address(&session.pairing, place, addr);
 	unifying_session_forget(&session, place, &out);
 	if (out.set_channel) {
 		radio_err = core_set_channel(out.channel);
@@ -387,10 +384,28 @@ static void forget_keyboard(const struct diag_request *req)
 	if (out.release_all) {
 		core_release_keys();
 	}
-	core_keyboard_forgotten(req, radio_err != 0 || listen_err != 0 ? DIAG_ERROR_RADIO : 0);
+	core_log_keyboard_forgotten(addr);
 	if (out.window_closed) {
 		core_log_pairing_closed();
 	}
+	return radio_err != 0 || listen_err != 0 ? DIAG_ERROR_RADIO : 0;
+}
+
+static void forget_keyboard(const struct diag_request *req)
+{
+	uint8_t place = unifying_find_place(&session.pairing, req->data);
+	enum diag_error err;
+
+	if (place == UNIFYING_NO_PLACE) {
+		diag_reply_error(req, DIAG_ERROR_NO_SUCH_DEVICE, 0);
+		return;
+	}
+	err = forget_place(place);
+	if (err != 0) {
+		diag_reply_error(req, err, 0);
+		return;
+	}
+	diag_reply(req, NULL, 0, DIAG_AFTER_NONE);
 }
 
 static void serve_diag(const struct diag_request *req, uint64_t now)
@@ -429,6 +444,21 @@ static enum hidchan_host_result receiver_forward(uint8_t number, const struct hi
 					  reply);
 }
 
+/* The receiver lists only stored places, numbered as unifying_session_view numbers them. */
+static void receiver_forget(uint8_t number)
+{
+	uint8_t place;
+	enum diag_error err;
+
+	if (!receiver_index_of(number, &place)) {
+		core_receiver_forgotten(RECEIVER_FORGET_FAILED);
+		return;
+	}
+	err = forget_place(place);
+	core_receiver_forgotten(err == DIAG_ERROR_STORE ? RECEIVER_FORGET_FAILED
+							: RECEIVER_FORGOTTEN);
+}
+
 static void send_unanswered(void)
 {
 	struct hidpp_msg request;
@@ -452,6 +482,7 @@ static const struct core_loop loop = {
 	.pairing = pairing,
 	.receiver_view = receiver_view,
 	.receiver_forward = receiver_forward,
+	.receiver_forget = receiver_forget,
 };
 
 FUNC_NORETURN void unifying_run(int store_err)

@@ -10,6 +10,7 @@ _Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same 
 
 #define SET_SHORT 0x80
 #define GET_SHORT 0x81
+#define SET_LONG 0x82
 #define GET_LONG 0x83
 #define ERROR_REPLY 0x8f
 
@@ -19,6 +20,8 @@ _Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same 
 #define REG_FIRMWARE 0xf1
 #define REG_INFO 0xb5
 #define REG_UNIQUE_ID 0xfb
+#define REG_PAIRING 0xc1
+#define PAIRING_UNPAIR 0x03
 #define INFO_PAIRING 0x50
 #define INFO_NAME 0x60
 #define LIST_DEVICES 0x02
@@ -27,6 +30,7 @@ _Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same 
 #define ERR_INVALID_SUBID 0x01
 #define ERR_INVALID_ADDRESS 0x02
 #define ERR_INVALID_VALUE 0x03
+#define ERR_BUSY 0x07
 #define ERR_UNKNOWN_DEVICE 0x08
 #define ERR_RESOURCE 0x09
 
@@ -84,6 +88,16 @@ static struct receiver_msg connection_notice(uint8_t number, const struct receiv
 	m.bytes[5] = (uint8_t)d->wpid;
 	m.bytes[6] = (uint8_t)(d->wpid >> 8);
 	return m;
+}
+
+static struct receiver_msg unpaired_notice(uint8_t number)
+{
+	return message(HIDPP_SHORT_REPORT_ID, number, NOTICE_UNPAIRED, UNPAIRED_ADDRESS);
+}
+
+static bool notices_on(const struct receiver *r)
+{
+	return r->flags[1] & FLAG_WIRELESS;
 }
 
 static void tell(struct receiver *r, uint8_t i, const struct receiver_device *d)
@@ -176,6 +190,12 @@ static void receiver_register(struct receiver *r, const struct receiver_view *v,
 	} else if (subid == GET_LONG && address == REG_INFO) {
 		read_info(v, params, out);
 		return;
+	} else if (subid == SET_LONG && address == REG_PAIRING && params[0] == PAIRING_UNPAIR) {
+		if (listed(v, params[1]) != NULL) {
+			r->unpairing = params[1];
+			return;
+		}
+		m = error(RECEIVER_INDEX, subid, address, ERR_UNKNOWN_DEVICE);
 	} else {
 		m = error(RECEIVER_INDEX, subid, address,
 			  subid < SET_SHORT ? ERR_INVALID_SUBID : ERR_INVALID_ADDRESS);
@@ -224,6 +244,36 @@ const struct receiver_forward *receiver_waiting(const struct receiver *r)
 	return r->waiting.number != 0 ? &r->waiting : NULL;
 }
 
+uint8_t receiver_unpairing(const struct receiver *r)
+{
+	return r->unpairing;
+}
+
+void receiver_forgot(struct receiver *r, enum receiver_forget result, struct receiver_out *out)
+{
+	*out = (struct receiver_out){0};
+	if (r->unpairing == 0) {
+		return;
+	}
+	if (result == RECEIVER_FORGOTTEN) {
+		uint8_t index;
+
+		/* Solaar takes a device out of its window only on this notice, and ignores it once
+		 * the acknowledgment has made Solaar drop the device. */
+		if (notices_on(r)) {
+			push(out, unpaired_notice(r->unpairing));
+		}
+		if (receiver_index_of(r->unpairing, &index)) {
+			r->told[index].listed = false;
+		}
+		push(out, message(HIDPP_SHORT_REPORT_ID, RECEIVER_INDEX, SET_LONG, REG_PAIRING));
+	} else {
+		push(out, error(RECEIVER_INDEX, SET_LONG, REG_PAIRING,
+				result == RECEIVER_FORGET_BUSY ? ERR_BUSY : ERR_RESOURCE));
+	}
+	r->unpairing = 0;
+}
+
 struct receiver_msg receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function)
 {
 	return error(number, feature, function, ERR_RESOURCE);
@@ -258,7 +308,7 @@ bool receiver_from_device(uint8_t number, const uint8_t data[RECEIVER_DATA_LEN],
 
 void receiver_sync(struct receiver *r, const struct receiver_view *v, struct receiver_out *out)
 {
-	bool notices = r->flags[1] & FLAG_WIRELESS;
+	bool notices = notices_on(r);
 
 	*out = (struct receiver_out){0};
 	for (uint8_t i = 0; i < RECEIVER_SLOTS; i++) {
@@ -274,8 +324,7 @@ void receiver_sync(struct receiver *r, const struct receiver_view *v, struct rec
 			uint8_t number = receiver_number_of(i);
 
 			push(out, d->listed ? connection_notice(number, d)
-					    : message(HIDPP_SHORT_REPORT_ID, number,
-						      NOTICE_UNPAIRED, UNPAIRED_ADDRESS));
+					    : unpaired_notice(number));
 		}
 		tell(r, i, d);
 	}

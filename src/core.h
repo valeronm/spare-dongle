@@ -58,6 +58,9 @@ struct core_loop {
 	enum hidchan_host_result (*receiver_forward)(uint8_t number,
 						     const struct hidpp_msg *request,
 						     struct hidpp_msg *reply);
+	/* Optional: starts the forget of the listed device with this receiver number, which the
+	 * loop answers through core_receiver_forgotten, at once or later. */
+	void (*receiver_forget)(uint8_t number);
 	/* Optional: ends the loop's wait so core_poll runs now. Called on the USB stack thread when
 	 * a receiver request arrives, possibly before the loop has started. */
 	void (*wake)(void);
@@ -116,6 +119,7 @@ void core_log_address(uint8_t slot, enum device_kind kind, struct diag_detail d,
 /* Logs an event about the dongle itself, of no slot and no device. */
 void core_log_dongle(struct diag_detail d);
 void core_log_pairing_opened(void);
+void core_log_keyboard_forgotten(const uint8_t addr[DIAG_ADDR_LEN]);
 /* Logs the forget of the keyboard req names, then replies, with error unless it is 0; the caller
  * releases held keys. */
 void core_keyboard_forgotten(const struct diag_request *req, enum diag_error error);
@@ -130,6 +134,8 @@ uint16_t core_since_input_s(uint8_t slot);
 void core_hidpp_to_host(uint8_t number, const struct hidpp_msg *m);
 /* Sends the host the error for a request its device left unanswered. */
 void core_hidpp_unanswered(uint8_t number, const struct hidpp_msg *request);
+/* Answers the host's unpair that loop.receiver_forget started. */
+void core_receiver_forgotten(enum receiver_forget result);
 /* Logs USB suspend changes and closes the minutes that ended. */
 void core_poll(void);
 /* Takes the pending noise readings, which a channel change drops, and counts a change that

@@ -38,7 +38,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Tells the keyboard the PC suspended | on Linux | yes | ⚪ |
 | **Pairing** | | | |
 | Pairing opens | in the PC's settings | on request from the tool | ⚪ |
-| Forgets a device | in the PC's settings | yes, with the tool | ⚪ |
+| Forgets a device | in the PC's settings | yes, with the tool or a patched Solaar | ⚪ |
 | **Use** | | | |
 | Boot menus | no | yes | 🟢 |
 | Moves to another PC with the dongle | no: a pairing per PC | yes | 🟢 |
@@ -71,7 +71,8 @@ Solaar 1.1.20. So patched, it shows the dongle in Bluetooth mode as a Logi Bolt 
 - It lists up to six paired Logitech devices, connected or not, and no other makers' devices. A
   device paired with firmware 0.7.0 or earlier appears after its next connection.
 - It configures the connected ones; DPI and scroll resolution were checked.
-- It cannot pair or unpair, and its pairing button is grayed out.
+- It unpairs a device, which the dongle forgets as `spare-dongle forget` does. It cannot pair, and
+  its pairing button is grayed out.
 
 The dongle still sets a mouse's wheel and diverts a keyboard's brightness keys at each connect.
 Solaar cannot change what the brightness keys send: their setting in Solaar has no effect, and they
@@ -81,7 +82,7 @@ setting is set to be ignored in Solaar: otherwise Solaar sets its saved resoluti
 connect, for as long as it runs. In NuPhy mode a patched Solaar shows an empty receiver, and
 Unifying mode is on [its own page](unifying.md#features). Without the patch, Solaar shows the
 dongle, in every mode, as an unrecognized device, "Unknown device 4E44", with nothing to configure.
-The patched Solaar was tried on Linux only, and forgetting a device while it runs was not tried.
+The patched Solaar was tried on Linux only.
 
 When the PC sleeps the dongle drops every link, and the Air75 V2 turns its lights off. A device
 that reconnects while the PC sleeps, as the Air75 V2 does within seconds, wakes it only with a key
@@ -236,10 +237,13 @@ the filtering of their held-controls events in `src/hidpp.c`.
 What the code does not show:
 
 - Solaar knows a receiver by its USB ID alone, so it needs a table entry for the dongle's, of the
-  Bolt kind with unpairing off and six devices: Solaar's Bolt receiver takes the number from the
+  Bolt kind with unpairing on and six devices: Solaar's Bolt receiver takes the number from the
   entry. It takes any other HID++ interface for one directly attached device, which cannot list
   paired devices that are away. All of this is read from Solaar 1.1.20's source.
 - Solaar signs its requests with software ID `0x0B`, apart from the dongle's own.
+- Solaar's listener has to take the unpaired notice before Solaar reads the unpair's
+  acknowledgment, which the dongle sends right after it; on the board it did, with under a
+  millisecond to spare.
 - A device keeps only the later of two HID++ requests it is sent at once, so the dongle sends a
   device one at a time, its own and Solaar's taking turns.
 - A Bluetooth device takes long HID++ reports only, so the dongle pads a short request to a long

@@ -269,11 +269,115 @@ static void test_a_long_pairing_write_is_refused(void)
 {
 	struct receiver r = {0};
 	struct receiver_view v = view_with_mouse(true);
-	struct receiver_out out = ASK(&r, &v, 0x11, 0xff, 0x82, 0xc1, 0x03, 0x02, 0, 0, 0, 0, 0, 0,
+	struct receiver_out out = ASK(&r, &v, 0x11, 0xff, 0x82, 0xc1, 0x01, 0x02, 0, 0, 0, 0, 0, 0,
 				      0, 0, 0, 0, 0, 0, 0, 0);
 
 	CHECK_EQ(out.count, 1);
 	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x82, 0xc1, 0x02);
+	CHECK_EQ(receiver_unpairing(&r), 0);
+}
+
+static struct receiver_out unpair(struct receiver *r, uint8_t number)
+{
+	struct receiver_view v = view_with_mouse(false);
+	const uint8_t report[RECEIVER_LONG_LEN] = {0x11, 0xff, 0x82, 0xc1, 0x03, number};
+	struct receiver_out out;
+
+	receiver_from_host(r, &v, report, sizeof(report), &out);
+	return out;
+}
+
+static struct receiver_out forgot(struct receiver *r, enum receiver_forget result)
+{
+	struct receiver_out out;
+
+	receiver_forgot(r, result, &out);
+	return out;
+}
+
+static void test_an_unpair_waits_for_its_forget(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out = unpair(&r, 0x02);
+
+	CHECK_EQ(out.count, 0);
+	CHECK_EQ(receiver_unpairing(&r), 0x02);
+	CHECK(!receiver_waiting(&r));
+}
+
+static void test_a_forgotten_device_acknowledges_its_unpair(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	unpair(&r, 0x02);
+	out = forgot(&r, RECEIVER_FORGOTTEN);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x82, 0xc1, 0, 0, 0);
+	CHECK_EQ(receiver_unpairing(&r), 0);
+}
+
+static void test_a_forgotten_device_is_told_unpaired_before_the_acknowledgment(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_mouse(false);
+	struct receiver_view gone = {0};
+	struct receiver_out out;
+
+	ASK(&r, &v, 0x10, 0xff, 0x80, 0x00, 0x00, 0x01, 0x00);
+	receiver_sync(&r, &v, &out);
+	unpair(&r, 0x02);
+	out = forgot(&r, RECEIVER_FORGOTTEN);
+	CHECK_EQ(out.count, 2);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x40, 0x02, 0, 0, 0);
+	CHECK_SHORT(&out.msgs[1], 0x10, 0xff, 0x82, 0xc1, 0, 0, 0);
+	receiver_sync(&r, &gone, &out);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_a_failed_forget_answers_its_unpair_with_a_resource_error(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	unpair(&r, 0x02);
+	out = forgot(&r, RECEIVER_FORGET_FAILED);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x82, 0xc1, 0x09);
+	CHECK_EQ(receiver_unpairing(&r), 0);
+}
+
+static void test_a_busy_forget_answers_its_unpair_with_busy(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	unpair(&r, 0x02);
+	out = forgot(&r, RECEIVER_FORGET_BUSY);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x82, 0xc1, 0x07);
+	CHECK_EQ(receiver_unpairing(&r), 0);
+}
+
+static void test_an_unpair_of_an_empty_number_is_an_unknown_device(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out = unpair(&r, 0x01);
+
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x82, 0xc1, 0x08);
+	CHECK_EQ(receiver_unpairing(&r), 0);
+	out = unpair(&r, 0x07);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x82, 0xc1, 0x08);
+	CHECK_EQ(receiver_unpairing(&r), 0);
+}
+
+static void test_a_forget_with_no_unpair_waiting_says_nothing(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out = forgot(&r, RECEIVER_FORGOTTEN);
+
+	CHECK_EQ(out.count, 0);
 }
 
 static void test_malformed_reports_give_nothing(void)
@@ -431,6 +535,13 @@ int main(void)
 	RUN(test_a_long_request_is_forwarded_whole);
 	RUN(test_a_long_request_to_an_offline_device_is_unreachable);
 	RUN(test_a_long_pairing_write_is_refused);
+	RUN(test_an_unpair_waits_for_its_forget);
+	RUN(test_a_forgotten_device_acknowledges_its_unpair);
+	RUN(test_a_forgotten_device_is_told_unpaired_before_the_acknowledgment);
+	RUN(test_a_failed_forget_answers_its_unpair_with_a_resource_error);
+	RUN(test_a_busy_forget_answers_its_unpair_with_busy);
+	RUN(test_an_unpair_of_an_empty_number_is_an_unknown_device);
+	RUN(test_a_forget_with_no_unpair_waiting_says_nothing);
 	RUN(test_malformed_reports_give_nothing);
 	RUN(test_a_sent_request_stops_waiting);
 	RUN(test_an_unreachable_device_is_answered_at_once);

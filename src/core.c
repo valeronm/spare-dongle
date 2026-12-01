@@ -306,10 +306,15 @@ void core_log_address(uint8_t slot, enum device_kind kind, struct diag_detail d,
 
 BUILD_ASSERT(DIAG_REQUEST_DATA_LEN == DIAG_ADDR_LEN);
 
-void core_keyboard_forgotten(const struct diag_request *req, enum diag_error error)
+void core_log_keyboard_forgotten(const uint8_t addr[DIAG_ADDR_LEN])
 {
 	core_log_address(0, DEVICE_KIND_KEYBOARD,
-			 (struct diag_detail){.tag = DIAG_DETAIL_KEYBOARD_FORGOTTEN}, req->data);
+			 (struct diag_detail){.tag = DIAG_DETAIL_KEYBOARD_FORGOTTEN}, addr);
+}
+
+void core_keyboard_forgotten(const struct diag_request *req, enum diag_error error)
+{
+	core_log_keyboard_forgotten(req->data);
 	if (error != 0) {
 		diag_reply_error(req, error, 0);
 		return;
@@ -526,6 +531,28 @@ static void poll_forward(void)
 	send_all(&out);
 }
 
+void core_receiver_forgotten(enum receiver_forget result)
+{
+	static struct receiver_out out;
+
+	receiver_forgot(&receiver, result, &out);
+	send_all(&out);
+}
+
+static void start_unpair(void)
+{
+	uint8_t number = receiver_unpairing(&receiver);
+
+	if (number == 0) {
+		return;
+	}
+	if (loop->receiver_forget) {
+		loop->receiver_forget(number);
+	} else {
+		core_receiver_forgotten(RECEIVER_FORGET_FAILED);
+	}
+}
+
 static void poll_receiver(void)
 {
 	static struct receiver_view view;
@@ -538,10 +565,12 @@ static void poll_receiver(void)
 		send_all(&out);
 	}
 	poll_forward();
-	while (!receiver_waiting(&receiver) && k_msgq_get(&hidpp_requests, &r, K_NO_WAIT) == 0) {
+	while (!receiver_waiting(&receiver) && !receiver_unpairing(&receiver) &&
+	       k_msgq_get(&hidpp_requests, &r, K_NO_WAIT) == 0) {
 		receiver_from_host(&receiver, &view, r.bytes, r.len, &out);
 		send_all(&out);
 		poll_forward();
+		start_unpair();
 	}
 }
 

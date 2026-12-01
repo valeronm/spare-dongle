@@ -35,7 +35,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Tells the keyboard the PC suspended | no: the link carries no such message | the same | ⚪ |
 | **Pairing** | | | |
 | Pairing opens | on request from Logitech Options or Solaar | on request from the tool | ⚪ |
-| Forgets a device | with Logitech Options or Solaar | yes, with the tool | ⚪ |
+| Forgets a device | with Logitech Options or Solaar | yes, with the tool or a patched Solaar | ⚪ |
 | **Use** | | | |
 | Boot menus | yes | yes | ⚪ |
 | Moves to another PC with the dongle | yes | yes | ⚪ |
@@ -63,7 +63,8 @@ In Unifying mode the dongle passes HID++ between the PC and the keyboard typing,
 mode, and what can be configured is up to the program on the PC. Solaar, once patched to know the
 dongle as for [Bluetooth](bluetooth.md#features), lists the stored keyboards, shows the one typing
 online while the dongle hears it, and reads and changes its settings; the Fn swap was checked, and a
-first read of the MX Keys takes about 5 s.
+first read of the MX Keys takes about 5 s. It also unpairs a keyboard, which the dongle forgets as
+`spare-dongle forget` does.
 
 ## Reliability
 

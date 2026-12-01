@@ -56,10 +56,20 @@ struct receiver_forward {
 	uint8_t data[RECEIVER_DATA_LEN];
 };
 
+/* How the forget of a device the host asked to unpair ended. */
+enum receiver_forget {
+	RECEIVER_FORGOTTEN,
+	RECEIVER_FORGET_FAILED,
+	/* Another forget was still running. */
+	RECEIVER_FORGET_BUSY,
+};
+
 struct receiver {
 	uint8_t flags[3];
 	/* Number 0 when no request waits. */
 	struct receiver_forward waiting;
+	/* The number of the device whose unpair waits for its forget, else 0. */
+	uint8_t unpairing;
 	struct {
 		bool listed;
 		bool online;
@@ -73,7 +83,8 @@ struct receiver_out {
 	size_t count;
 };
 
-/* A request for a device that is online starts waiting; not called while one waits. */
+/* A request for a device that is online starts waiting, and an unpair of a listed one waits for
+ * its forget; not called while either waits. */
 void receiver_from_host(struct receiver *r, const struct receiver_view *v, const uint8_t *report,
 			size_t len, struct receiver_out *out);
 /* The request to send to its device, or NULL when none waits. */
@@ -81,6 +92,9 @@ const struct receiver_forward *receiver_waiting(const struct receiver *r);
 /* Takes the outcome of sending the waiting request, which stops waiting. One that did not reach
  * its device is answered with an error in out. */
 void receiver_sent(struct receiver *r, bool reached, struct receiver_out *out);
+uint8_t receiver_unpairing(const struct receiver *r);
+/* Answers the waiting unpair with how its forget ended, which stops waiting. */
+void receiver_forgot(struct receiver *r, enum receiver_forget result, struct receiver_out *out);
 /* The error a host request gets when its device leaves before answering. */
 struct receiver_msg receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function);
 /* Copies up to len bytes of name, ending at a zero, into a zeroed out. */

@@ -186,18 +186,6 @@ static enum hidchan_host_result receiver_forward(uint8_t number, const struct hi
 	return hidchan_from_host(&runs[slot].chan, request, k_uptime_get_32(), reply);
 }
 
-static const struct core_loop loop = {
-	.take_noise = ble_take_noise,
-	.slot_count = DEVICE_SLOTS,
-	.slots = slots,
-	.fill_status = fill_status,
-	.host_suspended = host_suspended,
-	.pairing = pairing,
-	.receiver_view = receiver_view,
-	.receiver_forward = receiver_forward,
-	.wake = ble_wake,
-};
-
 static const char *map_fault(enum hidmap_result result)
 {
 	switch (result) {
@@ -266,20 +254,53 @@ static void log_forgotten(uint8_t slot, enum device_kind kind, const uint8_t *ad
 			 addr);
 }
 
-/* The tool's forget is answered once the bond's delete is done. */
-static struct diag_request forget_request;
-static bool forget_answering;
+/* A forget asked by the tool or the host is answered once the bond's delete is done. */
+static struct {
+	bool waiting;
+	uint8_t addr[BTPOLICY_ADDR_LEN];
+	bool from_tool;
+	struct diag_request request;
+} forget_wait;
+
+/* req is NULL for the host's unpair. */
+static bool start_forget(const uint8_t *addr, const struct diag_request *req)
+{
+	if (forget_wait.waiting ||
+	    forget(btpolicy_slot_of(&policy, addr), addr, HISTORY_FORGOTTEN_ON_REQUEST) != 0) {
+		return false;
+	}
+	forget_wait.waiting = true;
+	memcpy(forget_wait.addr, addr, BTPOLICY_ADDR_LEN);
+	forget_wait.from_tool = req != NULL;
+	if (req != NULL) {
+		forget_wait.request = *req;
+	}
+	return true;
+}
 
 static void answer_forget(const uint8_t *addr, int error)
 {
-	if (!forget_answering || memcmp(forget_request.data, addr, BTPOLICY_ADDR_LEN) != 0) {
+	if (!forget_wait.waiting || memcmp(forget_wait.addr, addr, BTPOLICY_ADDR_LEN) != 0) {
 		return;
 	}
-	forget_answering = false;
-	if (error) {
-		diag_reply_error(&forget_request, DIAG_ERROR_STORE, 0);
+	forget_wait.waiting = false;
+	if (!forget_wait.from_tool) {
+		core_receiver_forgotten(error ? RECEIVER_FORGET_FAILED : RECEIVER_FORGOTTEN);
+	} else if (error) {
+		diag_reply_error(&forget_wait.request, DIAG_ERROR_STORE, 0);
 	} else {
-		diag_reply(&forget_request, NULL, 0, DIAG_AFTER_NONE);
+		diag_reply(&forget_wait.request, NULL, 0, DIAG_AFTER_NONE);
+	}
+}
+
+static void receiver_forget(uint8_t number)
+{
+	const uint8_t *addr = rcvtable_address(&numbers, number);
+
+	if (forget_wait.waiting) {
+		core_receiver_forgotten(RECEIVER_FORGET_BUSY);
+	} else if (addr == NULL || !start_forget(addr, NULL)) {
+		core_receiver_forgotten(RECEIVER_FORGET_FAILED);
 	}
 }
 
@@ -716,18 +737,13 @@ static void send_devices(const struct diag_request *req)
 
 static void forget_listed(const struct diag_request *req)
 {
-	uint8_t slot = btpolicy_slot_of(&policy, req->data);
-
 	if (!btlist_has(&list, req->data)) {
 		diag_reply_error(req, DIAG_ERROR_NO_SUCH_DEVICE, 0);
 		return;
 	}
-	if (forget_answering || forget(slot, req->data, HISTORY_FORGOTTEN_ON_REQUEST) != 0) {
+	if (!start_forget(req->data, req)) {
 		diag_reply_error(req, DIAG_ERROR_STORE, 0);
-		return;
 	}
-	forget_request = *req;
-	forget_answering = true;
 }
 
 static void send_heard(const struct diag_request *req)
@@ -819,6 +835,19 @@ static void run_hidpp(uint8_t slot, uint32_t now)
 		store_save_receiver(&numbers);
 	}
 }
+
+static const struct core_loop loop = {
+	.take_noise = ble_take_noise,
+	.slot_count = DEVICE_SLOTS,
+	.slots = slots,
+	.fill_status = fill_status,
+	.host_suspended = host_suspended,
+	.pairing = pairing,
+	.receiver_view = receiver_view,
+	.receiver_forward = receiver_forward,
+	.receiver_forget = receiver_forget,
+	.wake = ble_wake,
+};
 
 FUNC_NORETURN void bluetooth_run(int store_err)
 {
