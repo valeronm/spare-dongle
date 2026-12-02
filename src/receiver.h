@@ -73,7 +73,7 @@ struct receiver_found {
 	/* Whether the device takes its passkey typed rather than clicked. */
 	bool typed_passkey;
 	char name[RECEIVER_NAME_MAX + 1];
-	/* The number the device is already listed under. */
+	/* The number the device is already listed under, or 0 when it still has to pair. */
 	uint8_t number;
 };
 
@@ -82,12 +82,17 @@ enum receiver_action {
 	RECEIVER_ACT_NONE,
 	RECEIVER_ACT_DISCOVER,
 	RECEIVER_ACT_STOP_DISCOVERY,
+	/* Pairs the device last found. */
+	RECEIVER_ACT_PAIR,
+	RECEIVER_ACT_STOP_PAIRING,
 };
 
 enum receiver_pairing {
 	RECEIVER_IDLE,
 	RECEIVER_DISCOVERING,
 	RECEIVER_FOUND,
+	/* The found device pairs; it has no number yet. */
+	RECEIVER_PAIRING,
 };
 
 struct receiver {
@@ -130,8 +135,12 @@ enum receiver_action receiver_action(const struct receiver *r);
 void receiver_acted(struct receiver *r, bool done, struct receiver_out *out);
 /* Tells the host of the first device found while it discovers. */
 void receiver_found(struct receiver *r, const struct receiver_found *f, struct receiver_out *out);
-/* Tells the host its discovery stopped, unless it found a device. */
-void receiver_discovery_ended(struct receiver *r, struct receiver_out *out);
+/* Tells the host its discovery or pairing ended without a pairing. */
+void receiver_pairing_ended(struct receiver *r, struct receiver_out *out);
+/* Tells the host the passkey the pairing device waits for. */
+void receiver_passkey(struct receiver *r, uint32_t passkey, struct receiver_out *out);
+/* Tells the host the pairing device paired under this number. */
+void receiver_paired(struct receiver *r, uint8_t number, struct receiver_out *out);
 /* The error a host request gets when its device leaves before answering. */
 struct receiver_msg receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function);
 /* Copies up to len bytes of name, ending at a zero, into a zeroed out. */

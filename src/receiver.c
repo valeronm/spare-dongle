@@ -25,6 +25,7 @@ _Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same 
 #define DISCOVERY_START 0x01
 #define DISCOVERY_CANCEL 0x02
 #define PAIRING_PAIR 0x01
+#define PAIRING_CANCEL 0x02
 #define PAIRING_UNPAIR 0x03
 #define INFO_PAIRING 0x50
 #define INFO_NAME 0x60
@@ -40,14 +41,18 @@ _Static_assert(RECEIVER_DATA_LEN == HIDPP_LONG_LEN, "a long message is the same 
 
 #define NOTICE_UNPAIRED 0x40
 #define NOTICE_CONNECTION 0x41
+#define NOTICE_PASSKEY 0x4d
 #define NOTICE_FOUND 0x4f
 #define NOTICE_DISCOVERY 0x53
 #define NOTICE_PAIRING 0x54
 #define DISCOVERY_ON 0x00
 #define DISCOVERY_OFF 0x01
 #define PAIRING_OPEN 0x00
+#define PAIRING_CLOSED 0x01
 #define PAIRING_DONE 0x02
 #define PAIRING_ERR_TIMEOUT 0x01
+#define PAIRING_ERR_FAILED 0x02
+#define PASSKEY_DIGITS 6
 #define FOUND_ADDRESS 0x00
 #define FOUND_NAME 0x01
 #define PASSKEY_TYPED 0x01
@@ -119,11 +124,12 @@ static struct receiver_msg discovery_notice(uint8_t state, uint8_t err)
 	return m;
 }
 
-static struct receiver_msg pairing_notice(uint8_t state, uint8_t number)
+static struct receiver_msg pairing_notice(uint8_t state, uint8_t err, uint8_t number)
 {
 	struct receiver_msg m =
 		message(HIDPP_LONG_REPORT_ID, RECEIVER_INDEX, NOTICE_PAIRING, state);
 
+	m.bytes[4] = err;
 	m.bytes[11] = number;
 	return m;
 }
@@ -193,6 +199,14 @@ static void read_info(const struct receiver *r, const struct receiver_view *v,
 	push(out, m);
 }
 
+/* Solaar's pairing window takes a closed lock for a failure unless the new device shows within
+ * about a second, and discovery told on keeps the window waiting while Solaar sets the device up. */
+static void push_done(struct receiver_out *out, uint8_t number)
+{
+	push(out, discovery_notice(DISCOVERY_ON, 0));
+	push(out, pairing_notice(PAIRING_DONE, 0, number));
+}
+
 /* Solaar asks to pair a found device on each of its checks while it sees discovery on. */
 static void pair(struct receiver *r, const uint8_t *addr, struct receiver_out *out)
 {
@@ -200,10 +214,14 @@ static void pair(struct receiver *r, const uint8_t *addr, struct receiver_out *o
 		push(out, error(RECEIVER_INDEX, SET_LONG, REG_PAIRING, ERR_INVALID_VALUE));
 		return;
 	}
+	if (r->found.number == 0) {
+		r->action = RECEIVER_ACT_PAIR;
+		return;
+	}
 	push(out, message(HIDPP_SHORT_REPORT_ID, RECEIVER_INDEX, SET_LONG, REG_PAIRING));
 	push(out, discovery_notice(DISCOVERY_OFF, 0));
-	push(out, pairing_notice(PAIRING_OPEN, 0));
-	push(out, pairing_notice(PAIRING_DONE, r->found.number));
+	push(out, pairing_notice(PAIRING_OPEN, 0, 0));
+	push_done(out, r->found.number);
 	r->pairing = RECEIVER_IDLE;
 }
 
@@ -259,6 +277,9 @@ static void receiver_register(struct receiver *r, const struct receiver_view *v,
 		return;
 	} else if (subid == SET_LONG && address == REG_PAIRING && params[0] == PAIRING_PAIR) {
 		pair(r, &params[2], out);
+		return;
+	} else if (subid == SET_LONG && address == REG_PAIRING && params[0] == PAIRING_CANCEL) {
+		r->action = RECEIVER_ACT_STOP_PAIRING;
 		return;
 	} else if (subid == SET_LONG && address == REG_PAIRING && params[0] == PAIRING_UNPAIR) {
 		if (listed(r, v, params[1]) != NULL) {
@@ -351,22 +372,41 @@ enum receiver_action receiver_action(const struct receiver *r)
 
 void receiver_acted(struct receiver *r, bool done, struct receiver_out *out)
 {
+	bool discovery = r->action == RECEIVER_ACT_DISCOVER ||
+			 r->action == RECEIVER_ACT_STOP_DISCOVERY;
+	uint8_t subid = discovery ? SET_SHORT : SET_LONG;
+	uint8_t address = discovery ? REG_DISCOVERY : REG_PAIRING;
+
 	*out = (struct receiver_out){0};
 	if (r->action == RECEIVER_ACT_NONE) {
 		return;
 	}
 	if (!done) {
-		push(out, error(RECEIVER_INDEX, SET_SHORT, REG_DISCOVERY, ERR_RESOURCE));
+		push(out, error(RECEIVER_INDEX, subid, address, ERR_RESOURCE));
 		r->action = RECEIVER_ACT_NONE;
 		return;
 	}
-	push(out, message(HIDPP_SHORT_REPORT_ID, RECEIVER_INDEX, SET_SHORT, REG_DISCOVERY));
-	if (r->action == RECEIVER_ACT_DISCOVER) {
+	push(out, message(HIDPP_SHORT_REPORT_ID, RECEIVER_INDEX, subid, address));
+	switch (r->action) {
+	case RECEIVER_ACT_NONE:
+		break;
+	case RECEIVER_ACT_DISCOVER:
 		push(out, discovery_notice(DISCOVERY_ON, 0));
 		r->pairing = RECEIVER_DISCOVERING;
-	} else {
+		break;
+	case RECEIVER_ACT_PAIR:
+		push(out, discovery_notice(DISCOVERY_OFF, 0));
+		push(out, pairing_notice(PAIRING_OPEN, 0, 0));
+		r->pairing = RECEIVER_PAIRING;
+		break;
+	case RECEIVER_ACT_STOP_DISCOVERY:
 		push(out, discovery_notice(DISCOVERY_OFF, 0));
 		r->pairing = RECEIVER_IDLE;
+		break;
+	case RECEIVER_ACT_STOP_PAIRING:
+		push(out, pairing_notice(PAIRING_CLOSED, 0, 0));
+		r->pairing = RECEIVER_IDLE;
+		break;
 	}
 	r->action = RECEIVER_ACT_NONE;
 }
@@ -394,13 +434,41 @@ void receiver_found(struct receiver *r, const struct receiver_found *f, struct r
 	push(out, m);
 }
 
-void receiver_discovery_ended(struct receiver *r, struct receiver_out *out)
+void receiver_pairing_ended(struct receiver *r, struct receiver_out *out)
 {
 	*out = (struct receiver_out){0};
-	if (r->pairing != RECEIVER_DISCOVERING) {
+	if (r->pairing == RECEIVER_DISCOVERING) {
+		push(out, discovery_notice(DISCOVERY_OFF, PAIRING_ERR_TIMEOUT));
+	} else if (r->pairing == RECEIVER_PAIRING) {
+		push(out, pairing_notice(PAIRING_CLOSED, PAIRING_ERR_FAILED, 0));
+	} else {
 		return;
 	}
-	push(out, discovery_notice(DISCOVERY_OFF, PAIRING_ERR_TIMEOUT));
+	r->pairing = RECEIVER_IDLE;
+}
+
+void receiver_passkey(struct receiver *r, uint32_t passkey, struct receiver_out *out)
+{
+	struct receiver_msg m = message(HIDPP_LONG_REPORT_ID, RECEIVER_INDEX, NOTICE_PASSKEY, 0);
+
+	*out = (struct receiver_out){0};
+	if (r->pairing != RECEIVER_PAIRING) {
+		return;
+	}
+	for (int i = PASSKEY_DIGITS - 1; i >= 0; i--) {
+		m.bytes[4 + i] = (uint8_t)('0' + passkey % 10);
+		passkey /= 10;
+	}
+	push(out, m);
+}
+
+void receiver_paired(struct receiver *r, uint8_t number, struct receiver_out *out)
+{
+	*out = (struct receiver_out){0};
+	if (r->pairing != RECEIVER_PAIRING) {
+		return;
+	}
+	push_done(out, number);
 	r->pairing = RECEIVER_IDLE;
 }
 

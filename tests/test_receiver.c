@@ -664,10 +664,10 @@ static void test_a_discovery_that_ran_out_is_told_stopped_by_timeout(void)
 
 	discover(&r, 0x01);
 	act(&r, true);
-	receiver_discovery_ended(&r, &out);
+	receiver_pairing_ended(&r, &out);
 	CHECK_EQ(out.count, 1);
 	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x53, 0x01, 0x01, 0, 0);
-	receiver_discovery_ended(&r, &out);
+	receiver_pairing_ended(&r, &out);
 	CHECK_EQ(out.count, 0);
 }
 
@@ -679,7 +679,7 @@ static void test_a_discovery_ending_after_a_find_says_nothing(void)
 	discover(&r, 0x01);
 	act(&r, true);
 	found(&r, &keyboard_found);
-	receiver_discovery_ended(&r, &out);
+	receiver_pairing_ended(&r, &out);
 	CHECK_EQ(out.count, 0);
 }
 
@@ -693,11 +693,12 @@ static void test_pairing_a_listed_find_stops_discovery_then_opens_and_ends_pairi
 	found(&r, &keyboard_found);
 	out = pair(&r, keyboard_found.addr);
 	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_NONE);
-	CHECK_EQ(out.count, 4);
+	CHECK_EQ(out.count, 5);
 	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x82, 0xc1, 0, 0, 0);
 	CHECK_SHORT(&out.msgs[1], 0x10, 0xff, 0x53, 0x01, 0, 0, 0);
 	CHECK_LONG(&out.msgs[2], 0x11, 0xff, 0x54, 0x00);
-	CHECK_LONG(&out.msgs[3], 0x11, 0xff, 0x54, 0x02, 0x00, 0, 0, 0, 0, 0, 0, 0x02);
+	CHECK_SHORT(&out.msgs[3], 0x10, 0xff, 0x53, 0x00, 0, 0, 0);
+	CHECK_LONG(&out.msgs[4], 0x11, 0xff, 0x54, 0x02, 0x00, 0, 0, 0, 0, 0, 0, 0x02);
 }
 
 static void test_a_pair_of_another_address_is_an_invalid_value(void)
@@ -853,6 +854,133 @@ static void test_a_found_device_listed_before_pairing_is_told_once_paired(void)
 	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x41, 0x10, 0x21, 0x8a, 0x40);
 }
 
+static const struct receiver_found mouse_found = {
+	.addr = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66},
+	.kind = DEVICE_KIND_MOUSE,
+	.name = "MX Master 3S",
+};
+
+static struct receiver_out cancel_pairing(struct receiver *r)
+{
+	struct receiver_view v = view_with_mouse(false);
+	const uint8_t report[RECEIVER_LONG_LEN] = {0x11, 0xff, 0x82, 0xc1, 0x02};
+	struct receiver_out out;
+
+	receiver_from_host(r, &v, report, sizeof(report), &out);
+	return out;
+}
+
+static struct receiver_out ask_to_pair_mouse(struct receiver *r)
+{
+	discover(r, 0x01);
+	act(r, true);
+	found(r, &mouse_found);
+	return pair(r, mouse_found.addr);
+}
+
+static void start_mouse_pairing(struct receiver *r)
+{
+	ask_to_pair_mouse(r);
+	act(r, true);
+}
+
+static void test_pairing_a_find_not_yet_listed_waits_for_the_loop(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out = ask_to_pair_mouse(&r);
+
+	CHECK_EQ(out.count, 0);
+	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_PAIR);
+}
+
+static void test_a_pairing_the_loop_started_stops_discovery_then_opens_the_lock(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	ask_to_pair_mouse(&r);
+	out = act(&r, true);
+	CHECK_EQ(out.count, 3);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x82, 0xc1, 0, 0, 0);
+	CHECK_SHORT(&out.msgs[1], 0x10, 0xff, 0x53, 0x01, 0, 0, 0);
+	CHECK_LONG(&out.msgs[2], 0x11, 0xff, 0x54, 0x00);
+}
+
+static void test_a_pairing_the_loop_could_not_start_is_a_resource_error(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	ask_to_pair_mouse(&r);
+	out = act(&r, false);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x82, 0xc1, 0x09, 0);
+}
+
+static void test_a_passkey_is_told_as_six_digits(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	start_mouse_pairing(&r);
+	receiver_passkey(&r, 12345, &out);
+	CHECK_EQ(out.count, 1);
+	CHECK_LONG(&out.msgs[0], 0x11, 0xff, 0x4d, 0x00, '0', '1', '2', '3', '4', '5');
+}
+
+static void test_a_passkey_while_not_pairing_is_not_told(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	receiver_passkey(&r, 12345, &out);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_a_paired_device_ends_the_pairing_with_its_number(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	start_mouse_pairing(&r);
+	receiver_paired(&r, 0x03, &out);
+	CHECK_EQ(out.count, 2);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x53, 0x00, 0, 0, 0);
+	CHECK_LONG(&out.msgs[1], 0x11, 0xff, 0x54, 0x02, 0x00, 0, 0, 0, 0, 0, 0, 0x03);
+	receiver_paired(&r, 0x03, &out);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_a_failed_pairing_is_told_failed(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	start_mouse_pairing(&r);
+	receiver_pairing_ended(&r, &out);
+	CHECK_EQ(out.count, 1);
+	CHECK_LONG(&out.msgs[0], 0x11, 0xff, 0x54, 0x01, 0x02);
+	receiver_paired(&r, 0x03, &out);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_a_cancelled_pairing_is_told_closed(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	start_mouse_pairing(&r);
+	out = cancel_pairing(&r);
+	CHECK_EQ(out.count, 0);
+	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_STOP_PAIRING);
+	out = act(&r, true);
+	CHECK_EQ(out.count, 2);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x82, 0xc1, 0, 0, 0);
+	CHECK_LONG(&out.msgs[1], 0x11, 0xff, 0x54, 0x01, 0x00);
+	receiver_paired(&r, 0x03, &out);
+	CHECK_EQ(out.count, 0);
+}
+
 int main(void)
 {
 	RUN(test_the_unique_id_is_the_serial);
@@ -912,5 +1040,13 @@ int main(void)
 	RUN(test_a_found_devices_messages_are_dropped_until_paired);
 	RUN(test_a_found_device_is_left_out_of_the_listing_and_the_count);
 	RUN(test_a_found_device_listed_before_pairing_is_told_once_paired);
+	RUN(test_pairing_a_find_not_yet_listed_waits_for_the_loop);
+	RUN(test_a_pairing_the_loop_started_stops_discovery_then_opens_the_lock);
+	RUN(test_a_pairing_the_loop_could_not_start_is_a_resource_error);
+	RUN(test_a_passkey_is_told_as_six_digits);
+	RUN(test_a_passkey_while_not_pairing_is_not_told);
+	RUN(test_a_paired_device_ends_the_pairing_with_its_number);
+	RUN(test_a_failed_pairing_is_told_failed);
+	RUN(test_a_cancelled_pairing_is_told_closed);
 	return TEST_EXIT();
 }

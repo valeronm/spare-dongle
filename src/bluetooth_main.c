@@ -12,6 +12,7 @@
 #include "hidmap.h"
 #include "hidchan.h"
 #include "hidpp.h"
+#include "hostpair.h"
 #include "rcvtable.h"
 #include "store.h"
 #include "usb.h"
@@ -64,6 +65,7 @@ static uint32_t rssi_tried_ms;
 /* The device that paired last, until it is first ready: a device can drop the link after pairing
  * and be ready only on the next one. All zero when none waits. */
 static uint8_t paired_last[BTPOLICY_ADDR_LEN];
+static struct hostpair host_pair;
 
 static void connection_over(uint8_t slot)
 {
@@ -376,10 +378,34 @@ static void on_advert(const struct btpolicy_advert *heard)
 	btpolicy_connecting(&policy, c.slot, &a);
 }
 
+static void host_pairing_ended(void)
+{
+	hostpair_end(&host_pair);
+	core_receiver_pairing_ended();
+}
+
+static void host_pairing_settled(uint8_t slot, bool over)
+{
+	const uint8_t *peer = btpolicy_peer(&policy, slot);
+	uint8_t number = rcvtable_number(&numbers, peer);
+
+	switch (hostpair_settled(&host_pair, peer, number, over)) {
+	case HOSTPAIR_PAIRED:
+		core_receiver_paired(number);
+		break;
+	case HOSTPAIR_FAILED:
+		core_receiver_pairing_ended();
+		break;
+	case HOSTPAIR_PENDING:
+		break;
+	}
+}
+
 static void attempt_failed(uint8_t slot, bool refused)
 {
 	if (btpair_attempt_failed(&pair, slot, refused, k_uptime_get_32())) {
 		core_log_pairing_closed();
+		host_pairing_ended();
 	}
 }
 
@@ -465,6 +491,8 @@ static void on_map_read(uint8_t slot)
 			memcpy(runs[slot].addr, peer, BTPOLICY_ADDR_LEN);
 		}
 		hidpp_start(&runs[slot].chan.run);
+	} else {
+		host_pairing_settled(slot, true);
 	}
 	if (kind == DEVICE_KIND_KEYBOARD) {
 		uint8_t leds;
@@ -655,11 +683,13 @@ static void on_event(const struct ble_event *ev)
 					ev->paired.passkey_used, ev->paired.bolt_mode,
 					devices[ev->slot].name));
 		memcpy(paired_last, btpolicy_peer(&policy, ev->slot), BTPOLICY_ADDR_LEN);
+		hostpair_bonded(&host_pair, btpolicy_peer(&policy, ev->slot));
 		break;
 	case BLE_PASSKEY_AWAITED:
 		if (btpair_passkey_awaited(&pair, ev->slot, ev->passkey.value, ev->passkey.clicked,
 					   devices[ev->slot].name, k_uptime_get_32())) {
 			printk("bluetooth passkey awaited by \"%s\"\n", devices[ev->slot].name);
+			core_receiver_passkey(ev->passkey.value);
 			log_device((struct diag_detail){.tag = DIAG_DETAIL_BT_PASSKEY_AWAITED}, ev->slot);
 		}
 		break;
@@ -696,31 +726,39 @@ static void on_event(const struct ble_event *ev)
 
 #define PASSKEY_LIMIT 1000000
 
-static void open_pairing(const struct diag_request *req)
+static enum diag_error open_pairing(void)
 {
 	uint32_t passkey;
 	int err;
 
 	if (core_radio_has_failed()) {
-		diag_reply_error(req, DIAG_ERROR_RADIO, 0);
-		return;
+		return DIAG_ERROR_RADIO;
 	}
 	/* Only a pairing adds to the list, and it closes the window. */
 	if (ble_stored_count() >= BTPOLICY_STORED_MAX) {
-		diag_reply_error(req, DIAG_ERROR_LIST_FULL, 0);
-		return;
+		return DIAG_ERROR_LIST_FULL;
 	}
 	sys_csrand_get(&passkey, sizeof(passkey));
 	passkey %= PASSKEY_LIMIT;
 	err = ble_offer_passkey(true, passkey);
 	if (err) {
 		printk("bluetooth passkey not offered: %d\n", err);
-		diag_reply_error(req, DIAG_ERROR_RADIO, 0);
-		return;
+		return DIAG_ERROR_RADIO;
 	}
 	btpair_open_to_pick(&pair, k_uptime_get_32());
 	core_log_pairing_opened();
 	printk("pairing open for %u s\n", DIAG_PICK_WINDOW_MS / 1000);
+	return 0;
+}
+
+static void serve_pair(const struct diag_request *req)
+{
+	enum diag_error err = open_pairing();
+
+	if (err != 0) {
+		diag_reply_error(req, err, 0);
+		return;
+	}
 	diag_reply(req, NULL, 0, DIAG_AFTER_NONE);
 }
 
@@ -767,7 +805,7 @@ static void on_request(const struct diag_request *req)
 {
 	switch (req->command) {
 	case DIAG_COMMAND_PAIR:
-		open_pairing(req);
+		serve_pair(req);
 		break;
 	case DIAG_COMMAND_DEVICES:
 		send_devices(req);
@@ -834,6 +872,51 @@ static void run_hidpp(uint8_t slot, uint32_t now)
 					     x->product, x->unit_id)) {
 		store_save_receiver(&numbers);
 	}
+	host_pairing_settled(slot, x->step == HIDPP_IDLE);
+}
+
+static void close_pairing(void)
+{
+	if (btpair_is_open(&pair, k_uptime_get_32())) {
+		pairwin_close(&pair.window);
+		core_log_pairing_closed();
+	}
+}
+
+static bool receiver_act(enum receiver_action action)
+{
+	const uint8_t *addr;
+
+	switch (action) {
+	case RECEIVER_ACT_DISCOVER:
+		if (open_pairing() != 0) {
+			return false;
+		}
+		hostpair_discovering(&host_pair);
+		return true;
+	case RECEIVER_ACT_PAIR:
+		addr = hostpair_reported(&host_pair);
+		return addr != NULL && btpair_pick(&pair, addr, k_uptime_get_32());
+	case RECEIVER_ACT_STOP_DISCOVERY:
+	case RECEIVER_ACT_STOP_PAIRING:
+		hostpair_end(&host_pair);
+		close_pairing();
+		return true;
+	case RECEIVER_ACT_NONE:
+		break;
+	}
+	return false;
+}
+
+static void report_heard(uint32_t now)
+{
+	struct diag_heard heard[BTSEEN_MAX];
+	struct receiver_found f;
+
+	if (host_pair.phase == HOSTPAIR_DISCOVERING &&
+	    hostpair_report(&host_pair, heard, btpair_heard(&pair, now, heard), &f)) {
+		core_receiver_found(&f);
+	}
 }
 
 static const struct core_loop loop = {
@@ -846,6 +929,7 @@ static const struct core_loop loop = {
 	.receiver_view = receiver_view,
 	.receiver_forward = receiver_forward,
 	.receiver_forget = receiver_forget,
+	.receiver_act = receiver_act,
 	.wake = ble_wake,
 };
 
@@ -887,7 +971,9 @@ FUNC_NORETURN void bluetooth_run(int store_err)
 		now = k_uptime_get_32();
 		if (pairwin_ran_out(&pair.window, now)) {
 			core_log_pairing_closed();
+			host_pairing_ended();
 		}
+		report_heard(now);
 		if (!btpair_is_open(&pair, now)) {
 			ble_offer_passkey(false, 0);
 		}

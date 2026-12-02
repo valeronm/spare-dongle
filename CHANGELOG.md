@@ -17,7 +17,8 @@
 - In Unifying mode a few lost frames from a busy keyboard no longer show as a silence in the events.
 - Solaar, once patched to know the dongle, can unpair a device in Bluetooth and Unifying mode,
   which the dongle then forgets.
-- Solaar, once patched to know the dongle, can pair a keyboard in Unifying mode.
+- Solaar, once patched to know the dongle, can pair a device in Bluetooth mode and a keyboard in
+  Unifying mode.
 
 ## [0.8.0] - 2026-11-30
 

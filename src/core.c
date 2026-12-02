@@ -562,7 +562,7 @@ static void run_action(void)
 	if (action == RECEIVER_ACT_NONE) {
 		return;
 	}
-	done = loop->receiver_discover && loop->receiver_discover(action == RECEIVER_ACT_DISCOVER);
+	done = loop->receiver_act && loop->receiver_act(action);
 	receiver_acted(&receiver, done, &out);
 	send_all(&out);
 }
@@ -575,11 +575,27 @@ void core_receiver_found(const struct receiver_found *f)
 	send_all(&out);
 }
 
-void core_receiver_discovery_ended(void)
+void core_receiver_pairing_ended(void)
 {
 	static struct receiver_out out;
 
-	receiver_discovery_ended(&receiver, &out);
+	receiver_pairing_ended(&receiver, &out);
+	send_all(&out);
+}
+
+void core_receiver_passkey(uint32_t passkey)
+{
+	static struct receiver_out out;
+
+	receiver_passkey(&receiver, passkey, &out);
+	send_all(&out);
+}
+
+void core_receiver_paired(uint8_t number)
+{
+	static struct receiver_out out;
+
+	receiver_paired(&receiver, number, &out);
 	send_all(&out);
 }
 

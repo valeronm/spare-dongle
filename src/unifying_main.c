@@ -273,7 +273,7 @@ static void apply_tick(const struct unifying_tick_out *out)
 	}
 	if (out->window_closed) {
 		core_log_pairing_closed();
-		core_receiver_discovery_ended();
+		core_receiver_pairing_ended();
 	}
 	if (out->set_channel) {
 		core_set_channel(out->channel);
@@ -486,16 +486,24 @@ static void receiver_forget(uint8_t number)
 							: RECEIVER_FORGOTTEN);
 }
 
-static bool receiver_discover(bool on)
+/* A found keyboard is already paired, so the host never asks to pair one. */
+static bool receiver_act(enum receiver_action action)
 {
-	if (on) {
+	switch (action) {
+	case RECEIVER_ACT_DISCOVER:
 		return open_pairing(pass_ms);
+	case RECEIVER_ACT_STOP_DISCOVERY:
+		if (unifying_pairing_active(&session.pairing, pass_ms)) {
+			unifying_pairing_close(&session.pairing);
+			core_log_pairing_closed();
+		}
+		return true;
+	case RECEIVER_ACT_PAIR:
+	case RECEIVER_ACT_STOP_PAIRING:
+	case RECEIVER_ACT_NONE:
+		break;
 	}
-	if (unifying_pairing_active(&session.pairing, pass_ms)) {
-		unifying_pairing_close(&session.pairing);
-		core_log_pairing_closed();
-	}
-	return true;
+	return false;
 }
 
 static void send_unanswered(void)
@@ -522,7 +530,7 @@ static const struct core_loop loop = {
 	.receiver_view = receiver_view,
 	.receiver_forward = receiver_forward,
 	.receiver_forget = receiver_forget,
-	.receiver_discover = receiver_discover,
+	.receiver_act = receiver_act,
 };
 
 FUNC_NORETURN void unifying_run(int store_err)

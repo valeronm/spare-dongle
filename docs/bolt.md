@@ -35,7 +35,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Wakes a suspended PC | on any key or mouse movement; on Linux also right after the PC suspends, unless Solaar runs[^linux-wake] | on any key or mouse movement | 🟢 |
 | Tells the keyboard the PC suspended | not checked | yes | |
 | **Pairing** | | | |
-| Pairing opens | in Logi Options+ or Solaar; devices sold with the receiver come paired[^white-paper] | on request from the tool | ⚪ |
+| Pairing opens | in Logi Options+ or Solaar; devices sold with the receiver come paired[^white-paper] | on request from the tool or a patched Solaar | ⚪ |
 | Forgets a device | in Logi Options+ or Solaar | yes, with the tool or a patched Solaar | ⚪ |
 | **Use** | | | |
 | Boot menus | yes, on a USB 2 port without a hub or dock[^bios] | yes | ⚪ |
