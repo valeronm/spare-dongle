@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.9.0] - 2026-12-02
 
 - A noise map no longer pauses typing or releases held keys, and neither does a NuPhy keyboard
   pairing.
