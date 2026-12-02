@@ -19,6 +19,7 @@
   which the dongle then forgets.
 - Solaar, once patched to know the dongle, can pair a device in Bluetooth mode and a keyboard in
   Unifying mode.
+- The live view shows each device's longest report latency per minute under its signal chart.
 
 ## [0.8.0] - 2026-11-30
 

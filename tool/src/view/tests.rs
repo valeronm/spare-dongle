@@ -1769,9 +1769,61 @@ fn a_full_busy_share_keeps_apart_from_its_name() {
     };
     let rows = panel_with(marked, history_min_rows(Some(Protocol::Nuphy)));
     assert!(
-        rows.iter().any(|r| r.starts_with("│busy 100.00% ")),
+        rows.iter().any(|r| r.starts_with("│busy    100.00%")),
         "{rows:#?}"
     );
+}
+
+#[test]
+fn the_latency_strip_shows_each_minutes_delay_and_keeps_its_scale_apart_from_its_name() {
+    let mut marked = with_signal(-60);
+    marked.device.latency_max = Some(999);
+    let rows = panel_in(
+        Some(Protocol::Bluetooth),
+        marked,
+        history_min_rows(Some(Protocol::Bluetooth)),
+    );
+    let busy_row = rows
+        .iter()
+        .position(|r| r.starts_with("│busy"))
+        .expect("a busy strip");
+    let divider_row = busy_row + 1;
+    assert!(
+        rows[divider_row].starts_with("│─ busy: readings at "),
+        "expected divider with busy caption between RF and delivery strips: {rows:#?}"
+    );
+    let dropped_row = rows
+        .iter()
+        .position(|r| r.starts_with("│dropped"))
+        .expect("a dropped strip");
+    let latency_row = rows
+        .iter()
+        .position(|r| r.starts_with("│latency 99.9 ms "))
+        .unwrap_or_else(|| panic!("missing latency strip: {rows:#?}"));
+    assert_eq!(dropped_row, divider_row + 1, "{rows:#?}");
+    assert_eq!(latency_row, dropped_row + 1, "{rows:#?}");
+    let column = rows[latency_row]
+        .chars()
+        .position(|c| ('▁'..='█').contains(&c))
+        .unwrap();
+    let plotted = plotted(&rows);
+    assert!(!plotted.is_empty());
+    assert!(plotted.iter().all(|(x, _)| *x == column), "{rows:#?}");
+
+    let nuphy = panel_in(
+        Some(Protocol::Nuphy),
+        quiet(),
+        history_min_rows(Some(Protocol::Nuphy)),
+    );
+    let nuphy_busy = nuphy.iter().position(|r| r.starts_with("│busy")).unwrap();
+    assert!(nuphy[nuphy_busy + 1].starts_with("│losses"), "{nuphy:#?}");
+    assert!(nuphy[nuphy_busy + 2].starts_with("│gaps"), "{nuphy:#?}");
+    assert!(
+        nuphy[nuphy_busy + 3].starts_with("│─ busy: readings at "),
+        "{nuphy:#?}"
+    );
+    assert!(nuphy[nuphy_busy + 4].starts_with("│dropped"), "{nuphy:#?}");
+    assert!(nuphy[nuphy_busy + 5].starts_with("│latency"), "{nuphy:#?}");
 }
 
 #[test]
@@ -2393,18 +2445,18 @@ fn every_panel() -> impl Iterator<Item = Option<Protocol>> {
 #[test]
 fn a_panel_leaves_out_the_strips_its_firmware_never_counts() {
     let nuphy = strip_names(Some(Protocol::Nuphy));
-    for name in ["losses", "gaps", "dropped", "busy"] {
+    for name in ["losses", "gaps", "dropped", "latency", "busy"] {
         assert!(nuphy.contains(name), "{name} missing from {nuphy}");
     }
     let unifying = strip_names(Some(Protocol::Unifying));
-    for name in ["dropped", "busy"] {
+    for name in ["dropped", "latency", "busy"] {
         assert!(unifying.contains(name), "{name} missing from {unifying}");
     }
     for name in ["losses", "gaps"] {
         assert!(!unifying.contains(name), "{name} shown in {unifying}");
     }
     for shared in [strip_names(Some(Protocol::Bluetooth)), strip_names(None)] {
-        for name in ["dropped", "busy"] {
+        for name in ["dropped", "latency", "busy"] {
             assert!(shared.contains(name), "{name} missing from {shared}");
         }
         for name in ["losses", "gaps"] {
@@ -2431,7 +2483,7 @@ fn every_protocol_charts_the_noise_line() {
 
 #[test]
 fn every_protocol_shows_the_busy_caption_beside_the_busy_strip() {
-    let caption = format!("└ busy: readings at {BUSY_DBM} dBm");
+    let caption = format!("│─ busy: readings at {BUSY_DBM} dBm");
     for protocol in every_panel() {
         let panel = strip_names(protocol);
         assert!(panel.contains(&caption), "{panel}");

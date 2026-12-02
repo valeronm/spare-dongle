@@ -16,8 +16,8 @@ use super::history::{History, SlotHistory, events_window};
 use crate::format::{
     ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
     channel_role, counted_share, describe_event, device_lines, device_security, latency,
-    link_health, name_parts, noise_level, noise_ruler, pairing_picked, share, slot_health,
-    slot_state, state_name, status_label, uptime, usb_state, version, waiting_device,
+    link_health, minute_latency_scale, name_parts, noise_level, noise_ruler, pairing_picked, share,
+    slot_health, slot_state, state_name, status_label, uptime, usb_state, version, waiting_device,
     waits_for_passkey, watch_role, watch_summary,
 };
 use crate::protocol::{
@@ -26,7 +26,8 @@ use crate::protocol::{
 };
 
 pub(super) const EVENT_ROWS: usize = 8;
-pub(super) const CHART_MIN_ROWS: u16 = 5;
+pub(super) const CHART_MIN_ROWS: u16 = 3;
+pub(super) const DIVIDER_ROWS: u16 = 1;
 pub(super) const TIME_AXIS_ROWS: u16 = 1;
 /// The narrowest a slot's status box and chart draw uncut.
 pub(super) const PANEL_MIN_WIDTH: u16 = 49;
@@ -36,8 +37,8 @@ pub(super) const SIGNAL_GOOD_DBM: i8 = -70;
 pub(super) const SIGNAL_WEAK_DBM: i8 = -78;
 pub(super) const CLOCK: &str = "%H:%M:%S";
 
-/// Wide enough for a strip's name beside its scale at 100.00%.
-pub(super) const GUTTER: u16 = 12;
+/// Wide enough for `latency` beside its widest scale (`99.9 ms`).
+pub(super) const GUTTER: u16 = 15;
 pub(super) const DBM_FLOOR: i8 = -100;
 pub(super) const DBM_CEILING: i8 = -20;
 pub(super) const DBM_BOUNDS: [f64; 2] = [DBM_FLOOR as f64, DBM_CEILING as f64];
@@ -56,14 +57,22 @@ pub(super) const SIGNAL_LINES: [SignalLine; 4] = [
     ("max", Color::Green, |m| m.device.rssi.map(|r| r.max)),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Group {
+    Rf,
+    Delivery,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Source {
     Counter(Counter),
+    Latency,
     Busy,
 }
 
 pub(super) struct Strip {
     pub(super) name: &'static str,
+    pub(super) group: Group,
     pub(super) source: Source,
 }
 
@@ -71,6 +80,7 @@ impl Strip {
     pub(super) fn value(&self, m: &Minute) -> u16 {
         match self.source {
             Source::Counter(counter) => m.get(counter).or(m.device.get(counter)).unwrap_or(0),
+            Source::Latency => m.device.latency_max.unwrap_or(0),
             Source::Busy => m.noise.map_or(0, |n| n.busy),
         }
     }
@@ -78,57 +88,79 @@ impl Strip {
     pub(super) fn scale(&self, top: u16) -> String {
         match self.source {
             Source::Counter(_) => top.to_string(),
+            Source::Latency => minute_latency_scale(top),
             Source::Busy => share(top),
         }
     }
 }
 
-pub(super) const STRIPS: [Strip; 4] = [
+pub(super) const STRIPS: [Strip; 5] = [
+    Strip {
+        name: "busy",
+        group: Group::Rf,
+        source: Source::Busy,
+    },
     Strip {
         name: "losses",
+        group: Group::Rf,
         source: Source::Counter(Counter::LinkLosses),
     },
     Strip {
         name: "gaps",
+        group: Group::Rf,
         source: Source::Counter(Counter::Gaps),
     },
     Strip {
         name: "dropped",
+        group: Group::Delivery,
         source: Source::Counter(Counter::Dropped),
     },
     Strip {
-        name: "busy",
-        source: Source::Busy,
+        name: "latency",
+        group: Group::Delivery,
+        source: Source::Latency,
     },
 ];
 
-/// With no protocol, only the counters every protocol's firmware counts.
-pub(super) fn strips(protocol: Option<Protocol>) -> impl Iterator<Item = &'static Strip> {
-    let counting = protocol.map_or(Protocol::ALL.to_vec(), |protocol| vec![protocol]);
+pub(super) fn strips(
+    protocol: Option<Protocol>,
+    group: Group,
+) -> impl Iterator<Item = &'static Strip> {
     STRIPS.iter().filter(move |strip| {
+        if strip.group != group {
+            return false;
+        }
         let Source::Counter(counter) = strip.source else {
             return true;
         };
-        counting.iter().all(|p| p.counts(counter))
+        match protocol {
+            Some(p) => p.counts(counter),
+            None => Protocol::ALL.iter().all(|p| p.counts(counter)),
+        }
     })
 }
 
-pub(super) fn panel_rows(strips: usize) -> [Constraint; 3] {
+pub(super) fn panel_rows(rf: usize, delivery: usize) -> [Constraint; 5] {
     [
         Constraint::Min(CHART_MIN_ROWS),
-        Constraint::Length(strips as u16),
+        Constraint::Length(rf as u16),
+        Constraint::Length(DIVIDER_ROWS),
+        Constraint::Length(delivery as u16),
         Constraint::Length(TIME_AXIS_ROWS),
     ]
 }
 
 pub(super) fn history_min_rows(protocol: Option<Protocol>) -> u16 {
-    let rows: u16 = panel_rows(strips(protocol).count())
-        .iter()
-        .map(|row| match row {
-            Constraint::Min(n) | Constraint::Length(n) => *n,
-            _ => panic!("a panel row needs a fixed minimum"),
-        })
-        .sum();
+    let rows: u16 = panel_rows(
+        strips(protocol, Group::Rf).count(),
+        strips(protocol, Group::Delivery).count(),
+    )
+    .iter()
+    .map(|row| match row {
+        Constraint::Min(n) | Constraint::Length(n) => *n,
+        _ => panic!("a panel row needs a fixed minimum"),
+    })
+    .sum();
     2 + rows
 }
 
@@ -484,6 +516,31 @@ pub(super) fn slot_lines(
     rows
 }
 
+fn draw_strips(
+    f: &mut Frame,
+    labels: Rect,
+    bars_area: Rect,
+    strips: &[&Strip],
+    shown: &[(u32, Minute)],
+) {
+    let mut names = Vec::new();
+    let mut scales = Vec::new();
+    let mut bars = Vec::new();
+    for strip in strips {
+        let values: Vec<u16> = shown.iter().map(|(_, m)| strip.value(m)).collect();
+        let (top, bar) = bar_strip(&values);
+        names.push(Line::from(strip.name));
+        scales.push(match top {
+            0 => Line::default(),
+            _ => Line::from(strip.scale(top)),
+        });
+        bars.push(Line::from(bar));
+    }
+    f.render_widget(Paragraph::new(names), labels);
+    f.render_widget(Paragraph::new(scales).right_aligned(), labels);
+    f.render_widget(Paragraph::new(bars), bars_area);
+}
+
 pub(super) fn draw_history(
     f: &mut Frame,
     area: Rect,
@@ -499,12 +556,9 @@ pub(super) fn draw_history(
             .rev()
             .map(|&(name, color, _)| (name, color)),
     );
-    let kept: Vec<&Strip> = strips(protocol).collect();
-    let block = Block::bordered()
-        .title(padded(title))
-        .title_bottom(padded(format!(
-            "busy: readings at {BUSY_DBM} dBm or louder"
-        )));
+    let rf: Vec<&Strip> = strips(protocol, Group::Rf).collect();
+    let delivery: Vec<&Strip> = strips(protocol, Group::Delivery).collect();
+    let block = Block::bordered().title(padded(title));
     let inner = block.inner(area);
     f.render_widget(block, area);
     let [gutter, axis_line, plot] = Layout::horizontal([
@@ -513,10 +567,11 @@ pub(super) fn draw_history(
         Constraint::Fill(1),
     ])
     .areas(inner);
-    let rows = Layout::vertical(panel_rows(kept.len()));
-    let [dbm_labels, strip_labels, _] = rows.areas(gutter);
-    let [chart_axis, _, _] = rows.areas(axis_line);
-    let [chart, strips, axis] = rows.areas(plot);
+    let rows = Layout::vertical(panel_rows(rf.len(), delivery.len()));
+    let [dbm_labels, rf_labels, _, delivery_labels, _] = rows.areas(gutter);
+    let [chart_axis, _, _, _, _] = rows.areas(axis_line);
+    let [chart, rf_bars, _, delivery_bars, axis] = rows.areas(plot);
+    let [_, _, divider, _, _] = rows.areas(inner);
 
     let width = usize::from(plot.width);
     let (shown, boot): (&[(u32, Minute)], _) = match (history, slot) {
@@ -559,22 +614,17 @@ pub(super) fn draw_history(
     }
     f.render_widget(Paragraph::new(label_rows).right_aligned(), dbm_labels);
 
-    let mut names = Vec::new();
-    let mut scales = Vec::new();
-    let mut bars = Vec::new();
-    for strip in kept {
-        let values: Vec<u16> = shown.iter().map(|(_, m)| strip.value(m)).collect();
-        let (top, bar) = bar_strip(&values);
-        names.push(Line::from(strip.name));
-        scales.push(match top {
-            0 => Line::default(),
-            _ => Line::from(strip.scale(top)),
-        });
-        bars.push(Line::from(bar));
-    }
-    f.render_widget(Paragraph::new(names), strip_labels);
-    f.render_widget(Paragraph::new(scales).right_aligned(), strip_labels);
-    f.render_widget(Paragraph::new(bars), strips);
+    draw_strips(f, rf_labels, rf_bars, &rf, shown);
+    let caption = format!(" busy: readings at {BUSY_DBM} dBm or louder ");
+    let rest = usize::from(divider.width).saturating_sub(1 + caption.len());
+    f.render_widget(
+        Paragraph::new(Span::styled(
+            format!("─{caption}{}", "─".repeat(rest)),
+            Style::new().add_modifier(Modifier::DIM),
+        )),
+        divider,
+    );
+    draw_strips(f, delivery_labels, delivery_bars, &delivery, shown);
 
     if let Some(boot) = boot {
         f.render_widget(Paragraph::new(time_axis(boot, shown)), axis);

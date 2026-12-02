@@ -730,6 +730,19 @@ pub fn minute_latency(tenths: Option<u16>) -> String {
     }
 }
 
+/// A 0.1 ms delay formatted to at most 7 characters.
+pub fn minute_latency_scale(tenths: u16) -> String {
+    match tenths {
+        u16::MAX => ">6.5 s".into(),
+        ..1_000 => tenths_ms(tenths.into()),
+        1_000..9_995 => format!("{} ms", (u32::from(tenths) + 5) / 10),
+        _ => {
+            let t = ((u32::from(tenths) + 500) / 1_000).min(65);
+            format!("{}.{} s", t / 10, t % 10)
+        }
+    }
+}
+
 const RESET_CAUSES: [&str; 17] = [
     "pin",
     "software",
@@ -1115,6 +1128,19 @@ mod tests {
         assert_eq!(minute_latency(Some(u16::MAX - 1)), "6553.4 ms");
         assert_eq!(minute_latency(Some(u16::MAX)), "over 6.5 s");
         assert_eq!(minute_latency(None), "-");
+    }
+
+    #[test]
+    fn the_compact_latency_scale_stays_within_seven_characters() {
+        assert_eq!(minute_latency_scale(1), "0.1 ms");
+        assert_eq!(minute_latency_scale(999), "99.9 ms");
+        assert_eq!(minute_latency_scale(1_000), "100 ms");
+        assert_eq!(minute_latency_scale(4_087), "409 ms");
+        assert_eq!(minute_latency_scale(9_994), "999 ms");
+        assert_eq!(minute_latency_scale(9_995), "1.0 s");
+        assert_eq!(minute_latency_scale(12_500), "1.3 s");
+        assert_eq!(minute_latency_scale(u16::MAX - 1), "6.5 s");
+        assert_eq!(minute_latency_scale(u16::MAX), ">6.5 s");
     }
 
     #[test]
