@@ -76,10 +76,14 @@ or `m` brings up its kind's box before stepping it. Event lines name the device 
 
 Each connected device's latency is the delay from a report's arrival at the dongle to the PC
 fetching it over USB, as its average and maximum since the last `clear`, or "no report yet" before
-the first one. `history` gives each minute's longest delay, rounded up to a tenth of a millisecond,
-`-` for a minute with no report and "over 6.5 s" past the most a minute holds. Either figure
-leaves out the time on air and in the Bluetooth controller, which the dongle cannot see. Reports
-the dongle makes up itself, such as the release when a device drops out, are not counted.
+the first one. `history` and the live view's `latency` strip give each minute's longest delay,
+rounded up to a tenth of a millisecond, `-` for a minute with no report and "over 6.5 s" (or
+`>6.5 s` in the live view) past the most a minute holds. Either figure leaves out the time on air
+and in the Bluetooth controller, which the dongle cannot see, so normal readings look the same
+across NuPhy, Unifying and Bluetooth: around 1 ms on average (from the PC's 1 ms USB poll) and
+2 to 3 ms at a minute's peak when back-to-back reports wait for consecutive USB polls. Peaks well
+above a few milliseconds point to USB retries or a stall rather than normal polling. Reports the
+dongle makes up itself, such as the release when a device drops out, are not counted.
 
 A connected Bluetooth device's `params` are its connection interval, peripheral latency, supervision
 timeout and radio PHY as the link runs them, and `asked` the interval range, latency and timeout of

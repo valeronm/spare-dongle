@@ -155,7 +155,9 @@ in one of four slots, and a device returns to the slot it last held so its signa
 together. Per kind, one device is active, the one last pressed or moved, and only its keys and
 buttons stay held in the dongle's report. A press or movement on another of the kind goes through
 and makes that one active, releasing only what the previous device of the same kind held, so
-switching keyboards leaves a held mouse button alone.
+switching keyboards leaves a held mouse button alone. Each device sends on its BLE connection
+interval (up to 7.5 ms on a 7.5 ms link, or up to 20 ms on a 20 ms keyboard such as the MX Keys);
+peripheral latency lets a device skip only idle events, not input.
 
 Scanning, connecting, pairing and the GATT reads are in `src/ble.c`, the choice of device, the
 active device per kind and the pairing policy in `src/btpolicy.c`, the report-map parse in

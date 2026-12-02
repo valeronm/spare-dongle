@@ -102,10 +102,11 @@ not an attacker.
 
 ## On air
 
-The keyboard and the dongle talk over Nordic Enhanced ShockBurst (ESB), the proprietary 2.4 GHz
-protocol of the nRF52 radio. The keyboard's radio module is the transmitter (PTX) and the dongle is
-the receiver (PRX). Everything the dongle sends back is an ACK payload, attached to the hardware
-ACK of the keyboard's next packet on that pipe.
+The keyboard and the dongle talk over Nordic Enhanced ShockBurst (ESB) at 1 Mbps, the proprietary
+2.4 GHz protocol of the nRF52 radio. The keyboard's radio module is the transmitter (PTX) and the
+dongle is the receiver (PRX); the keyboard sends on demand with no polling interval, so a clean
+frame and its ACK take under 1 ms on air. Everything the dongle sends back is an ACK payload,
+attached to the hardware ACK of the keyboard's next packet on that pipe.
 
 ### Radio settings
 

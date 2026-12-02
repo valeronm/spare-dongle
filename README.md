@@ -23,16 +23,17 @@ through the dongle, and the dongle's events.
 
 ## Protocols
 
-| Protocol | Support | Security |
-|---|---|---|
-| NuPhy 2.4G, QMK keyboards | [🟢 full](docs/nuphy.md) | [❌ no protection](docs/nuphy.md#security) |
-| Logi Bolt | [🟡 partial](docs/bolt.md): Bolt mice, in Bluetooth mode | [🟢 safe even during pairing](docs/bolt.md#security) |
-| Bluetooth LE | [🟡 partial](docs/bluetooth.md): up to four devices at once | [🔴 to 🟢, by how the device paired](docs/bluetooth.md#security) |
-| Logitech Unifying | [🟡 partial](docs/unifying.md): up to six keyboards, one at a time | [🔴 weak at any time](docs/unifying.md#security) |
-| NuPhy 2.4G, NuPhyIO keyboards | 🔴 none yet | ❌ no protection |
-| Bluetooth Classic | ❌ not supported: the nRF52840 has no Classic radio | 🔴 to 🟢, by how the device paired |
+| Protocol | Support | Security | On-air latency |
+|---|---|---|---|
+| NuPhy 2.4G, QMK keyboards | [🟢 full](docs/nuphy.md) | [❌ no protection](docs/nuphy.md#security) | [under 1 ms](docs/nuphy.md#on-air) (1 Mbps ESB, on demand) |
+| Logi Bolt | [🟡 partial](docs/bolt.md): Bolt mice, in Bluetooth mode | [🟢 safe even during pairing](docs/bolt.md#security) | [up to 7.5 ms](docs/bolt.md#reliability) (7.5 ms BLE interval) |
+| Bluetooth LE | [🟡 partial](docs/bluetooth.md): up to four devices at once | [🔴 to 🟢, by how the device paired](docs/bluetooth.md#security) | [up to 7.5–20 ms](docs/bluetooth.md#on-air), by device interval |
+| Logitech Unifying | [🟡 partial](docs/unifying.md): up to six keyboards, one at a time | [🔴 weak at any time](docs/unifying.md#security) | [under 1 ms](docs/unifying.md#on-air) (2 Mbps ESB, on demand) |
+| NuPhy 2.4G, NuPhyIO keyboards | 🔴 none yet | ❌ no protection | — |
+| Bluetooth Classic | ❌ not supported: the nRF52840 has no Classic radio | 🔴 to 🟢, by how the device paired | — |
 
-Support is compared with the original receiver, or for Bluetooth the PC's own.
+Support is compared with the original receiver, or for Bluetooth the PC's own. On-air latency is
+the radio wait on a clean channel; the dongle adds about 1 ms for the PC's USB poll.
 
 One firmware speaks NuPhy, Unifying and Bluetooth LE, but only one runs at a time, chosen by a
 setting the dongle keeps in flash. A new dongle runs Bluetooth. `spare-dongle protocol nuphy`,

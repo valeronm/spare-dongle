@@ -115,7 +115,8 @@ can change the screen brightness, as with the media keys.
 ## On air
 
 The keyboard and the receiver talk over Nordic Enhanced ShockBurst (ESB) at 2 Mbps, as on the
-[NuPhy link](nuphy.md#on-air). The original MX Keys has wireless product ID (WPID) `408A`.
+[NuPhy link](nuphy.md#on-air), sending on demand with no polling interval (under 1 ms on air for a
+clean frame). The original MX Keys has wireless product ID (WPID) `408A`.
 
 ### Radio settings
 
