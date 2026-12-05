@@ -2,6 +2,7 @@
 #define BTPOLICY_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "device.h"
@@ -46,10 +47,9 @@ enum btpolicy_want {
 	BTPOLICY_REPLACE,
 };
 
-enum btpolicy_scan {
-	BTPOLICY_SCAN_OFF,
-	BTPOLICY_SCAN_PASSIVE,
-	BTPOLICY_SCAN_ACTIVE,
+struct btpolicy_target {
+	uint8_t addr[BTPOLICY_ADDR_LEN];
+	uint8_t slot;
 };
 
 enum btpolicy_failure {
@@ -129,6 +129,9 @@ struct btpolicy_choice btpolicy_wants(const struct btpolicy *p, const struct btp
 void btpolicy_connecting(struct btpolicy *p, uint8_t slot, const struct btpolicy_advert *a);
 void btpolicy_dropping(struct btpolicy *p, uint8_t slot);
 void btpolicy_connected(struct btpolicy *p, uint8_t slot);
+/* Marks the slot connected as a stored device without a prior btpolicy_connecting call. */
+void btpolicy_reconnected(struct btpolicy *p, uint8_t slot,
+			  const uint8_t addr[BTPOLICY_ADDR_LEN], enum device_kind kind);
 /* The device being connected to or connected in the slot, or NULL. */
 const uint8_t *btpolicy_peer(const struct btpolicy *p, uint8_t slot);
 /* The device the slot holds or last held, or NULL for a slot never used. */
@@ -164,11 +167,13 @@ uint8_t btpolicy_seed(struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN],
 void btpolicy_forgotten(struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN]);
 /* pressed is reports_pressed of what the report translated to. */
 struct btpolicy_input_result btpolicy_input(struct btpolicy *p, uint8_t slot, bool pressed);
-/* Active while a pairing window is open, since a new device may give its appearance only in its
- * scan response; otherwise passive while a slot is free and a stored device of a known kind holds
- * no link. */
-enum btpolicy_scan btpolicy_scan(const struct btpolicy *p, bool window_open,
-				 const struct btlist *l);
+/* True while a pairing window is open and no link is setting up. */
+bool btpolicy_scan(const struct btpolicy *p, bool window_open);
+/* Lists stored devices eligible to reconnect now and the slot each would take; empty while a
+ * pairing window is open, a link is setting up, a slot is being dropped, or no slot is free. */
+size_t btpolicy_reconnect_targets(const struct btpolicy *p, bool window_open,
+				  const struct btlist *l, uint32_t now_ms,
+				  struct btpolicy_target out[BTPOLICY_STORED_MAX]);
 /* A Bolt mouse demands a passkey once told it pairs with a Bolt receiver, and enters it by
  * clicks; a Bolt keyboard has not been seen to take that. */
 bool btpolicy_pairs_by_clicks(enum device_kind kind, bool bolt);

@@ -24,7 +24,7 @@ void btpolicy_init(struct btpolicy *p)
 	p->events = DEVICE_SLOTS;
 }
 
-/* btpolicy_wants refuses an advert of no kind. */
+/* active is indexed by kind and has no entry for DEVICE_NO_KIND. */
 static bool can_reconnect(const struct btlist_entry *e)
 {
 	return e->kind != DEVICE_NO_KIND;
@@ -120,11 +120,23 @@ bool btpolicy_interesting(const struct btpolicy_advert *a)
 	return a->connectable && (a->stored || (a->hid_service && a->kind != DEVICE_NO_KIND));
 }
 
+static uint8_t stored_slot(const struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN],
+			   uint32_t now_ms)
+{
+	uint8_t own = btpolicy_slot_of(p, addr);
+
+	if (own != DEVICE_NO_SLOT) {
+		const struct btpolicy_slot *s = &p->slots[own];
+
+		return s->state == BTPOLICY_IDLE && waited(s, now_ms) ? own : DEVICE_NO_SLOT;
+	}
+	return free_slot(p, now_ms);
+}
+
 struct btpolicy_choice btpolicy_wants(const struct btpolicy *p, const struct btpolicy_advert *a,
 				      bool window_open, uint32_t now_ms)
 {
-	uint8_t own;
-	uint8_t idle;
+	uint8_t slot;
 
 	if (!btpolicy_interesting(a) || a->kind == DEVICE_NO_KIND || setting_up(p) || dropping(p)) {
 		return BTPOLICY_CHOICE_IGNORE;
@@ -132,16 +144,9 @@ struct btpolicy_choice btpolicy_wants(const struct btpolicy *p, const struct btp
 	if (a->stored ? window_open : (!window_open || a->directed)) {
 		return BTPOLICY_CHOICE_IGNORE;
 	}
-	own = btpolicy_slot_of(p, a->addr);
-	if (own != DEVICE_NO_SLOT) {
-		const struct btpolicy_slot *s = &p->slots[own];
-
-		return choice(BTPOLICY_CONNECT,
-			      s->state == BTPOLICY_IDLE && waited(s, now_ms) ? own : DEVICE_NO_SLOT);
-	}
-	idle = free_slot(p, now_ms);
-	if (idle != DEVICE_NO_SLOT || a->stored) {
-		return choice(BTPOLICY_CONNECT, idle);
+	slot = stored_slot(p, a->addr, now_ms);
+	if (slot != DEVICE_NO_SLOT || a->stored || btpolicy_slot_of(p, a->addr) != DEVICE_NO_SLOT) {
+		return choice(BTPOLICY_CONNECT, slot);
 	}
 	return choice(BTPOLICY_REPLACE, standby_to_drop(p));
 }
@@ -170,6 +175,16 @@ void btpolicy_dropping(struct btpolicy *p, uint8_t slot)
 void btpolicy_connected(struct btpolicy *p, uint8_t slot)
 {
 	p->slots[slot].state = BTPOLICY_CONNECTED;
+}
+
+void btpolicy_reconnected(struct btpolicy *p, uint8_t slot,
+			  const uint8_t addr[BTPOLICY_ADDR_LEN], enum device_kind kind)
+{
+	struct btpolicy_advert a = {.stored = true, .kind = kind};
+
+	memcpy(a.addr, addr, BTPOLICY_ADDR_LEN);
+	btpolicy_connecting(p, slot, &a);
+	btpolicy_connected(p, slot);
 }
 
 const uint8_t *btpolicy_peer(const struct btpolicy *p, uint8_t slot)
@@ -278,36 +293,35 @@ enum btpolicy_security btpolicy_security_failed(struct btpolicy *p, uint8_t slot
 	return why == BTPOLICY_FAILURE_REFUSAL ? BTPOLICY_PAIRING_REFUSED : BTPOLICY_SECURITY_FAILED;
 }
 
-static bool holds_link(const struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN])
+bool btpolicy_scan(const struct btpolicy *p, bool window_open)
 {
-	uint8_t slot = btpolicy_slot_of(p, addr);
-
-	return slot != DEVICE_NO_SLOT && btpolicy_peer(p, slot) != NULL;
+	return window_open && !setting_up(p);
 }
 
-enum btpolicy_scan btpolicy_scan(const struct btpolicy *p, bool window_open,
-				 const struct btlist *l)
+size_t btpolicy_reconnect_targets(const struct btpolicy *p, bool window_open,
+				  const struct btlist *l, uint32_t now_ms,
+				  struct btpolicy_target out[BTPOLICY_STORED_MAX])
 {
-	bool slot_free = false;
+	size_t n = 0;
 
-	if (setting_up(p)) {
-		return BTPOLICY_SCAN_OFF;
-	}
-	if (window_open) {
-		return BTPOLICY_SCAN_ACTIVE;
-	}
-	for (int s = 0; s < DEVICE_SLOTS; s++) {
-		slot_free |= p->slots[s].state == BTPOLICY_IDLE;
-	}
-	if (!slot_free) {
-		return BTPOLICY_SCAN_OFF;
+	if (window_open || setting_up(p) || dropping(p)) {
+		return 0;
 	}
 	for (uint8_t i = 0; i < l->count; i++) {
-		if (can_reconnect(&l->entries[i]) && !holds_link(p, l->entries[i].addr)) {
-			return BTPOLICY_SCAN_PASSIVE;
+		const struct btlist_entry *e = &l->entries[i];
+		uint8_t slot;
+
+		if (!can_reconnect(e)) {
+			continue;
+		}
+		slot = stored_slot(p, e->addr, now_ms);
+		if (slot != DEVICE_NO_SLOT) {
+			memcpy(out[n].addr, e->addr, BTPOLICY_ADDR_LEN);
+			out[n].slot = slot;
+			n++;
 		}
 	}
-	return BTPOLICY_SCAN_OFF;
+	return n;
 }
 
 bool btpolicy_pairs_by_clicks(enum device_kind kind, bool bolt)

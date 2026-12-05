@@ -324,6 +324,7 @@ static void on_forgotten(const struct ble_event *ev)
 }
 
 BUILD_ASSERT(DIAG_REQUEST_DATA_LEN == BTPOLICY_ADDR_LEN);
+BUILD_ASSERT(BLE_NAME_MAX >= BTLIST_NAME_LEN);
 
 static void log_device(struct diag_detail d, uint8_t slot)
 {
@@ -368,7 +369,7 @@ static void on_advert(const struct btpolicy_advert *heard)
 	case BTPOLICY_CONNECT:
 		break;
 	}
-	ble_scan(BTPOLICY_SCAN_OFF);
+	ble_scan(false);
 	err = ble_connect(c.slot, a.addr, btpolicy_pairs_by_clicks(a.kind, a.bolt));
 	if (err) {
 		printk("bluetooth connect not started: %d\n", err);
@@ -662,8 +663,19 @@ static void on_event(const struct ble_event *ev)
 		on_advert(&ev->advert);
 		break;
 	case BLE_CONNECTED:
-		printk("bluetooth connected: %s\n", ev->address);
-		btpolicy_connected(&policy, ev->slot);
+		printk("bluetooth connected: %s\n", ev->connected.address);
+		if (ev->connected.auto_connected) {
+			const struct btlist_entry *e = btlist_entry(&list, ev->connected.addr);
+			enum device_kind kind = e ? e->kind : DEVICE_NO_KIND;
+
+			if (e) {
+				memcpy(devices[ev->slot].name, e->name, sizeof(e->name));
+				devices[ev->slot].name[sizeof(e->name)] = '\0';
+			}
+			btpolicy_reconnected(&policy, ev->slot, ev->connected.addr, kind);
+		} else {
+			btpolicy_connected(&policy, ev->slot);
+		}
 		break;
 	case BLE_DISCONNECTED:
 		printk("bluetooth disconnected: reason 0x%02x\n", ev->reason);
@@ -982,8 +994,15 @@ FUNC_NORETURN void bluetooth_run(int store_err)
 			run_hidpp(s, now);
 		}
 		if (!core_radio_has_failed()) {
-			int err = ble_scan(btpolicy_scan(&policy, btpair_is_open(&pair, now), &list));
+			bool open = btpair_is_open(&pair, now);
+			struct btpolicy_target targets[BTPOLICY_STORED_MAX];
+			size_t n = btpolicy_reconnect_targets(&policy, open, &list, now, targets);
+			int err = ble_auto_connect(targets, n);
 
+			if (err) {
+				printk("bluetooth reconnect not switched: %d\n", err);
+			}
+			err = ble_scan(btpolicy_scan(&policy, open));
 			if (err) {
 				printk("bluetooth scan not switched: %d\n", err);
 			}

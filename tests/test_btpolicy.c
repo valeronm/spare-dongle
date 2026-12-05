@@ -32,16 +32,17 @@ static void add_entry(struct btlist *l, const uint8_t addr[BTPOLICY_ADDR_LEN],
 	l->count++;
 }
 
-static enum btpolicy_scan scan(bool window_open)
+static size_t reconnect_count(bool window_open, uint32_t now_ms)
 {
 	struct btlist list = {0};
+	struct btpolicy_target out[BTPOLICY_STORED_MAX];
 
 	for (uint8_t i = 0; i < BTPOLICY_STORED_MAX; i++) {
 		struct btpolicy_advert a = stored_advert(i);
 
 		add_entry(&list, a.addr, DEVICE_KIND_KEYBOARD);
 	}
-	return btpolicy_scan(&policy, window_open, &list);
+	return btpolicy_reconnect_targets(&policy, window_open, &list, now_ms, out);
 }
 
 static void a_stored_keyboard_is_wanted_whatever_its_advert_carries(void)
@@ -98,15 +99,18 @@ static void a_second_stored_keyboard_connects_beside_a_ready_one(void)
 	struct btpolicy_choice c;
 
 	btpolicy_init(&policy);
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_PASSIVE);
+	CHECK(!btpolicy_scan(&policy, false));
+	CHECK(reconnect_count(false, 0) > 0);
 	CHECK(btpolicy_peer(&policy, 0) == NULL);
 	btpolicy_connecting(&policy, 0, &first);
 	CHECK_MEM(btpolicy_peer(&policy, 0), first.addr, BTPOLICY_ADDR_LEN);
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_OFF);
+	CHECK(!btpolicy_scan(&policy, false));
+	CHECK_EQ(reconnect_count(false, 0), 0);
 	CHECK_EQ(btpolicy_wants(&policy, &second, false, 0).want, BTPOLICY_IGNORE);
 	CHECK_EQ(btpolicy_wants(&policy, &fresh, true, 0).want, BTPOLICY_IGNORE);
 	btpolicy_connected(&policy, 0);
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_OFF);
+	CHECK(!btpolicy_scan(&policy, false));
+	CHECK_EQ(reconnect_count(false, 0), 0);
 	CHECK_EQ(btpolicy_wants(&policy, &fresh, true, 0).want, BTPOLICY_IGNORE);
 	btpolicy_ready(&policy, 0);
 	CHECK(btpolicy_is_ready(&policy, 0));
@@ -118,7 +122,7 @@ static void a_second_stored_keyboard_connects_beside_a_ready_one(void)
 	CHECK_EQ(c.slot, 1);
 	btpolicy_disconnected(&policy, 0, 500, false);
 	CHECK(!btpolicy_is_ready(&policy, 0));
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_PASSIVE);
+	CHECK(reconnect_count(false, 500) > 0);
 	CHECK_EQ(btpolicy_wants(&policy, &second, false, 500).want, BTPOLICY_CONNECT);
 }
 
@@ -338,7 +342,7 @@ static void a_mouse_connects_beside_a_ready_keyboard(void)
 
 	btpolicy_init(&policy);
 	fill(&keyboard, 0);
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_PASSIVE);
+	CHECK(reconnect_count(false, 0) > 0);
 	CHECK_EQ(btpolicy_wants(&policy, &mouse, true, 0).want, BTPOLICY_CONNECT);
 	btpolicy_connecting(&policy, 1, &mouse);
 	CHECK_MEM(btpolicy_peer(&policy, 1), mouse.addr, BTPOLICY_ADDR_LEN);
@@ -354,7 +358,7 @@ static void one_device_is_set_up_at_a_time(void)
 
 	btpolicy_init(&policy);
 	btpolicy_connecting(&policy, 0, &keyboard);
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_OFF);
+	CHECK(!btpolicy_scan(&policy, false));
 	CHECK_EQ(btpolicy_wants(&policy, &mouse, true, 0).want, BTPOLICY_IGNORE);
 	btpolicy_connected(&policy, 0);
 	CHECK_EQ(btpolicy_wants(&policy, &mouse, true, 0).want, BTPOLICY_IGNORE);
@@ -393,37 +397,45 @@ static void every_slot_ready_scans_only_while_the_window_is_open(void)
 	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
-		CHECK_EQ(scan(false), BTPOLICY_SCAN_PASSIVE);
+		CHECK(reconnect_count(false, 0) > 0);
+		CHECK(!btpolicy_scan(&policy, false));
 		fill(&a, s);
 	}
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_OFF);
-	CHECK_EQ(scan(true), BTPOLICY_SCAN_ACTIVE);
+	CHECK_EQ(reconnect_count(false, 0), 0);
+	CHECK(!btpolicy_scan(&policy, false));
+	CHECK(btpolicy_scan(&policy, true));
 }
 
 static void the_scan_stops_once_every_stored_device_holds_a_link(void)
 {
 	struct btlist list = {0};
+	struct btpolicy_target out[BTPOLICY_STORED_MAX];
 	struct btpolicy_advert keyboard = stored_advert(1);
 	struct btpolicy_advert mouse = stored_advert(2);
 
 	mouse.kind = DEVICE_KIND_MOUSE;
 	btpolicy_init(&policy);
-	CHECK_EQ(btpolicy_scan(&policy, false, &list), BTPOLICY_SCAN_OFF);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 0, out), 0);
 	add_entry(&list, keyboard.addr, DEVICE_KIND_KEYBOARD);
 	add_entry(&list, mouse.addr, DEVICE_KIND_MOUSE);
-	CHECK_EQ(btpolicy_scan(&policy, false, &list), BTPOLICY_SCAN_PASSIVE);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 0, out), 2);
 	fill(&keyboard, 0);
-	CHECK_EQ(btpolicy_scan(&policy, false, &list), BTPOLICY_SCAN_PASSIVE);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 0, out), 1);
+	CHECK_MEM(out[0].addr, mouse.addr, BTPOLICY_ADDR_LEN);
+	CHECK_EQ(out[0].slot, 1);
 	fill(&mouse, 1);
-	CHECK_EQ(btpolicy_scan(&policy, false, &list), BTPOLICY_SCAN_OFF);
-	CHECK_EQ(btpolicy_scan(&policy, true, &list), BTPOLICY_SCAN_ACTIVE);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 0, out), 0);
+	CHECK(btpolicy_scan(&policy, true));
 	btpolicy_disconnected(&policy, 1, 500, false);
-	CHECK_EQ(btpolicy_scan(&policy, false, &list), BTPOLICY_SCAN_PASSIVE);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 500, out), 1);
+	CHECK_MEM(out[0].addr, mouse.addr, BTPOLICY_ADDR_LEN);
+	CHECK_EQ(out[0].slot, 1);
 }
 
 static void a_stored_device_of_no_kind_keeps_no_scan_on(void)
 {
 	struct btlist list = {0};
+	struct btpolicy_target out[BTPOLICY_STORED_MAX];
 	struct btpolicy_advert keyboard = stored_advert(1);
 	struct btpolicy_advert unknown = stored_advert(2);
 
@@ -431,7 +443,7 @@ static void a_stored_device_of_no_kind_keeps_no_scan_on(void)
 	add_entry(&list, unknown.addr, DEVICE_NO_KIND);
 	btpolicy_init(&policy);
 	fill(&keyboard, 0);
-	CHECK_EQ(btpolicy_scan(&policy, false, &list), BTPOLICY_SCAN_OFF);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 0, out), 0);
 }
 
 static void a_failed_keyboard_leaves_the_mouse_slot_free_to_connect(void)
@@ -452,11 +464,12 @@ static void a_pairing_window_scans_actively_for_scan_responses(void)
 	struct btpolicy_advert keyboard = stored_advert(1);
 
 	btpolicy_init(&policy);
-	CHECK_EQ(scan(true), BTPOLICY_SCAN_ACTIVE);
+	CHECK(btpolicy_scan(&policy, true));
 	btpolicy_connecting(&policy, 0, &keyboard);
-	CHECK_EQ(scan(true), BTPOLICY_SCAN_OFF);
+	CHECK(!btpolicy_scan(&policy, true));
 	btpolicy_disconnected(&policy, 0, 0, false);
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_PASSIVE);
+	CHECK(!btpolicy_scan(&policy, false));
+	CHECK(reconnect_count(false, BTPOLICY_RETRY_MS) > 0);
 }
 
 static void a_device_reconnects_into_the_slot_it_last_held(void)
@@ -526,12 +539,12 @@ static void a_stored_device_is_ignored_while_every_link_is_held(void)
 	struct btpolicy_advert extra = stored_advert(9);
 
 	CHECK_EQ(btpolicy_wants(&policy, &extra, false, 0).want, BTPOLICY_IGNORE);
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_OFF);
+	CHECK_EQ(reconnect_count(false, 0), 0);
 	btpolicy_disconnected(&policy, 1, 100, false);
 	c = btpolicy_wants(&policy, &extra, false, 100);
 	CHECK_EQ(c.want, BTPOLICY_CONNECT);
 	CHECK_EQ(c.slot, 1);
-	CHECK_EQ(scan(false), BTPOLICY_SCAN_PASSIVE);
+	CHECK(reconnect_count(false, 100) > 0);
 }
 
 static void pairing_with_every_link_held_drops_the_standby_with_the_oldest_input(void)
@@ -901,6 +914,63 @@ static void input_from_a_slot_not_ready_is_standby(void)
 	CHECK_EQ(btpolicy_input(&policy, 0, true).input, BTPOLICY_INPUT_STANDBY);
 }
 
+static void reconnect_targets_respect_retry_wait_window_and_dropping(void)
+{
+	struct btlist list = {0};
+	struct btpolicy_target out[BTPOLICY_STORED_MAX];
+	struct btpolicy_advert first = stored_advert(1);
+	struct btpolicy_advert second = stored_advert(2);
+
+	add_entry(&list, first.addr, DEVICE_KIND_KEYBOARD);
+	add_entry(&list, second.addr, DEVICE_KIND_KEYBOARD);
+	btpolicy_init(&policy);
+	btpolicy_seed_all(&policy, &list);
+
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, true, &list, 0, out), 0);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 0, out), 2);
+	CHECK_MEM(out[0].addr, first.addr, BTPOLICY_ADDR_LEN);
+	CHECK_EQ(out[0].slot, 0);
+	CHECK_MEM(out[1].addr, second.addr, BTPOLICY_ADDR_LEN);
+	CHECK_EQ(out[1].slot, 1);
+
+	btpolicy_reconnected(&policy, 0, first.addr, DEVICE_KIND_KEYBOARD);
+	CHECK_MEM(btpolicy_peer(&policy, 0), first.addr, BTPOLICY_ADDR_LEN);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 1000, out), 0);
+
+	btpolicy_disconnected(&policy, 0, 1000, false);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 1000 + BTPOLICY_RETRY_MS - 1, out), 1);
+	CHECK_MEM(out[0].addr, second.addr, BTPOLICY_ADDR_LEN);
+	CHECK_EQ(out[0].slot, 1);
+
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 1000 + BTPOLICY_RETRY_MS, out), 2);
+	btpolicy_dropping(&policy, 1);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 1000 + BTPOLICY_RETRY_MS, out), 0);
+}
+
+static void reconnected_tracks_quick_retries_and_ready_state(void)
+{
+	struct btlist list = {0};
+	struct btpolicy_target out[BTPOLICY_STORED_MAX];
+	struct btpolicy_advert first = stored_advert(1);
+
+	add_entry(&list, first.addr, DEVICE_KIND_KEYBOARD);
+	btpolicy_init(&policy);
+	for (int i = 0; i < BTPOLICY_QUICK_RETRIES; i++) {
+		btpolicy_reconnected(&policy, 0, first.addr, DEVICE_KIND_KEYBOARD);
+		btpolicy_disconnected(&policy, 0, 10000, true);
+		CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 10000, out), 1);
+	}
+	btpolicy_reconnected(&policy, 0, first.addr, DEVICE_KIND_KEYBOARD);
+	btpolicy_disconnected(&policy, 0, 10000, true);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 10000 + BTPOLICY_RETRY_MS - 1, out), 0);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 10000 + BTPOLICY_RETRY_MS, out), 1);
+
+	btpolicy_reconnected(&policy, 0, first.addr, DEVICE_KIND_KEYBOARD);
+	btpolicy_ready(&policy, 0);
+	CHECK(btpolicy_is_ready(&policy, 0));
+	CHECK(btpolicy_is_active(&policy, 0));
+}
+
 int main(void)
 {
 	RUN(a_stored_keyboard_is_wanted_whatever_its_advert_carries);
@@ -957,5 +1027,7 @@ int main(void)
 	RUN(the_slot_idle_longest_is_found_whatever_the_uptime);
 	RUN(a_slot_that_failed_long_ago_is_free_again);
 	RUN(input_from_a_slot_not_ready_is_standby);
+	RUN(reconnect_targets_respect_retry_wait_window_and_dropping);
+	RUN(reconnected_tracks_quick_retries_and_ready_state);
 	return TEST_EXIT();
 }

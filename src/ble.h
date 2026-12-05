@@ -53,8 +53,12 @@ struct ble_event {
 	union {
 		/* BLE_ADVERT: from a stored device or one offering the HID service. */
 		struct btpolicy_advert advert;
-		/* BLE_CONNECTED: the device's address as text. */
-		char address[BLE_ADDRESS_MAX];
+		/* BLE_CONNECTED */
+		struct {
+			char address[BLE_ADDRESS_MAX];
+			uint8_t addr[BTPOLICY_ADDR_LEN];
+			bool auto_connected;
+		} connected;
 		/* BLE_DISCONNECTED: the stack's reason code, BLE_REASON_NOT_ESTABLISHED when the
 		 * device never joined the connection. */
 		uint8_t reason;
@@ -99,9 +103,12 @@ struct ble_event {
 
 /* Starts the Bluetooth stack; a second call fails with -EALREADY once the first has run. */
 int ble_start(void);
-/* Does nothing when scanning is already in the mode asked for; an active scan asks every
- * advertiser for its scan response. */
-int ble_scan(enum btpolicy_scan mode);
+/* Runs an active scan, stopping ble_auto_connect when turned on; does nothing when already in
+ * that state. */
+int ble_scan(bool on);
+/* Stops when count is 0 or a ble_forget is pending, stops ble_scan when starting, and does
+ * nothing while the target list is unchanged. */
+int ble_auto_connect(const struct btpolicy_target *targets, size_t count);
 /* Every call that returns 0 ends in one BLE_DISCONNECTED for the slot, after a BLE_FAILED when a
  * stage failed. */
 int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], bool clicks);

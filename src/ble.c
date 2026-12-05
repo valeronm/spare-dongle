@@ -28,6 +28,7 @@ K_SEM_DEFINE(ble_woken, 0, 1);
 
 BUILD_ASSERT(CONFIG_BT_MAX_CONN == DEVICE_SLOTS);
 BUILD_ASSERT(CONFIG_BT_MAX_PAIRED == BTPOLICY_STORED_MAX);
+BUILD_ASSERT(CONFIG_BT_CTLR_FAL_SIZE >= BTPOLICY_STORED_MAX);
 BUILD_ASSERT(BTPOLICY_APPEARANCE_KEYBOARD == BT_APPEARANCE_HID_KEYBOARD);
 BUILD_ASSERT(BTPOLICY_APPEARANCE_MOUSE == BT_APPEARANCE_HID_MOUSE);
 
@@ -74,7 +75,11 @@ static struct link links[DEVICE_SLOTS];
 /* A new device's advert that lacked the HID service or a kind, kept for its scan response. */
 static struct btpolicy_advert pending;
 static bool pending_set;
-static enum btpolicy_scan scan_mode;
+static bool scanning;
+static struct btpolicy_target auto_targets[BTPOLICY_STORED_MAX];
+static size_t auto_count;
+static bool auto_running;
+static bool auto_connected_pending;
 static uint32_t passkey;
 static bool offering;
 
@@ -582,13 +587,51 @@ static bool write_bolt_mode(struct link *l)
 	return bt_gatt_discover(l->conn, &l->mode_discover) == 0;
 }
 
+static struct link *claim_auto_link(struct bt_conn *conn)
+{
+	const bt_addr_le_t *peer = bt_conn_get_dst(conn);
+	struct link *l = NULL;
+
+	k_sched_lock();
+	auto_running = false;
+	for (size_t i = 0; i < auto_count; i++) {
+		if (memcmp(auto_targets[i].addr, peer, BTPOLICY_ADDR_LEN) == 0) {
+			uint8_t slot = auto_targets[i].slot;
+
+			if (slot < DEVICE_SLOTS && !links[slot].conn) {
+				l = &links[slot];
+				/* Zephyr drops its own reference to an auto-created connection
+				 * after on_connected returns. */
+				l->conn = bt_conn_ref(conn);
+				l->clicks = false;
+				auto_connected_pending = true;
+			}
+			break;
+		}
+	}
+	k_sched_unlock();
+	return l;
+}
+
 static void on_connected(struct bt_conn *conn, uint8_t err)
 {
 	struct link *l = link_of_conn(conn);
+	bool auto_connected = false;
 	struct ble_event ev = {.type = BLE_CONNECTED};
 
 	if (!l) {
-		return;
+		if (err) {
+			k_sched_lock();
+			auto_running = false;
+			k_sched_unlock();
+			return;
+		}
+		l = claim_auto_link(conn);
+		if (!l) {
+			bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+			return;
+		}
+		auto_connected = true;
 	}
 	if (err) {
 		emit_failed(l, BLE_STAGE_CONNECT, err);
@@ -598,7 +641,10 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 	k_sched_lock();
 	l->map_len = 0;
 	k_sched_unlock();
-	bt_addr_le_to_str(bt_conn_get_dst(conn), ev.address, sizeof(ev.address));
+	bt_addr_le_to_str(bt_conn_get_dst(conn), ev.connected.address,
+			  sizeof(ev.connected.address));
+	memcpy(ev.connected.addr, bt_conn_get_dst(conn), BTPOLICY_ADDR_LEN);
+	ev.connected.auto_connected = auto_connected;
 	emit(l, ev);
 	read_params(l);
 	l->passkey_used = false;
@@ -766,6 +812,8 @@ int ble_forget(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], uint8_t tag)
 				.type = BLE_FORGOTTEN, .slot = slot, .forgotten = {.tag = tag}};
 			memcpy(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN);
 			k_sched_unlock();
+			/* bt_unpair edits the resolving list, which cannot change while initiating. */
+			ble_auto_connect(NULL, 0);
 			store_run(&forget_work);
 			return 0;
 		}
@@ -781,7 +829,8 @@ static bool forgetting(const bt_addr_le_t *addr)
 	k_sched_lock();
 	for (int i = 0; i < FORGETS_MAX; i++) {
 		found |= forgets[i].due &&
-			 memcmp(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN) == 0;
+			 (!addr ||
+			  memcmp(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN) == 0);
 	}
 	k_sched_unlock();
 	return found;
@@ -816,8 +865,7 @@ static void on_advert(const bt_addr_le_t *addr, int8_t rssi, uint8_t type,
 	}
 	/* Adverts from other devices would fill the event queue. */
 	if (!btpolicy_interesting(a)) {
-		if (!response && scan_mode == BTPOLICY_SCAN_ACTIVE && a->connectable &&
-		    !a->directed) {
+		if (!response && a->connectable && !a->directed) {
 			pending = *a;
 			pending_set = true;
 		}
@@ -826,35 +874,30 @@ static void on_advert(const bt_addr_le_t *addr, int8_t rssi, uint8_t type,
 	put_event(&ev);
 }
 
-int ble_scan(enum btpolicy_scan mode)
+int ble_scan(bool on)
 {
-	bool pairing;
 	int err;
 
-	if (mode == scan_mode) {
+	if (on == scanning) {
 		return 0;
 	}
-	if (scan_mode != BTPOLICY_SCAN_OFF) {
+	if (!on) {
 		err = bt_le_scan_stop();
-		if (err) {
-			return err;
+		if (!err) {
+			scanning = false;
 		}
-		scan_mode = BTPOLICY_SCAN_OFF;
+		return err;
 	}
-	if (mode == BTPOLICY_SCAN_OFF) {
-		return 0;
+	err = ble_auto_connect(NULL, 0);
+	if (err) {
+		return err;
 	}
 	pending_set = false;
-	pairing = mode == BTPOLICY_SCAN_ACTIVE;
-	/* A scan of 11.25 ms every 1.28 s takes tens of seconds to hear a device advertising every
-	 * few hundred milliseconds. */
-	err = bt_le_scan_start(
-		BT_LE_SCAN_PARAM(pairing ? BT_LE_SCAN_TYPE_ACTIVE : BT_LE_SCAN_TYPE_PASSIVE,
-				 BT_LE_SCAN_OPT_NONE, BT_GAP_SCAN_FAST_INTERVAL,
-				 pairing ? BT_GAP_SCAN_FAST_WINDOW : BT_GAP_SCAN_FAST_INTERVAL),
-		on_advert);
+	err = bt_le_scan_start(BT_LE_SCAN_PARAM(BT_LE_SCAN_TYPE_ACTIVE, BT_LE_SCAN_OPT_NONE,
+						BT_GAP_SCAN_FAST_INTERVAL, BT_GAP_SCAN_FAST_WINDOW),
+			       on_advert);
 	if (!err) {
-		scan_mode = mode;
+		scanning = true;
 	}
 	return err;
 }
@@ -866,6 +909,78 @@ BUILD_ASSERT(DEVICE_SLOTS * CONFIG_BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT <=
 #define SETUP_CONN_PARAM                                                                           \
 	BT_LE_CONN_PARAM(SHORTEST_INTERVAL, SHORTEST_INTERVAL, 0, BT_GAP_MS_TO_CONN_TIMEOUT(4000))
 
+static bool same_targets(const struct btpolicy_target *targets, size_t count)
+{
+	return count == auto_count &&
+	       (count == 0 || memcmp(auto_targets, targets, count * sizeof(*targets)) == 0);
+}
+
+int ble_auto_connect(const struct btpolicy_target *targets, size_t count)
+{
+	bool running;
+	bool pending_conn;
+	int err;
+
+	if (forgetting(NULL)) {
+		count = 0;
+	}
+	k_sched_lock();
+	running = auto_running;
+	pending_conn = auto_connected_pending;
+	k_sched_unlock();
+	if (count > 0 && pending_conn) {
+		return 0;
+	}
+	if (running == (count > 0) && same_targets(targets, count)) {
+		return 0;
+	}
+	if (running) {
+		err = bt_conn_create_auto_stop();
+		if (err && err != -EINVAL) {
+			return err;
+		}
+		k_sched_lock();
+		auto_running = false;
+		k_sched_unlock();
+	}
+	if (count == 0) {
+		k_sched_lock();
+		auto_count = 0;
+		k_sched_unlock();
+		return 0;
+	}
+	err = ble_scan(false);
+	if (err) {
+		return err;
+	}
+	err = bt_le_filter_accept_list_clear();
+	if (err) {
+		return err;
+	}
+	for (size_t i = 0; i < count; i++) {
+		bt_addr_le_t peer;
+
+		memcpy(&peer, targets[i].addr, sizeof(peer));
+		err = bt_le_filter_accept_list_add(&peer);
+		if (err) {
+			return err;
+		}
+	}
+	k_sched_lock();
+	memcpy(auto_targets, targets, count * sizeof(*targets));
+	auto_count = count;
+	auto_running = true;
+	k_sched_unlock();
+	err = bt_conn_le_create_auto(BT_CONN_LE_CREATE_CONN, SETUP_CONN_PARAM);
+	if (err) {
+		k_sched_lock();
+		auto_running = false;
+		auto_count = 0;
+		k_sched_unlock();
+	}
+	return err;
+}
+
 int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], bool clicks)
 {
 	struct link *l = &links[slot];
@@ -874,6 +989,10 @@ int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], bool clicks
 
 	if (l->conn) {
 		return -EALREADY;
+	}
+	err = ble_auto_connect(NULL, 0);
+	if (err) {
+		return err;
 	}
 	l->clicks = clicks;
 	memcpy(&peer, addr, sizeof(peer));
@@ -1048,6 +1167,19 @@ int ble_start(void)
 	return err;
 }
 
+static bool take_queued(struct ble_event *ev)
+{
+	if (k_msgq_get(&ble_events, ev, K_NO_WAIT) != 0) {
+		return false;
+	}
+	if (ev->type == BLE_CONNECTED && ev->connected.auto_connected) {
+		k_sched_lock();
+		auto_connected_pending = false;
+		k_sched_unlock();
+	}
+	return true;
+}
+
 bool ble_take_event(struct ble_event *ev, k_timeout_t wait)
 {
 	struct k_poll_event waits[] = {
@@ -1057,14 +1189,14 @@ bool ble_take_event(struct ble_event *ev, k_timeout_t wait)
 						&ble_woken, 0),
 	};
 
-	if (k_msgq_get(&ble_events, ev, K_NO_WAIT) == 0) {
+	if (take_queued(ev)) {
 		return true;
 	}
 	if (K_TIMEOUT_EQ(wait, K_NO_WAIT) || k_poll(waits, ARRAY_SIZE(waits), wait) != 0) {
 		return false;
 	}
 	k_sem_take(&ble_woken, K_NO_WAIT);
-	return k_msgq_get(&ble_events, ev, K_NO_WAIT) == 0;
+	return take_queued(ev);
 }
 
 void ble_wake(void)
