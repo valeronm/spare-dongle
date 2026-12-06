@@ -144,14 +144,20 @@ static bool attempting(const struct link *l)
 static void on_pairing_message(struct link *l, const struct nuphy_msg *m, uint32_t now_ms,
 			       struct link_out *out)
 {
-	bool same_keyboard = memcmp(m->ids.keyboard, l->requester_id, NUPHY_ID_LEN) == 0;
+	const struct nuphy_ids *ids = m->tag == NUPHY_MSG_PAIR_REQUEST ? &m->pair_request
+				      : m->tag == NUPHY_MSG_PAIR_CONFIRM ? &m->pair_confirm
+									  : NULL;
+	if (ids == NULL) {
+		return;
+	}
+	bool same_keyboard = memcmp(ids->keyboard, l->requester_id, NUPHY_ID_LEN) == 0;
 	if (attempting(l) && same_keyboard) {
 		l->last_rx_ms = now_ms;
 	}
-	if (m->kind == NUPHY_PAIR_REQUEST) {
+	if (m->tag == NUPHY_MSG_PAIR_REQUEST) {
 		if (l->state == LINK_STATE_IDLE &&
 		    pairwin_hold(&l->window, 0, now_ms)) {
-			memcpy(l->requester_id, m->ids.keyboard, NUPHY_ID_LEN);
+			memcpy(l->requester_id, ids->keyboard, NUPHY_ID_LEN);
 			l->last_rx_ms = now_ms;
 			if (next_offer_ready(l, now_ms)) {
 				offer(l, out);
@@ -164,8 +170,8 @@ static void on_pairing_message(struct link *l, const struct nuphy_msg *m, uint32
 		}
 		return;
 	}
-	if (m->kind == NUPHY_PAIR_CONFIRM && l->state == LINK_STATE_PAIRING && same_keyboard &&
-	    memcmp(m->ids.dongle, l->dongle_id, NUPHY_ID_LEN) == 0) {
+	if (l->state == LINK_STATE_PAIRING && same_keyboard &&
+	    memcmp(ids->dongle, l->dongle_id, NUPHY_ID_LEN) == 0) {
 		set_own(l, l->offered);
 		memcpy(l->keyboard_id, l->requester_id, NUPHY_ID_LEN);
 		l->keyboard_name = (struct nuphy_name){0};
@@ -198,7 +204,7 @@ static void move_home(struct link *l, uint32_t now_ms, struct link_out *out)
 bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, uint32_t now_ms,
 		     struct link_out *out)
 {
-	if (m->kind == NUPHY_INVALID) {
+	if (m->tag == NUPHY_MSG_INVALID) {
 		return false;
 	}
 	if (pipe == 0) {
@@ -218,8 +224,8 @@ bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, ui
 		out->gap_channel = l->channel;
 	}
 	l->last_rx_ms = now_ms;
-	if (m->kind == NUPHY_NAME) {
-		out->save_name = nuphy_name_add(&l->keyboard_name, m->name_chunk);
+	if (m->tag == NUPHY_MSG_NAME) {
+		out->save_name = nuphy_name_add(&l->keyboard_name, m->name);
 	}
 	switch (l->state) {
 	case LINK_STATE_CONFIRMED:
@@ -229,7 +235,7 @@ bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, ui
 		break;
 	case LINK_STATE_MOVING_HOME:
 		/* A keyboard follows a move only after taking a status, which its hello shows. */
-		if (m->kind != NUPHY_HELLO) {
+		if (m->tag != NUPHY_MSG_HELLO) {
 			on_connected_message(l, now_ms, out);
 			break;
 		}

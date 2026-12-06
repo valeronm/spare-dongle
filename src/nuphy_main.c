@@ -152,7 +152,7 @@ static void handle(const struct rx_item *item)
 	int8_t rssi_before = keyboard_rssi;
 	struct report next;
 
-	if (m.kind == NUPHY_INVALID) {
+	if (m.tag == NUPHY_MSG_INVALID) {
 		core_count(CORE_INVALID);
 		return;
 	}
@@ -194,7 +194,7 @@ static void handle(const struct rx_item *item)
 		}
 		core_submit(0, &next, &item->received_us);
 	}
-	if (usb_suspended() && m.kind == NUPHY_HELLO) {
+	if (usb_suspended() && m.tag == NUPHY_MSG_HELLO) {
 		usb_wakeup();
 	}
 }

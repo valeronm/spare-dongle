@@ -16,20 +16,21 @@
 #define NUPHY_NAME_HEADER 2
 #define NUPHY_NAME_BLOCK_MAX (NUPHY_NAME_HEADER + 2 * NUPHY_NAME_MAX)
 
-enum nuphy_kind {
-	NUPHY_INVALID,
-	NUPHY_KEEPALIVE,
-	NUPHY_KEYBOARD,
-	NUPHY_MOUSE,
-	NUPHY_NKRO,
-	NUPHY_CONSUMER,
-	NUPHY_SYSTEM,
-	NUPHY_PAIR_REQUEST,
-	NUPHY_PAIR_CONFIRM,
-	NUPHY_HELLO,
-	NUPHY_NAME,
-	NUPHY_IGNORED,
+enum nuphy_msg_Tag {
+	NUPHY_MSG_INVALID,
+	NUPHY_MSG_KEEPALIVE,
+	NUPHY_MSG_KEYBOARD,
+	NUPHY_MSG_MOUSE,
+	NUPHY_MSG_NKRO,
+	NUPHY_MSG_CONSUMER,
+	NUPHY_MSG_SYSTEM,
+	NUPHY_MSG_PAIR_REQUEST,
+	NUPHY_MSG_PAIR_CONFIRM,
+	NUPHY_MSG_HELLO,
+	NUPHY_MSG_NAME,
+	NUPHY_MSG_IGNORED,
 };
+typedef uint8_t nuphy_msg_Tag;
 
 /* Keys past the six in the keyboard's 0x61 report, usages 0x00-0x6f. */
 struct nuphy_nkro {
@@ -43,22 +44,23 @@ struct nuphy_ids {
 };
 
 struct nuphy_msg {
-	enum nuphy_kind kind;
-	uint8_t seq;
+	nuphy_msg_Tag tag;
 	union {
 		uint8_t keyboard[NUPHY_KEYBOARD_LEN];
-		uint16_t usage;
 		struct report_mouse mouse;
 		struct nuphy_nkro nkro;
-		struct nuphy_ids ids;
-		uint8_t name_chunk[NUPHY_NAME_CHUNK];
+		uint16_t consumer;
+		uint16_t system;
+		struct nuphy_ids pair_request;
+		struct nuphy_ids pair_confirm;
+		uint8_t name[NUPHY_NAME_CHUNK];
 	};
 };
 
 /*
- * Parses one ESB payload from the keyboard. The kind is NUPHY_INVALID when the length, marker or
- * checksum is wrong, and NUPHY_IGNORED for a valid frame this firmware does not act on; only the
- * union member matching the kind is set.
+ * Parses one ESB payload from the keyboard. The tag is NUPHY_MSG_INVALID when the length, marker
+ * or checksum is wrong, and NUPHY_MSG_IGNORED for a valid frame this firmware does not act on; only
+ * the union member matching the tag is set.
  */
 struct nuphy_msg nuphy_parse(const uint8_t *buf, size_t len);
 

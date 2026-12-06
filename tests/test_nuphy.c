@@ -53,19 +53,18 @@ static void test_pair_request_carries_keyboard_and_previous_dongle_ids(void)
 	static const uint8_t previous[4] = {0x96, 0xbe, 0x5c, 0x89};
 	struct nuphy_msg m = nuphy_parse(pair_request, sizeof(pair_request));
 
-	CHECK_EQ(m.kind, NUPHY_PAIR_REQUEST);
-	CHECK_EQ(m.seq, 0x82);
-	CHECK_MEM(m.ids.keyboard, keyboard_id, 4);
-	CHECK_MEM(m.ids.dongle, previous, 4);
+	CHECK_EQ(m.tag, NUPHY_MSG_PAIR_REQUEST);
+	CHECK_MEM(m.pair_request.keyboard, keyboard_id, 4);
+	CHECK_MEM(m.pair_request.dongle, previous, 4);
 }
 
 static void test_pair_confirm_carries_both_ids(void)
 {
 	struct nuphy_msg m = nuphy_parse(pair_confirm, sizeof(pair_confirm));
 
-	CHECK_EQ(m.kind, NUPHY_PAIR_CONFIRM);
-	CHECK_MEM(m.ids.keyboard, keyboard_id, 4);
-	CHECK_MEM(m.ids.dongle, dongle_id, 4);
+	CHECK_EQ(m.tag, NUPHY_MSG_PAIR_CONFIRM);
+	CHECK_MEM(m.pair_confirm.keyboard, keyboard_id, 4);
+	CHECK_MEM(m.pair_confirm.dongle, dongle_id, 4);
 }
 
 static void test_keyboard_report_is_the_8_byte_boot_report(void)
@@ -73,7 +72,7 @@ static void test_keyboard_report_is_the_8_byte_boot_report(void)
 	static const uint8_t expected[8] = {0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00};
 	struct nuphy_msg m = nuphy_parse(keyboard_f, sizeof(keyboard_f));
 
-	CHECK_EQ(m.kind, NUPHY_KEYBOARD);
+	CHECK_EQ(m.tag, NUPHY_MSG_KEYBOARD);
 	CHECK_MEM(m.keyboard, expected, 8);
 }
 
@@ -82,21 +81,21 @@ static void test_media_and_system_reports_carry_a_usage(void)
 	struct nuphy_msg consumer = nuphy_parse(consumer_volume_up, sizeof(consumer_volume_up));
 	struct nuphy_msg sys = nuphy_parse(system_sleep, sizeof(system_sleep));
 
-	CHECK_EQ(consumer.kind, NUPHY_CONSUMER);
-	CHECK_EQ(consumer.usage, 0x00e9);
-	CHECK_EQ(sys.kind, NUPHY_SYSTEM);
-	CHECK_EQ(sys.usage, 0x0082);
+	CHECK_EQ(consumer.tag, NUPHY_MSG_CONSUMER);
+	CHECK_EQ(consumer.consumer, 0x00e9);
+	CHECK_EQ(sys.tag, NUPHY_MSG_SYSTEM);
+	CHECK_EQ(sys.system, 0x0082);
 }
 
 static void test_short_frame_is_a_keepalive(void)
 {
-	CHECK_EQ(nuphy_parse(keepalive, sizeof(keepalive)).kind, NUPHY_KEEPALIVE);
+	CHECK_EQ(nuphy_parse(keepalive, sizeof(keepalive)).tag, NUPHY_MSG_KEEPALIVE);
 }
 
 static void test_hello_and_other_valid_types(void)
 {
-	CHECK_EQ(nuphy_parse(hello, sizeof(hello)).kind, NUPHY_HELLO);
-	CHECK_EQ(nuphy_parse(name_1, sizeof(name_1)).kind, NUPHY_NAME);
+	CHECK_EQ(nuphy_parse(hello, sizeof(hello)).tag, NUPHY_MSG_HELLO);
+	CHECK_EQ(nuphy_parse(name_1, sizeof(name_1)).tag, NUPHY_MSG_NAME);
 }
 
 static const uint8_t no_name[NUPHY_NAME_MAX];
@@ -106,7 +105,7 @@ static void add(struct nuphy_name *n, const uint8_t *frame, size_t len)
 {
 	struct nuphy_msg m = nuphy_parse(frame, len);
 
-	nuphy_name_add(n, m.name_chunk);
+	nuphy_name_add(n, m.name);
 }
 
 static void test_the_chunks_of_a_string_descriptor_make_the_name(void)
@@ -150,12 +149,12 @@ static void test_only_a_whole_new_name_counts_as_a_change(void)
 {
 	struct nuphy_name n = {0};
 
-	CHECK(!nuphy_name_add(&n, nuphy_parse(name_1, sizeof(name_1)).name_chunk));
-	CHECK(!nuphy_name_add(&n, nuphy_parse(name_2, sizeof(name_2)).name_chunk));
-	CHECK(nuphy_name_add(&n, nuphy_parse(name_3, sizeof(name_3)).name_chunk));
+	CHECK(!nuphy_name_add(&n, nuphy_parse(name_1, sizeof(name_1)).name));
+	CHECK(!nuphy_name_add(&n, nuphy_parse(name_2, sizeof(name_2)).name));
+	CHECK(nuphy_name_add(&n, nuphy_parse(name_3, sizeof(name_3)).name));
 	add(&n, name_1, sizeof(name_1));
 	add(&n, name_2, sizeof(name_2));
-	CHECK(!nuphy_name_add(&n, nuphy_parse(name_3, sizeof(name_3)).name_chunk));
+	CHECK(!nuphy_name_add(&n, nuphy_parse(name_3, sizeof(name_3)).name));
 	CHECK_MEM(n.name, air75_name, sizeof(air75_name));
 }
 
@@ -173,13 +172,13 @@ static void test_bad_checksum_or_length_is_invalid(void)
 {
 	uint8_t corrupted[sizeof(pair_confirm)];
 
-	CHECK_EQ(nuphy_parse(pair_confirm, sizeof(pair_confirm)).kind, NUPHY_PAIR_CONFIRM);
-	CHECK_EQ(nuphy_parse(keepalive, sizeof(keepalive)).kind, NUPHY_KEEPALIVE);
+	CHECK_EQ(nuphy_parse(pair_confirm, sizeof(pair_confirm)).tag, NUPHY_MSG_PAIR_CONFIRM);
+	CHECK_EQ(nuphy_parse(keepalive, sizeof(keepalive)).tag, NUPHY_MSG_KEEPALIVE);
 	memcpy(corrupted, pair_confirm, sizeof(corrupted));
 	corrupted[5] ^= 0x01;
-	CHECK_EQ(nuphy_parse(corrupted, sizeof(corrupted)).kind, NUPHY_INVALID);
-	CHECK_EQ(nuphy_parse(pair_confirm, 23).kind, NUPHY_INVALID);
-	CHECK_EQ(nuphy_parse(keepalive, 7).kind, NUPHY_INVALID);
+	CHECK_EQ(nuphy_parse(corrupted, sizeof(corrupted)).tag, NUPHY_MSG_INVALID);
+	CHECK_EQ(nuphy_parse(pair_confirm, 23).tag, NUPHY_MSG_INVALID);
+	CHECK_EQ(nuphy_parse(keepalive, 7).tag, NUPHY_MSG_INVALID);
 }
 
 /* Filled with 0xff before each build, so a builder that writes nothing fails the comparison. */
@@ -274,7 +273,7 @@ static void test_an_overflow_frame_carries_its_bitmap(void)
 {
 	struct nuphy_msg m = nuphy_parse(overflow_a, sizeof(overflow_a));
 
-	CHECK_EQ(m.kind, NUPHY_NKRO);
+	CHECK_EQ(m.tag, NUPHY_MSG_NKRO);
 	CHECK_EQ(m.nkro.modifiers, 0);
 	CHECK_EQ(m.nkro.keys[0], 0x10);
 	CHECK_EQ(m.nkro.keys[1], 0);

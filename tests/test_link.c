@@ -15,12 +15,13 @@ static struct link_out out;
 static uint32_t last_ms;
 static bool accepted;
 
-static struct nuphy_msg pairing(enum nuphy_kind kind, const uint8_t *dongle)
+static struct nuphy_msg pairing(nuphy_msg_Tag kind, const uint8_t *dongle)
 {
-	struct nuphy_msg m = {.kind = kind};
+	struct nuphy_msg m = {.tag = kind};
+	struct nuphy_ids *ids = kind == NUPHY_MSG_PAIR_REQUEST ? &m.pair_request : &m.pair_confirm;
 
-	memcpy(m.ids.keyboard, keyboard_id, 4);
-	memcpy(m.ids.dongle, dongle, 4);
+	memcpy(ids->keyboard, keyboard_id, 4);
+	memcpy(ids->dongle, dongle, 4);
 	return m;
 }
 
@@ -44,9 +45,9 @@ static void deliver(const struct nuphy_msg *m, uint8_t pipe, uint32_t now)
 	accepted = link_on_message(&l, m, pipe, now, &out);
 }
 
-static void message(enum nuphy_kind kind, uint8_t pipe, uint32_t now)
+static void message(nuphy_msg_Tag kind, uint8_t pipe, uint32_t now)
 {
-	struct nuphy_msg m = {.kind = kind};
+	struct nuphy_msg m = {.tag = kind};
 
 	deliver(&m, pipe, now);
 }
@@ -132,9 +133,9 @@ static void expect_suspend(uint8_t seq)
 static void connect_and_suspend(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	link_set_host_suspended(&l, true);
-	message(NUPHY_KEEPALIVE, 1, 50);
+	message(NUPHY_MSG_KEEPALIVE, 1, 50);
 	expect_suspend(2);
 }
 
@@ -170,8 +171,8 @@ static void test_paired_idle_with_pairing_open_alternates_home_with_channel_2(vo
 
 static void test_pairing_offers_surveyed_channels_and_moves_home_once_confirmed(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init_open(NULL);
 	deliver(&request, 0, 450);
@@ -191,7 +192,7 @@ static void test_pairing_offers_surveyed_channels_and_moves_home_once_confirmed(
 	CHECK_MEM(l.own, surveyed, 3);
 	expect_status(3, 0);
 
-	message(NUPHY_KEEPALIVE, 1, 2120);
+	message(NUPHY_MSG_KEEPALIVE, 1, 2120);
 	CHECK(out.set_channel);
 	CHECK_EQ(out.channel, 30);
 	CHECK_EQ(led(), IND_CONNECTED);
@@ -207,9 +208,9 @@ static const uint8_t no_name[NUPHY_NAME_MAX];
 static void send_name(uint8_t pipe, uint32_t now)
 {
 	for (size_t i = 0; i < sizeof(name_chunks) / sizeof(name_chunks[0]); i++) {
-		struct nuphy_msg m = {.kind = NUPHY_NAME};
+		struct nuphy_msg m = {.tag = NUPHY_MSG_NAME};
 
-		memcpy(m.name_chunk, name_chunks[i], NUPHY_NAME_CHUNK);
+		memcpy(m.name, name_chunks[i], NUPHY_NAME_CHUNK);
 		deliver(&m, pipe, now + (uint32_t)i);
 	}
 }
@@ -266,8 +267,8 @@ static void test_a_rebooted_dongle_knows_the_saved_name(void)
 
 static void test_a_confirmed_pairing_forgets_the_name(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init(home);
 	send_name(1, 10);
@@ -288,8 +289,8 @@ static void test_a_rebooted_dongle_keeps_the_keyboard_pairing_confirmed(void)
 
 static void test_the_record_is_the_paired_channels_then_the_keyboard(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 	struct link_record record;
 
 	init_open(NULL);
@@ -303,8 +304,8 @@ static void test_the_record_is_the_paired_channels_then_the_keyboard(void)
 
 static void test_a_confirmed_pairing_replaces_the_keyboard(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init_open(home);
 	deliver(&request, 0, 10);
@@ -316,7 +317,7 @@ static void test_a_confirmed_pairing_replaces_the_keyboard(void)
 
 static void test_an_unconfirmed_pairing_keeps_the_paired_keyboard(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(home);
 	deliver(&request, 0, 10);
@@ -336,17 +337,17 @@ static void forget(uint32_t now)
 
 static void test_a_forgotten_keyboard_is_dropped_and_pairing_stays_closed(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK(link_connected(&l));
 	forget(20);
 	CHECK(!l.own_known);
 	CHECK(!link_connected(&l));
 	CHECK_EQ(link_home(&l), CHANMOVE_NO_HOME);
 	CHECK(!link_pairing_open(&l, 20));
-	message(NUPHY_KEEPALIVE, 1, 30);
+	message(NUPHY_MSG_KEEPALIVE, 1, 30);
 	CHECK(!accepted);
 	deliver(&request, 0, 40);
 	CHECK(!out.start_survey);
@@ -382,9 +383,9 @@ static void test_forgetting_keeps_the_forced_channels_and_the_host_state(void)
 
 static void test_confirm_for_another_dongle_is_ignored(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, previous_id);
-	struct nuphy_msg ours = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, previous_id);
+	struct nuphy_msg ours = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init_open(NULL);
 	deliver(&request, 0, 10);
@@ -399,7 +400,7 @@ static void test_confirm_for_another_dongle_is_ignored(void)
 
 static void pairing_times_out_after_a_survey(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(NULL);
 	deliver(&request, 0, 10);
@@ -409,8 +410,8 @@ static void pairing_times_out_after_a_survey(void)
 
 static void test_a_request_soon_after_a_survey_reuses_its_channels(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	pairing_times_out_after_a_survey();
 	open_pairing(2900);
@@ -424,7 +425,7 @@ static void test_a_request_soon_after_a_survey_reuses_its_channels(void)
 
 static void test_a_request_10_s_after_a_survey_surveys_again(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	pairing_times_out_after_a_survey();
 	open_pairing(11500);
@@ -434,7 +435,7 @@ static void test_a_request_10_s_after_a_survey_surveys_again(void)
 
 static void test_an_offer_after_a_survey_waits_a_second_for_the_keyboard(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(NULL);
 	deliver(&request, 0, 450);
@@ -448,7 +449,7 @@ static void test_an_offer_after_a_survey_waits_a_second_for_the_keyboard(void)
 
 static void test_failed_survey_returns_to_idle(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(NULL);
 	deliver(&request, 0, 10);
@@ -460,26 +461,26 @@ static void test_failed_survey_returns_to_idle(void)
 static void test_rebooted_dongle_connects_on_home_and_sends_status_every_100_ms(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK(!out.set_channel);
 	expect_status(1, 0);
-	message(NUPHY_KEYBOARD, 1, 60);
+	message(NUPHY_MSG_KEYBOARD, 1, 60);
 	CHECK(!out.reply);
-	message(NUPHY_KEEPALIVE, 1, 110);
+	message(NUPHY_MSG_KEEPALIVE, 1, 110);
 	expect_status(2, 0);
 }
 
 static void test_a_status_dropped_from_the_radio_goes_out_on_the_next_packet(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	expect_status(1, 0);
 	link_replies_dropped(&l, 20);
-	message(NUPHY_KEEPALIVE, 1, 50);
+	message(NUPHY_MSG_KEEPALIVE, 1, 50);
 	expect_status(2, 0);
-	message(NUPHY_KEEPALIVE, 1, 90);
+	message(NUPHY_MSG_KEEPALIVE, 1, 90);
 	CHECK(!out.reply);
-	message(NUPHY_KEEPALIVE, 1, 150);
+	message(NUPHY_MSG_KEEPALIVE, 1, 150);
 	expect_status(3, 0);
 }
 
@@ -487,7 +488,7 @@ static void test_status_carries_host_leds(void)
 {
 	init(home);
 	link_set_host_leds(&l, 0x02);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	expect_status(1, 0x02);
 }
 
@@ -495,12 +496,12 @@ static void test_suspend_goes_out_on_the_next_packets_then_status_resumes(void)
 {
 	connect_and_suspend();
 	for (uint8_t copy = 1; copy < 5; copy++) {
-		message(NUPHY_KEEPALIVE, 1, 50 + 10 * copy);
+		message(NUPHY_MSG_KEEPALIVE, 1, 50 + 10 * copy);
 		expect_suspend(2 + copy);
 	}
-	message(NUPHY_KEEPALIVE, 1, 130);
+	message(NUPHY_MSG_KEEPALIVE, 1, 130);
 	CHECK(!out.reply);
-	message(NUPHY_KEEPALIVE, 1, 190);
+	message(NUPHY_MSG_KEEPALIVE, 1, 190);
 	expect_status(7, 0);
 }
 
@@ -509,9 +510,9 @@ static void test_suspend_is_resent_after_a_reconnect(void)
 	connect_and_suspend();
 	tick(1050);
 	CHECK(out.lost);
-	message(NUPHY_KEEPALIVE, 1, 1100);
+	message(NUPHY_MSG_KEEPALIVE, 1, 1100);
 	expect_status(3, 0);
-	message(NUPHY_KEEPALIVE, 1, 1140);
+	message(NUPHY_MSG_KEEPALIVE, 1, 1140);
 	expect_suspend(4);
 }
 
@@ -519,17 +520,17 @@ static void test_resume_then_suspend_sends_it_again(void)
 {
 	connect_and_suspend();
 	link_set_host_suspended(&l, false);
-	message(NUPHY_KEEPALIVE, 1, 150);
+	message(NUPHY_MSG_KEEPALIVE, 1, 150);
 	expect_status(3, 0);
 	link_set_host_suspended(&l, true);
-	message(NUPHY_KEEPALIVE, 1, 160);
+	message(NUPHY_MSG_KEEPALIVE, 1, 160);
 	expect_suspend(4);
 }
 
 static void test_silence_for_1_s_loses_the_link(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	tick(1009);
 	CHECK(!out.lost);
 	tick(1010);
@@ -542,7 +543,7 @@ static void test_the_link_is_connected_from_its_first_packet_until_it_is_lost(vo
 {
 	init(home);
 	CHECK(!link_connected(&l));
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK(link_connected(&l));
 	tick(1010);
 	CHECK(!link_connected(&l));
@@ -551,18 +552,18 @@ static void test_the_link_is_connected_from_its_first_packet_until_it_is_lost(vo
 static void test_invalid_message_does_not_keep_the_link(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
-	message(NUPHY_INVALID, 1, 900);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_INVALID, 1, 900);
 	tick(1010);
 	CHECK(out.lost);
 }
 
 static void test_pipe0_traffic_does_not_keep_a_connected_link(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, dongle_id);
 
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	deliver(&request, 0, 900);
 	tick(1010);
 	CHECK(out.lost);
@@ -571,26 +572,26 @@ static void test_pipe0_traffic_does_not_keep_a_connected_link(void)
 static void test_traffic_after_a_loss_reports_the_link_up(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK(out.up);
 	tick(1010);
 	CHECK(out.lost);
-	message(NUPHY_KEEPALIVE, 1, 5000);
+	message(NUPHY_MSG_KEEPALIVE, 1, 5000);
 	CHECK(out.up);
-	message(NUPHY_KEEPALIVE, 1, 5010);
+	message(NUPHY_MSG_KEEPALIVE, 1, 5010);
 	CHECK(!out.up);
 }
 
 static void test_a_confirmed_pairing_does_not_report_the_link_up(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, dongle_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, dongle_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init_open(NULL);
 	deliver(&request, 0, 10);
 	survey(surveyed, 20);
 	deliver(&confirm, 0, 30);
-	message(NUPHY_KEEPALIVE, 1, 40);
+	message(NUPHY_MSG_KEEPALIVE, 1, 40);
 	CHECK(!out.up);
 	CHECK(!out.moved);
 	CHECK_EQ(led(), IND_CONNECTED);
@@ -601,7 +602,7 @@ static void hear_keyboard_on_the_pairing_channel(const uint8_t *own)
 	init_open(own);
 	tick(400);
 	CHECK_EQ(l.channel, 2);
-	message(NUPHY_KEEPALIVE, 1, 410);
+	message(NUPHY_MSG_KEEPALIVE, 1, 410);
 }
 
 static void test_a_keyboard_heard_on_the_pairing_channel_is_moved_home(void)
@@ -610,14 +611,14 @@ static void test_a_keyboard_heard_on_the_pairing_channel_is_moved_home(void)
 	CHECK(out.up);
 	CHECK(!out.set_channel);
 	expect_status(1, 0);
-	message(NUPHY_KEEPALIVE, 1, 450);
+	message(NUPHY_MSG_KEEPALIVE, 1, 450);
 	CHECK(!out.moved);
 	CHECK(!out.set_channel);
 	CHECK(!out.reply);
-	message(NUPHY_KEEPALIVE, 1, 510);
+	message(NUPHY_MSG_KEEPALIVE, 1, 510);
 	CHECK(!out.set_channel);
 	expect_status(2, 0);
-	message(NUPHY_HELLO, 1, 520);
+	message(NUPHY_MSG_HELLO, 1, 520);
 	CHECK(out.moved);
 	CHECK_EQ(out.moved_from, 2);
 	CHECK(out.set_channel);
@@ -651,17 +652,17 @@ static void test_a_never_paired_dongle_drops_a_keyboard_that_has_its_id(void)
 static void test_a_paired_dongle_takes_its_keyboard(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK(accepted);
 	CHECK(out.up);
 }
 
 static void test_a_keyboard_dropped_by_a_never_paired_dongle_can_still_pair(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(NULL);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	deliver(&request, 0, 100);
 	CHECK(accepted);
 	CHECK(out.start_survey);
@@ -675,10 +676,10 @@ static enum chanmove_result move(uint8_t channel)
 static void test_a_requested_move_holds_through_a_loss(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK_EQ(move(44), CHANMOVE_DONE);
 	CHECK_EQ(l.channel, 44);
-	message(NUPHY_KEEPALIVE, 1, 300);
+	message(NUPHY_MSG_KEEPALIVE, 1, 300);
 	CHECK_EQ(out.gap_ms, 290);
 	CHECK_EQ(out.gap_channel, 44);
 	tick(1300);
@@ -692,7 +693,7 @@ static void test_a_requested_move_holds_through_a_loss(void)
 static void test_a_requested_move_takes_any_of_the_keyboards_channels(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK_EQ(move(home[2]), CHANMOVE_DONE);
 	CHECK_EQ(l.channel, home[2]);
 	CHECK_EQ(move(40), CHANMOVE_NOT_A_CHANNEL);
@@ -709,7 +710,7 @@ static void test_a_requested_move_works_on_a_silent_paired_link(void)
 	CHECK_EQ(l.channel, 44);
 	tick(DIAG_PAIR_WINDOW_MS + 400);
 	CHECK(!out.set_channel);
-	message(NUPHY_KEEPALIVE, 1, DIAG_PAIR_WINDOW_MS + 410);
+	message(NUPHY_MSG_KEEPALIVE, 1, DIAG_PAIR_WINDOW_MS + 410);
 	CHECK(out.up);
 	CHECK_EQ(l.channel, 44);
 }
@@ -738,7 +739,7 @@ static void test_a_move_needs_a_paired_keyboard_and_pairing_closed(void)
 static void test_a_movable_link_reports_its_home_through_a_move_and_a_loss(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK_EQ(movable(), home[0]);
 	CHECK_EQ(move(44), CHANMOVE_DONE);
 	CHECK_EQ(movable(), 44);
@@ -750,7 +751,7 @@ static void test_a_movable_link_reports_its_home_through_a_move_and_a_loss(void)
 static void test_no_move_while_the_host_is_suspended(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	link_set_host_suspended(&l, true);
 	CHECK_EQ(movable(), CHANMOVE_NO_HOME);
 	CHECK_EQ(move(44), CHANMOVE_NOT_MOVABLE);
@@ -807,7 +808,7 @@ static void test_a_paired_dongle_waits_on_home_while_pairing_is_closed(void)
 static void test_a_lost_link_waits_on_home_once_pairing_has_closed(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	tick(1010);
 	CHECK(out.lost);
 	CHECK_EQ(l.channel, home[0]);
@@ -818,11 +819,11 @@ static void test_a_lost_link_waits_on_home_once_pairing_has_closed(void)
 static void test_a_250_ms_silence_while_connected_is_a_gap(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK_EQ(out.gap_ms, 0);
-	message(NUPHY_KEEPALIVE, 1, 259);
+	message(NUPHY_MSG_KEEPALIVE, 1, 259);
 	CHECK_EQ(out.gap_ms, 0);
-	message(NUPHY_KEEPALIVE, 1, 509);
+	message(NUPHY_MSG_KEEPALIVE, 1, 509);
 	CHECK_EQ(out.gap_ms, 250);
 	CHECK_EQ(out.gap_channel, 26);
 }
@@ -830,30 +831,30 @@ static void test_a_250_ms_silence_while_connected_is_a_gap(void)
 static void test_the_packet_that_brings_the_link_up_is_not_a_gap(void)
 {
 	init(home);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	tick(1010);
-	message(NUPHY_KEEPALIVE, 1, 5000);
+	message(NUPHY_MSG_KEEPALIVE, 1, 5000);
 	CHECK(out.up);
 	CHECK_EQ(out.gap_ms, 0);
 }
 
 static void test_the_first_packet_after_a_pairing_confirm_is_not_a_gap(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, dongle_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, dongle_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init(NULL);
 	deliver(&request, 0, 10);
 	survey(surveyed, 20);
 	deliver(&confirm, 0, 30);
-	message(NUPHY_KEEPALIVE, 1, 400);
+	message(NUPHY_MSG_KEEPALIVE, 1, 400);
 	CHECK_EQ(out.gap_ms, 0);
 }
 
 static void test_a_gap_ended_by_the_move_home_is_on_the_pairing_channel(void)
 {
 	hear_keyboard_on_the_pairing_channel(home);
-	message(NUPHY_HELLO, 1, 700);
+	message(NUPHY_MSG_HELLO, 1, 700);
 	CHECK(out.moved);
 	CHECK_EQ(out.gap_ms, 290);
 	CHECK_EQ(out.gap_channel, 2);
@@ -862,9 +863,9 @@ static void test_a_gap_ended_by_the_move_home_is_on_the_pairing_channel(void)
 static void test_the_wait_for_the_keyboard_after_a_move_home_is_a_gap(void)
 {
 	hear_keyboard_on_the_pairing_channel(home);
-	message(NUPHY_HELLO, 1, 520);
+	message(NUPHY_MSG_HELLO, 1, 520);
 	CHECK(out.moved);
-	message(NUPHY_KEEPALIVE, 1, 780);
+	message(NUPHY_MSG_KEEPALIVE, 1, 780);
 	CHECK_EQ(out.gap_ms, 260);
 	CHECK_EQ(out.gap_channel, home[0]);
 }
@@ -873,8 +874,8 @@ static const uint8_t forced[3] = {62, 52, 44};
 
 static void test_forced_channels_are_offered_without_a_survey_and_become_home(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init_open(home);
 	CHECK(link_force_channels(&l, forced));
@@ -886,13 +887,13 @@ static void test_forced_channels_are_offered_without_a_survey_and_become_home(vo
 	CHECK(out.save_pairing);
 	CHECK_MEM(l.own, forced, 3);
 
-	message(NUPHY_KEEPALIVE, 1, 530);
+	message(NUPHY_MSG_KEEPALIVE, 1, 530);
 	CHECK_EQ(out.channel, 62);
 }
 
 static void test_forced_channels_win_over_a_recent_survey(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	pairing_times_out_after_a_survey();
 	CHECK(link_force_channels(&l, forced));
@@ -904,7 +905,7 @@ static void test_forced_channels_win_over_a_recent_survey(void)
 
 static void test_a_pairing_on_forced_channels_is_not_reused_once_they_are_cleared(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(home);
 	CHECK(link_force_channels(&l, forced));
@@ -918,8 +919,8 @@ static void test_a_pairing_on_forced_channels_is_not_reused_once_they_are_cleare
 
 static void test_channels_forced_during_a_pairing_do_not_change_what_it_saves(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init_open(NULL);
 	deliver(&request, 0, 10);
@@ -933,8 +934,8 @@ static void test_channels_forced_during_a_pairing_do_not_change_what_it_saves(vo
 static void test_forcing_during_a_forced_pairing_does_not_change_what_it_saves(void)
 {
 	static const uint8_t other[3] = {64, 54, 46};
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init_open(NULL);
 	CHECK(link_force_channels(&l, forced));
@@ -976,7 +977,7 @@ static void test_a_dongle_with_nothing_forced_reports_no_forced_channels(void)
 
 static void test_a_paired_dongle_with_pairing_closed_ignores_a_request(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init(home);
 	deliver(&request, 0, 10);
@@ -986,7 +987,7 @@ static void test_a_paired_dongle_with_pairing_closed_ignores_a_request(void)
 
 static void test_opening_pairing_lets_a_paired_dongle_answer_for_30_s(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init(home);
 	open_pairing(50000);
@@ -996,11 +997,11 @@ static void test_opening_pairing_lets_a_paired_dongle_answer_for_30_s(void)
 
 static void test_pairing_ignores_the_keyboard_connecting(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init(home);
 	open_pairing(50000);
-	message(NUPHY_KEEPALIVE, 1, 50010);
+	message(NUPHY_MSG_KEEPALIVE, 1, 50010);
 	tick(51010);
 	deliver(&request, 0, 51100);
 	CHECK(out.start_survey);
@@ -1008,13 +1009,13 @@ static void test_pairing_ignores_the_keyboard_connecting(void)
 
 static void test_another_keyboard_does_not_keep_a_pairing_alive(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(home);
 	deliver(&request, 0, 10);
 	survey(surveyed, 20);
 	for (uint32_t t = 60; t < 1020; t += 40) {
-		message(NUPHY_KEEPALIVE, 1, t);
+		message(NUPHY_MSG_KEEPALIVE, 1, t);
 	}
 	tick(1020);
 	CHECK(out.pairing_expired);
@@ -1038,7 +1039,7 @@ static void test_stored_channels_holding_the_rare_pairing_channels_stay_paired(v
 
 static void test_a_never_paired_dongle_closes_pairing_after_30_s(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(NULL);
 	tick(DIAG_PAIR_WINDOW_MS);
@@ -1049,7 +1050,7 @@ static void test_a_never_paired_dongle_closes_pairing_after_30_s(void)
 
 static void test_the_window_reads_pairing_while_a_keyboard_pairs(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init(NULL);
 	CHECK_EQ(link_window(&l, 0), DIAG_WINDOW_CLOSED);
@@ -1062,15 +1063,15 @@ static void test_the_window_reads_pairing_while_a_keyboard_pairs(void)
 
 static void test_a_confirmed_pairing_closes_pairing(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init_open(NULL);
 	deliver(&request, 0, 10);
 	survey(surveyed, 1600);
 	deliver(&confirm, 0, 1640);
 	CHECK_EQ(link_window(&l, 1650), DIAG_WINDOW_PAIRING);
-	message(NUPHY_KEEPALIVE, 1, 1680);
+	message(NUPHY_MSG_KEEPALIVE, 1, 1680);
 	CHECK_EQ(link_window(&l, 1690), DIAG_WINDOW_CLOSED);
 	tick(2680);
 	deliver(&request, 0, 2700);
@@ -1080,7 +1081,7 @@ static void test_a_confirmed_pairing_closes_pairing(void)
 
 static void test_a_failed_survey_closes_pairing(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(NULL);
 	deliver(&request, 0, 10);
@@ -1099,8 +1100,8 @@ static void test_a_pairing_the_keyboard_stops_answering_closes_pairing(void)
 
 static void test_a_confirmed_pairing_is_not_reported_as_running_out(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
-	struct nuphy_msg confirm = pairing(NUPHY_PAIR_CONFIRM, dongle_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
 
 	init(home);
 	deliver(&request, 0, 10);
@@ -1108,7 +1109,7 @@ static void test_a_confirmed_pairing_is_not_reported_as_running_out(void)
 	deliver(&confirm, 0, 1640);
 	tick(1650);
 	CHECK(!out.window_closed);
-	message(NUPHY_KEEPALIVE, 1, 1680);
+	message(NUPHY_MSG_KEEPALIVE, 1, 1680);
 	tick(1690);
 	CHECK(!out.window_closed);
 	tick(40000);
@@ -1121,7 +1122,7 @@ static void test_the_led_shows_pairing_while_it_is_open(void)
 	CHECK_EQ(led(), IND_IDLE);
 	open_pairing(0);
 	CHECK_EQ(led(), IND_PAIRING);
-	message(NUPHY_KEEPALIVE, 1, 10);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
 	CHECK_EQ(led(), IND_PAIRING);
 }
 
@@ -1138,7 +1139,7 @@ static void test_pairing_running_out_is_reported_once(void)
 
 static void test_pairing_running_out_mid_attempt_is_reported_when_the_attempt_ends(void)
 {
-	struct nuphy_msg request = pairing(NUPHY_PAIR_REQUEST, previous_id);
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init_open(home);
 	deliver(&request, 0, 29000);

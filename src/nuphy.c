@@ -39,14 +39,22 @@ static uint16_t le16(const uint8_t *p)
 	return (uint16_t)(p[0] | (p[1] << 8));
 }
 
+static struct nuphy_ids ids(const uint8_t *buf)
+{
+	struct nuphy_ids out;
+
+	memcpy(out.keyboard, &buf[2], NUPHY_ID_LEN);
+	memcpy(out.dongle, &buf[6], NUPHY_ID_LEN);
+	return out;
+}
+
 struct nuphy_msg nuphy_parse(const uint8_t *buf, size_t len)
 {
-	struct nuphy_msg m = {.kind = NUPHY_INVALID};
+	struct nuphy_msg m = {.tag = NUPHY_MSG_INVALID};
 
 	if (len == FRAME_SHORT) {
 		if (buf[1] == TYPE_KEEPALIVE && buf[2] == MARKER && sum8(buf, 3) == buf[3]) {
-			m.kind = NUPHY_KEEPALIVE;
-			m.seq = buf[0];
+			m.tag = NUPHY_MSG_KEEPALIVE;
 		}
 		return m;
 	}
@@ -55,19 +63,18 @@ struct nuphy_msg nuphy_parse(const uint8_t *buf, size_t len)
 		return m;
 	}
 
-	m.seq = buf[0];
 	switch (buf[1]) {
 	case TYPE_KEYBOARD:
-		m.kind = NUPHY_KEYBOARD;
+		m.tag = NUPHY_MSG_KEYBOARD;
 		memcpy(m.keyboard, &buf[2], NUPHY_KEYBOARD_LEN);
 		break;
 	case TYPE_NKRO:
-		m.kind = NUPHY_NKRO;
+		m.tag = NUPHY_MSG_NKRO;
 		m.nkro.modifiers = buf[2];
 		memcpy(m.nkro.keys, &buf[3], NUPHY_NKRO_LEN);
 		break;
 	case TYPE_MOUSE:
-		m.kind = NUPHY_MOUSE;
+		m.tag = NUPHY_MSG_MOUSE;
 		m.mouse = (struct report_mouse){
 			.buttons = buf[2],
 			.x = (int8_t)buf[3],
@@ -77,25 +84,30 @@ struct nuphy_msg nuphy_parse(const uint8_t *buf, size_t len)
 		};
 		break;
 	case TYPE_CONSUMER:
+		m.tag = NUPHY_MSG_CONSUMER;
+		m.consumer = le16(&buf[2]);
+		break;
 	case TYPE_SYSTEM:
-		m.kind = buf[1] == TYPE_CONSUMER ? NUPHY_CONSUMER : NUPHY_SYSTEM;
-		m.usage = le16(&buf[2]);
+		m.tag = NUPHY_MSG_SYSTEM;
+		m.system = le16(&buf[2]);
 		break;
 	case TYPE_PAIR_REQUEST:
+		m.tag = NUPHY_MSG_PAIR_REQUEST;
+		m.pair_request = ids(buf);
+		break;
 	case TYPE_PAIR_CONFIRM:
-		m.kind = buf[1] == TYPE_PAIR_REQUEST ? NUPHY_PAIR_REQUEST : NUPHY_PAIR_CONFIRM;
-		memcpy(m.ids.keyboard, &buf[2], NUPHY_ID_LEN);
-		memcpy(m.ids.dongle, &buf[6], NUPHY_ID_LEN);
+		m.tag = NUPHY_MSG_PAIR_CONFIRM;
+		m.pair_confirm = ids(buf);
 		break;
 	case TYPE_HELLO:
-		m.kind = NUPHY_HELLO;
+		m.tag = NUPHY_MSG_HELLO;
 		break;
 	case TYPE_NAME:
-		m.kind = NUPHY_NAME;
-		memcpy(m.name_chunk, &buf[2], NUPHY_NAME_CHUNK);
+		m.tag = NUPHY_MSG_NAME;
+		memcpy(m.name, &buf[2], NUPHY_NAME_CHUNK);
 		break;
 	default:
-		m.kind = NUPHY_IGNORED;
+		m.tag = NUPHY_MSG_IGNORED;
 		break;
 	}
 	return m;
@@ -116,23 +128,23 @@ static void held_keys(const struct nuphy_keys *k, struct report *out)
 
 bool nuphy_report(struct nuphy_keys *k, const struct nuphy_msg *m, struct report *out)
 {
-	switch (m->kind) {
-	case NUPHY_KEYBOARD:
+	switch (m->tag) {
+	case NUPHY_MSG_KEYBOARD:
 		memcpy(k->boot, m->keyboard, sizeof(k->boot));
 		held_keys(k, out);
 		return true;
-	case NUPHY_NKRO:
+	case NUPHY_MSG_NKRO:
 		k->nkro = m->nkro;
 		held_keys(k, out);
 		return true;
-	case NUPHY_MOUSE:
+	case NUPHY_MSG_MOUSE:
 		*out = (struct report){.tag = REPORT_MOUSE, .mouse = m->mouse};
 		return true;
-	case NUPHY_CONSUMER:
-		*out = (struct report){.tag = REPORT_CONSUMER, .consumer = m->usage};
+	case NUPHY_MSG_CONSUMER:
+		*out = (struct report){.tag = REPORT_CONSUMER, .consumer = m->consumer};
 		return true;
-	case NUPHY_SYSTEM:
-		*out = (struct report){.tag = REPORT_SYSTEM, .system = m->usage};
+	case NUPHY_MSG_SYSTEM:
+		*out = (struct report){.tag = REPORT_SYSTEM, .system = m->system};
 		return true;
 	default:
 		return false;
