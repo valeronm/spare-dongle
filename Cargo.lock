@@ -370,6 +370,7 @@ dependencies = [
  "diagwire",
  "hidkeys",
  "hidmap",
+ "nuphy",
  "report",
 ]
 
@@ -748,6 +749,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "nuphy"
+version = "0.0.0"
+dependencies = [
+ "report",
 ]
 
 [[package]]

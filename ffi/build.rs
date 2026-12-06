@@ -6,6 +6,7 @@ fn main() {
     let report = dir.join("../report/src/lib.rs");
     let hidmap = dir.join("../hidmap/src/lib.rs");
     let hidkeys = dir.join("../hidkeys/src/lib.rs");
+    let nuphy = dir.join("../nuphy/src/lib.rs");
     let config = cbindgen::Config::from_file(dir.join("cbindgen.toml")).unwrap();
     // The C build names the header's path, since it cannot find OUT_DIR.
     let header = PathBuf::from(
@@ -19,6 +20,7 @@ fn main() {
         .with_src(&report)
         .with_src(&hidmap)
         .with_src(&hidkeys)
+        .with_src(&nuphy)
         .generate()
         .unwrap()
         .write_to_file(&header);
@@ -28,5 +30,6 @@ fn main() {
     println!("cargo::rerun-if-changed=../report/src/lib.rs");
     println!("cargo::rerun-if-changed=../hidmap/src/lib.rs");
     println!("cargo::rerun-if-changed=../hidkeys/src/lib.rs");
+    println!("cargo::rerun-if-changed=../nuphy/src/lib.rs");
     println!("cargo::rerun-if-env-changed=DIAGWIRE_HEADER");
 }

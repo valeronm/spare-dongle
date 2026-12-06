@@ -14,6 +14,7 @@ test = false
 diagwire = { path = "../wire" }
 hidkeys = { path = "../hidkeys" }
 hidmap = { path = "../hidmap" }
+nuphy = { path = "../nuphy" }
 report = { path = "../report" }
 
 [build-dependencies]

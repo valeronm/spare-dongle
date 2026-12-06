@@ -10,9 +10,9 @@
   `src/survey.*`, `src/chanmove.h` and `src/device.h` include only the C standard library, each
   other and the header `ffi` generates.
   Their tests build them with the host compiler, where no Zephyr, nrfx or ESB header exists.
-- The `hidmap` and `hidkeys` crates read the report map and the input reports of any device that
-  connects, and a panic restarts the board, so they answer every input with a result; their Clippy
-  lints refuse slice indexing and unchecked arithmetic.
+- The `hidmap`, `hidkeys` and `nuphy` crates read the report map, the input reports and the radio
+  frames of any device in range, and a panic restarts the board, so they answer every input with a
+  result; their Clippy lints refuse slice indexing and unchecked arithmetic.
 - Radio, USB, flash and the clock reach those modules only through `src/core.c`,
   `src/nuphy_main.c`, `src/unifying_main.c`, `src/bluetooth_main.c`, `src/main.c`, `src/diag.c`
   and `src/store.c`.
@@ -38,11 +38,12 @@
   encoding against them, so a frame change starts in a fixture.
 - A wire change bumps `VERSION` in `wire/src/lib.rs` once per release, and the version byte in
   `status.hex` holds it.
-- C sets the tag of a `struct diag_detail` or a `struct report` only to a generated
-  `DIAG_DETAIL_*` or `REPORT_*` value: Rust reads any other tag as undefined behavior, and no check
-  stands between them.
-- `ffi`'s library exports only `diag_*`, `hidmap_*`, `hidkeys_*` and `report_*` symbols; the
-  firmware build localizes everything else, so an export under another name fails to link.
+- C sets the tag of a `struct diag_detail`, a `struct report` or a `struct nuphy_msg` only to a
+  generated `DIAG_DETAIL_*`, `REPORT_*` or `NUPHY_MSG_*` value: Rust reads any other tag as
+  undefined behavior, and no check stands between them.
+- `ffi`'s library exports only `diag_*`, `hidmap_*`, `hidkeys_*`, `report_*` and `nuphy_*`
+  symbols; the firmware build localizes everything else, so an export under another name fails to
+  link.
 
 ## Protocol docs
 

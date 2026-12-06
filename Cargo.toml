@@ -1,6 +1,6 @@
 [workspace]
-members = ["tool", "wire", "report", "hidmap", "hidkeys", "ffi"]
-default-members = ["tool", "wire", "report", "hidmap", "hidkeys"]
+members = ["tool", "wire", "report", "hidmap", "hidkeys", "nuphy", "ffi"]
+default-members = ["tool", "wire", "report", "hidmap", "hidkeys", "nuphy"]
 resolver = "3"
 
 # The crates that read what a connected device sends opt in: a panic restarts the dongle, so every

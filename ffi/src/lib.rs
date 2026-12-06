@@ -1,12 +1,13 @@
-//! The C interface to the diagnostic protocol and the Bluetooth report translators: each
-//! diagnostic `out` buffer comes with its capacity, and a reply that would not fit stops the
-//! firmware rather than writing past it.
+//! The C interface to the diagnostic protocol, the Bluetooth report translators and the NuPhy
+//! frames: each diagnostic `out` buffer comes with its capacity, and a reply that would not fit
+//! stops the firmware rather than writing past it.
 
 #![no_std]
 
 use core::slice;
 
 use hidkeys::{HIDKEYS_REPORTS_MAX, Hidkeys};
+use nuphy::{NUPHY_FRAME_MAX, NUPHY_ID_LEN, NuphyMsg};
 use report::Report;
 
 use diagwire::{
@@ -340,6 +341,73 @@ pub unsafe extern "C" fn hidkeys_pointer(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn report_usage_declared(r: *const Report) -> bool {
     unsafe { &*r }.usage_declared()
+}
+
+/// # Safety
+/// `buf` is valid for `len` bytes, or `len` is 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuphy_parse(buf: *const u8, len: usize) -> NuphyMsg {
+    nuphy::parse(unsafe { items(buf, len) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nuphy_next_seq(seq: u8) -> u8 {
+    nuphy::next_seq(seq)
+}
+
+/// # Safety
+/// `ptr` is valid for `N` bytes.
+unsafe fn array<'a, const N: usize>(ptr: *const u8) -> &'a [u8; N] {
+    unsafe { &*ptr.cast() }
+}
+
+/// # Safety
+/// `out` is valid for writes of `NUPHY_FRAME_MAX` bytes.
+unsafe fn frame<'a>(out: *mut u8) -> &'a mut [u8; NUPHY_FRAME_MAX] {
+    unsafe { &mut *out.cast() }
+}
+
+/// Each builder writes one ACK-payload frame to `out` and returns its length.
+///
+/// # Safety
+/// `out` is valid for writes of `NUPHY_FRAME_MAX` bytes, each ID for `NUPHY_ID_LEN` bytes and
+/// `channels` for 3.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuphy_pair_reply(
+    out: *mut u8,
+    seq: u8,
+    dongle_id: *const u8,
+    keyboard_id: *const u8,
+    channels: *const u8,
+) -> usize {
+    unsafe {
+        nuphy::pair_reply(
+            frame(out),
+            seq,
+            array::<NUPHY_ID_LEN>(dongle_id),
+            array::<NUPHY_ID_LEN>(keyboard_id),
+            array::<3>(channels),
+        )
+    }
+}
+
+/// # Safety
+/// `out` is valid for writes of `NUPHY_FRAME_MAX` bytes and `dongle_id` for `NUPHY_ID_LEN` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuphy_status(
+    out: *mut u8,
+    seq: u8,
+    dongle_id: *const u8,
+    host_leds: u8,
+) -> usize {
+    unsafe { nuphy::status(frame(out), seq, array::<NUPHY_ID_LEN>(dongle_id), host_leds) }
+}
+
+/// # Safety
+/// `out` is valid for writes of `NUPHY_FRAME_MAX` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuphy_suspend(out: *mut u8, seq: u8) -> usize {
+    nuphy::suspend(unsafe { frame(out) }, seq)
 }
 
 unsafe extern "C" {
