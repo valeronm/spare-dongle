@@ -99,6 +99,7 @@ include = [
 "NuphyMsg" = "nuphy_msg"
 "NuphyNkro" = "nuphy_nkro"
 "NuphyIds" = "nuphy_ids"
+"NuphyName" = "nuphy_name"
 
 [enum]
 rename_variants = "ScreamingSnakeCase"

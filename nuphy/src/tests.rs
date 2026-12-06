@@ -179,3 +179,79 @@ fn the_sequence_never_lands_on_zero() {
     }
     assert_eq!(next_seq(0xfe), 0xff);
 }
+
+fn chunks(descriptor: &[u8]) -> Vec<[u8; NUPHY_NAME_CHUNK]> {
+    descriptor
+        .chunks(NUPHY_NAME_CHUNK)
+        .map(|c| {
+            let mut chunk = [0; NUPHY_NAME_CHUNK];
+            chunk[..c.len()].copy_from_slice(c);
+            chunk
+        })
+        .collect()
+}
+
+fn descriptor(text: &[u8]) -> Vec<u8> {
+    let mut d = Vec::from([(NAME_HEADER + 2 * text.len()) as u8, DESCRIPTOR_STRING]);
+    for &c in text {
+        d.extend([c, 0]);
+    }
+    d
+}
+
+#[test]
+fn a_whole_descriptor_gives_its_text_less_the_dongle_suffix() {
+    let mut rng = Rng(0x5eed_00f1_a2e5_0006);
+
+    for _ in 0..100_000 {
+        let len = rng.next() as usize % (NUPHY_NAME_MAX + 1);
+        let mut text: Vec<u8> = (0..len).map(|_| 0x20 + rng.byte() % 0x5f).collect();
+        if len >= DONGLE_SUFFIX.len() && rng.next().is_multiple_of(2) {
+            text[len - DONGLE_SUFFIX.len()..].copy_from_slice(DONGLE_SUFFIX);
+        }
+        let mut want = [0; NUPHY_NAME_MAX];
+        let kept = text.strip_suffix(DONGLE_SUFFIX).unwrap_or(&text);
+        want[..kept.len()].copy_from_slice(kept);
+
+        let mut n = NuphyName::default();
+        let all = chunks(&descriptor(&text));
+        for (i, c) in all.iter().enumerate() {
+            let changed = n.add(c);
+            assert_eq!(changed, i == all.len() - 1 && want != [0; NUPHY_NAME_MAX]);
+        }
+        assert_eq!(n.name, want, "{text:?}");
+    }
+}
+
+#[test]
+fn any_chunks_leave_a_printable_name_and_report_only_a_change() {
+    let mut rng = Rng(0x5eed_00f1_a2e5_0007);
+
+    for _ in 0..10_000 {
+        let mut n = NuphyName::default();
+        for _ in 0..20 {
+            let mut chunk: [u8; NUPHY_NAME_CHUNK] = core::array::from_fn(|_| rng.byte());
+            if rng.next().is_multiple_of(2) {
+                chunk.iter_mut().skip(1).step_by(2).for_each(|hi| *hi = 0);
+            }
+            if rng.next().is_multiple_of(2) {
+                chunk[0] = (rng.byte() % 64) & !1;
+                chunk[1] = DESCRIPTOR_STRING;
+            }
+            let before = n.name;
+            let changed = n.add(&chunk);
+            assert_eq!(changed, n.name != before);
+            assert!(n.name.iter().all(|&c| c == 0 || (0x20..=0x7e).contains(&c)));
+        }
+    }
+}
+
+#[test]
+fn a_chunk_of_odd_length_starts_no_name() {
+    let mut chunk = chunks(&descriptor(b"Air"))[0];
+    chunk[0] += 1;
+    let mut n = NuphyName::default();
+
+    assert!(!n.add(&chunk));
+    assert_eq!(n.name, [0; NUPHY_NAME_MAX]);
+}

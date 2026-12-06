@@ -9,6 +9,14 @@ pub const NUPHY_KEYBOARD_LEN: usize = 8;
 pub const NUPHY_NKRO_LEN: usize = 14;
 pub const NUPHY_FRAME_MAX: usize = 16;
 pub const NUPHY_NAME_CHUNK: usize = 20;
+pub const NUPHY_NAME_MAX: usize = 24;
+/// Spelled out because cbindgen drops a constant that calls a method.
+pub const NUPHY_NAME_BLOCK_LEN: usize = 60;
+/// A USB string descriptor is a header, then UTF-16.
+const NAME_HEADER: usize = 2;
+const NAME_BLOCK_MAX: usize = NAME_HEADER + 2 * NUPHY_NAME_MAX;
+const _: () =
+    assert!(NUPHY_NAME_BLOCK_LEN == NAME_BLOCK_MAX.div_ceil(NUPHY_NAME_CHUNK) * NUPHY_NAME_CHUNK);
 
 const FRAME_LONG: usize = 24;
 const FRAME_SHORT: usize = 8;
@@ -27,6 +35,10 @@ const TYPE_CONSUMER: u8 = 0x63;
 const TYPE_SYSTEM: u8 = 0x64;
 const TYPE_PAIR_REQUEST: u8 = 0x80;
 const TYPE_PAIR_CONFIRM: u8 = 0x81;
+
+const DESCRIPTOR_STRING: u8 = 3;
+/// The keyboard sends the name its dongle shows on USB.
+const DONGLE_SUFFIX: &[u8; 7] = b" Dongle";
 
 /// Keys past the six in the keyboard's 0x61 report, usages 0x00-0x6f.
 #[repr(C)]
@@ -189,6 +201,86 @@ pub fn status(
 
 pub fn suspend(out: &mut [u8; NUPHY_FRAME_MAX], seq: u8) -> usize {
     frame(out, seq, TYPE_SUSPEND, [0; 4])
+}
+
+/// The keyboard sends its name as a USB string descriptor cut into chunks that carry no position.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NuphyName {
+    /// ASCII padded with zeros; zeros until a whole descriptor has arrived.
+    pub name: [u8; NUPHY_NAME_MAX],
+    block: [u8; NUPHY_NAME_BLOCK_LEN],
+    held: usize,
+}
+
+impl Default for NuphyName {
+    fn default() -> Self {
+        Self {
+            name: [0; NUPHY_NAME_MAX],
+            block: [0; NUPHY_NAME_BLOCK_LEN],
+            held: 0,
+        }
+    }
+}
+
+impl NuphyName {
+    /// True when a whole name arrived that differs from the one held.
+    pub fn add(&mut self, chunk: &[u8; NUPHY_NAME_CHUNK]) -> bool {
+        if starts_descriptor(chunk) {
+            self.held = 0;
+        } else if self.held == 0 {
+            return false;
+        }
+        let Some(slot) = self
+            .block
+            .get_mut(self.held..)
+            .and_then(|b| b.first_chunk_mut())
+        else {
+            self.held = 0;
+            return false;
+        };
+        *slot = *chunk;
+        let held = self.held.saturating_add(NUPHY_NAME_CHUNK);
+        let [len, ..] = self.block;
+        let len = usize::from(len);
+        if held < len {
+            self.held = held;
+            return false;
+        }
+        self.held = 0;
+        let name = decode(self.block.get(NAME_HEADER..len).unwrap_or_default());
+        if name == self.name {
+            return false;
+        }
+        self.name = name;
+        true
+    }
+}
+
+fn starts_descriptor(chunk: &[u8; NUPHY_NAME_CHUNK]) -> bool {
+    let [len, kind, ..] = *chunk;
+    kind == DESCRIPTOR_STRING
+        && (NAME_HEADER..=NAME_BLOCK_MAX).contains(&usize::from(len))
+        && len.is_multiple_of(2)
+}
+
+fn decode(utf16: &[u8]) -> [u8; NUPHY_NAME_MAX] {
+    let mut name = [0; NUPHY_NAME_MAX];
+    let units = utf16.as_chunks::<2>().0;
+    for (out, &unit) in name.iter_mut().zip(units) {
+        *out = u8::try_from(u16::from_le_bytes(unit))
+            .ok()
+            .filter(|c| (0x20..=0x7e).contains(c))
+            .unwrap_or(b'?');
+    }
+    let written = units.len().min(NUPHY_NAME_MAX);
+    let filled = name.get_mut(..written).unwrap_or_default();
+    if let Some((_, tail)) = filled.split_last_chunk_mut()
+        && tail == DONGLE_SUFFIX
+    {
+        tail.fill(0);
+    }
+    name
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 use core::slice;
 
 use hidkeys::{HIDKEYS_REPORTS_MAX, Hidkeys};
-use nuphy::{NUPHY_FRAME_MAX, NUPHY_ID_LEN, NuphyMsg};
+use nuphy::{NUPHY_FRAME_MAX, NUPHY_ID_LEN, NUPHY_NAME_CHUNK, NuphyMsg, NuphyName};
 use report::Report;
 
 use diagwire::{
@@ -408,6 +408,15 @@ pub unsafe extern "C" fn nuphy_status(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nuphy_suspend(out: *mut u8, seq: u8) -> usize {
     nuphy::suspend(unsafe { frame(out) }, seq)
+}
+
+/// True when a whole name arrived that differs from the one held, as `NuphyName::add` returns.
+///
+/// # Safety
+/// `n` is valid and `chunk` is valid for `NUPHY_NAME_CHUNK` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuphy_name_add(n: *mut NuphyName, chunk: *const u8) -> bool {
+    unsafe { (*n).add(array::<NUPHY_NAME_CHUNK>(chunk)) }
 }
 
 unsafe extern "C" {
