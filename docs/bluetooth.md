@@ -171,7 +171,7 @@ What the code does not show:
   auto-connect over the controller's Filter Accept List all the time (60 ms of every 60), so the
   controller answers a matching advert without a scan-to-connect handoff; while pairing is open it
   scans actively for 30 ms of every 60. A scan of 11.25 ms every 1.28 s took tens of seconds to hear
-  the Air75 V2, which advertises about every 650 ms; continuous passive scanning cost a moving mouse
+  the Air75 V2, which advertises about every 650 ms; the continuous auto-connect cost a moving mouse
   no reports it could measure.
 - The MX Keys reconnects to its bonded host with a short burst of directed adverts only, which
   Zephyr's host drops during a scan unless the central scans under its identity address. The Air75

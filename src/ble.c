@@ -804,6 +804,8 @@ static K_WORK_DEFINE(forget_work, forget_due);
 
 int ble_forget(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], uint8_t tag)
 {
+	int err;
+
 	k_sched_lock();
 	for (int i = 0; i < FORGETS_MAX; i++) {
 		if (!forgets[i].due) {
@@ -813,7 +815,10 @@ int ble_forget(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], uint8_t tag)
 			memcpy(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN);
 			k_sched_unlock();
 			/* bt_unpair edits the resolving list, which cannot change while initiating. */
-			ble_auto_connect(NULL, 0);
+			err = ble_auto_connect(NULL, 0);
+			if (err) {
+				printk("bluetooth reconnect not stopped for forget: %d\n", err);
+			}
 			store_run(&forget_work);
 			return 0;
 		}

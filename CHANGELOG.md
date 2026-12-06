@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- A paired Bluetooth device that wakes up connects without the few-second delay it sometimes had.
+
 ## [0.9.0] - 2026-12-02
 
 - A noise map no longer pauses typing or releases held keys, and neither does a NuPhy keyboard

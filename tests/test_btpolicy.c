@@ -391,7 +391,7 @@ static void a_slot_being_dropped_wants_nothing_until_it_is_idle(void)
 	CHECK_EQ(c.slot, 1);
 }
 
-static void every_slot_ready_scans_only_while_the_window_is_open(void)
+static void every_slot_ready_reconnects_none_and_scans_only_while_pairing(void)
 {
 	btpolicy_init(&policy);
 	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
@@ -406,7 +406,7 @@ static void every_slot_ready_scans_only_while_the_window_is_open(void)
 	CHECK(btpolicy_scan(&policy, true));
 }
 
-static void the_scan_stops_once_every_stored_device_holds_a_link(void)
+static void reconnecting_stops_once_every_stored_device_holds_a_link(void)
 {
 	struct btlist list = {0};
 	struct btpolicy_target out[BTPOLICY_STORED_MAX];
@@ -425,14 +425,13 @@ static void the_scan_stops_once_every_stored_device_holds_a_link(void)
 	CHECK_EQ(out[0].slot, 1);
 	fill(&mouse, 1);
 	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 0, out), 0);
-	CHECK(btpolicy_scan(&policy, true));
 	btpolicy_disconnected(&policy, 1, 500, false);
 	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 500, out), 1);
 	CHECK_MEM(out[0].addr, mouse.addr, BTPOLICY_ADDR_LEN);
 	CHECK_EQ(out[0].slot, 1);
 }
 
-static void a_stored_device_of_no_kind_keeps_no_scan_on(void)
+static void a_stored_device_of_no_kind_is_not_reconnected(void)
 {
 	struct btlist list = {0};
 	struct btpolicy_target out[BTPOLICY_STORED_MAX];
@@ -914,7 +913,7 @@ static void input_from_a_slot_not_ready_is_standby(void)
 	CHECK_EQ(btpolicy_input(&policy, 0, true).input, BTPOLICY_INPUT_STANDBY);
 }
 
-static void reconnect_targets_respect_retry_wait_window_and_dropping(void)
+static void reconnects_wait_out_a_retry_and_stop_while_pairing_or_dropping(void)
 {
 	struct btlist list = {0};
 	struct btpolicy_target out[BTPOLICY_STORED_MAX];
@@ -947,7 +946,7 @@ static void reconnect_targets_respect_retry_wait_window_and_dropping(void)
 	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 1000 + BTPOLICY_RETRY_MS, out), 0);
 }
 
-static void reconnected_tracks_quick_retries_and_ready_state(void)
+static void an_auto_connected_device_gets_quick_retries_and_becomes_ready(void)
 {
 	struct btlist list = {0};
 	struct btpolicy_target out[BTPOLICY_STORED_MAX];
@@ -996,9 +995,9 @@ int main(void)
 	RUN(a_mouse_connects_beside_a_ready_keyboard);
 	RUN(one_device_is_set_up_at_a_time);
 	RUN(a_slot_being_dropped_wants_nothing_until_it_is_idle);
-	RUN(every_slot_ready_scans_only_while_the_window_is_open);
-	RUN(the_scan_stops_once_every_stored_device_holds_a_link);
-	RUN(a_stored_device_of_no_kind_keeps_no_scan_on);
+	RUN(every_slot_ready_reconnects_none_and_scans_only_while_pairing);
+	RUN(reconnecting_stops_once_every_stored_device_holds_a_link);
+	RUN(a_stored_device_of_no_kind_is_not_reconnected);
 	RUN(a_failed_keyboard_leaves_the_mouse_slot_free_to_connect);
 	RUN(a_pairing_window_scans_actively_for_scan_responses);
 	RUN(a_device_reconnects_into_the_slot_it_last_held);
@@ -1027,7 +1026,7 @@ int main(void)
 	RUN(the_slot_idle_longest_is_found_whatever_the_uptime);
 	RUN(a_slot_that_failed_long_ago_is_free_again);
 	RUN(input_from_a_slot_not_ready_is_standby);
-	RUN(reconnect_targets_respect_retry_wait_window_and_dropping);
-	RUN(reconnected_tracks_quick_retries_and_ready_state);
+	RUN(reconnects_wait_out_a_retry_and_stop_while_pairing_or_dropping);
+	RUN(an_auto_connected_device_gets_quick_retries_and_becomes_ready);
 	return TEST_EXIT();
 }
