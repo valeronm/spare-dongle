@@ -7,9 +7,9 @@ static struct report held;
 static void hold_bit(uint8_t usage, bool down)
 {
 	if (down) {
-		held.keys[usage / 8] |= 1u << (usage % 8);
+		held.keyboard[usage / 8] |= 1u << (usage % 8);
 	} else {
-		held.keys[usage / 8] &= ~(1u << (usage % 8));
+		held.keyboard[usage / 8] &= ~(1u << (usage % 8));
 	}
 }
 
@@ -31,7 +31,7 @@ static unsigned release(uint8_t usage)
 
 static unsigned send_key(uint8_t code)
 {
-	held = (struct report){.kind = REPORT_KEYBOARD};
+	held = (struct report){.tag = REPORT_KEYBOARD};
 	if (code == 0) {
 		return reports_update(&r, &held, REPORT_UNSTAMPED);
 	}
@@ -51,7 +51,7 @@ static void drain(void)
 
 static void before(void)
 {
-	held = (struct report){.kind = REPORT_KEYBOARD};
+	held = (struct report){.tag = REPORT_KEYBOARD};
 	reports_init(&r);
 	reports_set_live(&r, true);
 	drain();
@@ -87,7 +87,7 @@ static void test_quick_tap_keeps_press_and_release_in_order(void)
 
 static void test_media_report_carries_its_usage(void)
 {
-	struct report consumer = {.kind = REPORT_CONSUMER, .usage = 0x00e9};
+	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
 	struct report_entry out;
 
 	before();
@@ -97,10 +97,16 @@ static void test_media_report_carries_its_usage(void)
 	CHECK_EQ(out.report.usage, 0x00e9);
 }
 
+static struct report usage_report(report_Tag kind, uint16_t usage)
+{
+	return kind == REPORT_CONSUMER ? (struct report){.tag = kind, .consumer = usage}
+				       : (struct report){.tag = kind, .system = usage};
+}
+
 static void test_a_usage_outside_the_descriptor_is_sent_as_released(void)
 {
 	static const struct {
-		enum report_kind kind;
+		report_Tag kind;
 		uint16_t declared, outside;
 	} cases[] = {
 		{REPORT_CONSUMER, REPORT_CONSUMER_MAX, REPORT_CONSUMER_MAX + 1},
@@ -110,8 +116,8 @@ static void test_a_usage_outside_the_descriptor_is_sent_as_released(void)
 	struct report_entry out;
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		struct report declared = {.kind = cases[i].kind, .usage = cases[i].declared};
-		struct report outside = {.kind = cases[i].kind, .usage = cases[i].outside};
+		struct report declared = usage_report(cases[i].kind, cases[i].declared);
+		struct report outside = usage_report(cases[i].kind, cases[i].outside);
 
 		before();
 		CHECK(!reports_update(&r, &outside, REPORT_UNSTAMPED));
@@ -128,9 +134,9 @@ static void test_a_usage_outside_the_descriptor_is_sent_as_released(void)
 
 static void test_a_usage_outside_the_descriptor_gives_way_to_the_other_source(void)
 {
-	CHECK_EQ(reports_consumer(REPORT_CONSUMER_MAX + 1, 0x006f).usage, 0x006f);
-	CHECK_EQ(reports_consumer(REPORT_CONSUMER_MAX, 0x006f).usage, REPORT_CONSUMER_MAX);
-	CHECK_EQ(reports_consumer(0, 0x006f).usage, 0x006f);
+	CHECK_EQ(reports_consumer(REPORT_CONSUMER_MAX + 1, 0x006f).consumer, 0x006f);
+	CHECK_EQ(reports_consumer(REPORT_CONSUMER_MAX, 0x006f).consumer, REPORT_CONSUMER_MAX);
+	CHECK_EQ(reports_consumer(0, 0x006f).consumer, 0x006f);
 }
 
 static void test_while_not_live_only_the_current_state_survives(void)
@@ -169,8 +175,8 @@ static void test_release_all_lets_go_of_a_held_key(void)
 
 static void test_release_all_lets_go_of_held_media_and_system_keys(void)
 {
-	struct report consumer = {.kind = REPORT_CONSUMER, .usage = 0x00e9};
-	struct report system = {.kind = REPORT_SYSTEM, .usage = 0x0081};
+	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
+	struct report system = {.tag = REPORT_SYSTEM, .system = 0x0081};
 	struct report_entry out;
 
 	before();
@@ -204,7 +210,7 @@ static void test_overflow_merges_the_oldest_change(void)
 
 static void test_consumer_report_does_not_hold_up_the_keyboard(void)
 {
-	struct report consumer = {.kind = REPORT_CONSUMER, .usage = 0x00e9};
+	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
 	struct report_entry out;
 
 	before();
@@ -220,8 +226,8 @@ static void test_consumer_report_does_not_hold_up_the_keyboard(void)
 
 static void test_going_live_queues_each_kind_on_its_interface(void)
 {
-	struct report consumer = {.kind = REPORT_CONSUMER, .usage = 0x00e9};
-	struct report system = {.kind = REPORT_SYSTEM, .usage = 0x0081};
+	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
+	struct report system = {.tag = REPORT_SYSTEM, .system = 0x0081};
 	struct report_entry out;
 
 	before();
@@ -253,7 +259,7 @@ static void test_a_key_modifier_or_media_usage_counts_as_held(void)
 {
 	static const uint8_t no_keys[REPORT_KEY_SLOTS];
 	struct report shift = reports_held_keys(0x02, no_keys);
-	struct report volume = {.kind = REPORT_CONSUMER, .usage = 0xe9};
+	struct report volume = {.tag = REPORT_CONSUMER, .consumer = 0xe9};
 
 	before();
 	CHECK(!reports_any_held(&r));
@@ -272,7 +278,7 @@ static void test_a_key_modifier_or_media_usage_counts_as_held(void)
 
 static struct report mouse_report(uint16_t buttons, int16_t x, int16_t y)
 {
-	return (struct report){.kind = REPORT_MOUSE, .mouse = {.buttons = buttons, .x = x, .y = y}};
+	return (struct report){.tag = REPORT_MOUSE, .mouse = {.buttons = buttons, .x = x, .y = y}};
 }
 
 static bool move(uint16_t buttons, int16_t x, int16_t y)
@@ -347,7 +353,7 @@ static void test_a_click_is_never_merged_away(void)
 
 static void test_merged_motion_saturates(void)
 {
-	struct report next = {.kind = REPORT_MOUSE, .mouse = {.x = 30000, .wheel = 100}};
+	struct report next = {.tag = REPORT_MOUSE, .mouse = {.x = 30000, .wheel = 100}};
 	struct report_entry out;
 
 	before();
@@ -388,8 +394,8 @@ static void test_release_all_lets_go_of_a_held_mouse_button(void)
 
 static void test_releasing_a_keyboard_keeps_a_mouse_button_held(void)
 {
-	struct report consumer = {.kind = REPORT_CONSUMER, .usage = 0x00e9};
-	struct report system = {.kind = REPORT_SYSTEM, .usage = 0x0081};
+	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
+	struct report system = {.tag = REPORT_SYSTEM, .system = 0x0081};
 	struct report_entry out;
 
 	before();
@@ -415,7 +421,7 @@ static void test_releasing_a_keyboard_keeps_a_mouse_button_held(void)
 
 static void test_releasing_a_mouse_keeps_a_key_held(void)
 {
-	struct report consumer = {.kind = REPORT_CONSUMER, .usage = 0x00e9};
+	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
 	struct report_entry out;
 
 	before();
@@ -433,7 +439,7 @@ static void test_releasing_a_mouse_keeps_a_key_held(void)
 
 static void test_releasing_a_mouse_lets_go_of_the_consumer_usage_it_holds(void)
 {
-	struct report consumer = {.kind = REPORT_CONSUMER, .usage = 0x00e9};
+	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
 	struct report_entry out;
 
 	before();
@@ -779,7 +785,7 @@ static void test_boot_slots_become_held_keys(void)
 	static const uint8_t slots[REPORT_KEY_SLOTS] = {0x04, 0x01, 0x00, 0x16, 0, 0};
 	struct report k = reports_held_keys(0x02, slots);
 
-	CHECK_EQ(k.kind, REPORT_KEYBOARD);
+	CHECK_EQ(k.tag, REPORT_KEYBOARD);
 	CHECK(reports_key_held(&k, 0xe1));
 	CHECK(!reports_key_held(&k, 0xe0));
 	CHECK(reports_key_held(&k, 0x04));
@@ -791,7 +797,7 @@ static void test_boot_slots_become_held_keys(void)
 static void test_buttons_held_when_a_mouse_connects_are_muted_until_released(void)
 {
 	bool muted = true;
-	struct report r = {.kind = REPORT_MOUSE, .mouse = {.buttons = 0x03, .x = 5}};
+	struct report r = {.tag = REPORT_MOUSE, .mouse = {.buttons = 0x03, .x = 5}};
 
 	reports_mute_buttons(&muted, &r);
 	CHECK_EQ(r.mouse.buttons, 0);
@@ -807,16 +813,16 @@ static void test_buttons_held_when_a_mouse_connects_are_muted_until_released(voi
 
 static void a_press_is_any_held_input_or_movement(void)
 {
-	struct report r[2] = {{.kind = REPORT_KEYBOARD}, {.kind = REPORT_CONSUMER}};
+	struct report r[2] = {{.tag = REPORT_KEYBOARD}, {.tag = REPORT_CONSUMER}};
 
 	CHECK(!reports_pressed(r, 2));
-	r[1].usage = 0xe9;
+	r[1].consumer = 0xe9;
 	CHECK(reports_pressed(r, 2));
-	r[1].usage = 0;
-	r[0].keys[0] = 0x04;
+	r[1].consumer = 0;
+	r[0].keyboard[0] = 0x04;
 	CHECK(reports_pressed(r, 2));
 
-	struct report m = {.kind = REPORT_MOUSE};
+	struct report m = {.tag = REPORT_MOUSE};
 
 	CHECK(!reports_pressed(&m, 1));
 	m.mouse.y = -1;

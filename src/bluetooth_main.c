@@ -583,9 +583,9 @@ static size_t keyboard_reports(uint8_t slot, const struct ble_event *ev, struct 
 				     ev->report.len, out);
 
 	for (size_t i = 0; i < n; i++) {
-		if (out[i].kind == REPORT_CONSUMER) {
-			c->media_usage = out[i].usage;
-			out[i] = reports_consumer(out[i].usage, c->divert_usage);
+		if (out[i].tag == REPORT_CONSUMER) {
+			c->media_usage = out[i].consumer;
+			out[i] = reports_consumer(out[i].consumer, c->divert_usage);
 		}
 	}
 	return n;

@@ -8,7 +8,7 @@ void reports_init(struct reports *r)
 {
 	memset(r, 0, sizeof(*r));
 	for (int kind = 0; kind < REPORT_KINDS; kind++) {
-		r->current[kind].kind = kind;
+		r->current[kind].tag = kind;
 	}
 	r->boot.kind = REPORT_USB_BOOT;
 	r->nkro.kind = REPORT_USB_NKRO;
@@ -34,12 +34,12 @@ int reports_clamp(int value, int min, int max)
 struct report reports_consumer(uint16_t changed, uint16_t other)
 {
 	return (struct report){
-		.kind = REPORT_CONSUMER,
-		.usage = reports_usage_declared(REPORT_CONSUMER, changed) ? changed : other,
+		.tag = REPORT_CONSUMER,
+		.consumer = reports_usage_declared(REPORT_CONSUMER, changed) ? changed : other,
 	};
 }
 
-bool reports_usage_declared(enum report_kind kind, uint16_t usage)
+bool reports_usage_declared(report_Tag kind, uint16_t usage)
 {
 	switch (kind) {
 	case REPORT_CONSUMER:
@@ -51,6 +51,19 @@ bool reports_usage_declared(enum report_kind kind, uint16_t usage)
 	}
 }
 
+/* The usage a consumer or system report holds; 0 for another kind. */
+static uint16_t usage_of(const struct report *r)
+{
+	switch (r->tag) {
+	case REPORT_CONSUMER:
+		return r->consumer;
+	case REPORT_SYSTEM:
+		return r->system;
+	default:
+		return 0;
+	}
+}
+
 static bool has_key(const uint8_t keys[REPORT_KEYS_LEN], unsigned usage)
 {
 	return keys[usage / 8] & (1u << (usage % 8));
@@ -58,7 +71,7 @@ static bool has_key(const uint8_t keys[REPORT_KEYS_LEN], unsigned usage)
 
 bool reports_key_held(const struct report *r, uint8_t usage)
 {
-	return has_key(r->keys, usage);
+	return has_key(r->keyboard, usage);
 }
 
 static void hold(uint8_t keys[REPORT_KEYS_LEN], unsigned usage)
@@ -68,12 +81,12 @@ static void hold(uint8_t keys[REPORT_KEYS_LEN], unsigned usage)
 
 struct report reports_held_keys(uint8_t modifiers, const uint8_t slots[REPORT_KEY_SLOTS])
 {
-	struct report r = {.kind = REPORT_KEYBOARD};
+	struct report r = {.tag = REPORT_KEYBOARD};
 
-	r.keys[MODIFIERS_BYTE] = modifiers;
+	r.keyboard[MODIFIERS_BYTE] = modifiers;
 	for (int i = 0; i < REPORT_KEY_SLOTS; i++) {
 		if (slots[i] >= REPORT_KEY_FIRST) {
-			hold(r.keys, slots[i]);
+			hold(r.keyboard, slots[i]);
 		}
 	}
 	return r;
@@ -81,8 +94,8 @@ struct report reports_held_keys(uint8_t modifiers, const uint8_t slots[REPORT_KE
 
 bool reports_keys_empty(const struct report *r)
 {
-	for (size_t i = 0; i < sizeof(r->keys); i++) {
-		if (r->keys[i] != 0) {
+	for (size_t i = 0; i < sizeof(r->keyboard); i++) {
+		if (r->keyboard[i] != 0) {
 			return false;
 		}
 	}
@@ -92,7 +105,7 @@ bool reports_keys_empty(const struct report *r)
 bool reports_pressed(const struct report *r, size_t n)
 {
 	for (size_t i = 0; i < n; i++) {
-		switch (r[i].kind) {
+		switch (r[i].tag) {
 		case REPORT_KEYBOARD:
 			if (!reports_keys_empty(&r[i])) {
 				return true;
@@ -105,7 +118,7 @@ bool reports_pressed(const struct report *r, size_t n)
 			}
 			break;
 		default:
-			if (r[i].usage != 0) {
+			if (usage_of(&r[i]) != 0) {
 				return true;
 			}
 			break;
@@ -116,11 +129,11 @@ bool reports_pressed(const struct report *r, size_t n)
 
 static struct report_usb to_usb(const struct report *r)
 {
-	switch (r->kind) {
+	switch (r->tag) {
 	case REPORT_CONSUMER:
-		return (struct report_usb){.kind = REPORT_USB_CONSUMER, .usage = r->usage};
+		return (struct report_usb){.kind = REPORT_USB_CONSUMER, .usage = r->consumer};
 	case REPORT_SYSTEM:
-		return (struct report_usb){.kind = REPORT_USB_SYSTEM, .usage = r->usage};
+		return (struct report_usb){.kind = REPORT_USB_SYSTEM, .usage = r->system};
 	default:
 		return (struct report_usb){.kind = REPORT_USB_MOUSE, .mouse = r->mouse};
 	}
@@ -130,7 +143,7 @@ static bool has_motion(const struct report *r)
 {
 	const struct report_mouse *m = &r->mouse;
 
-	return r->kind == REPORT_MOUSE && (m->x || m->y || m->wheel || m->pan);
+	return r->tag == REPORT_MOUSE && (m->x || m->y || m->wheel || m->pan);
 }
 
 /* The sender takes a report off the queue before sending it, so the last queued report is unsent
@@ -173,13 +186,13 @@ static void push(struct reports *r, const struct report_usb *item, struct report
 
 static bool same_state(const struct report *a, const struct report *b)
 {
-	if (a->kind == REPORT_KEYBOARD) {
-		return memcmp(a->keys, b->keys, sizeof(a->keys)) == 0;
+	if (a->tag == REPORT_KEYBOARD) {
+		return memcmp(a->keyboard, b->keyboard, sizeof(a->keyboard)) == 0;
 	}
-	if (a->kind == REPORT_MOUSE) {
+	if (a->tag == REPORT_MOUSE) {
 		return a->mouse.buttons == b->mouse.buttons;
 	}
-	return a->usage == b->usage;
+	return usage_of(a) == usage_of(b);
 }
 
 static unsigned queue(struct reports *r, const struct report_usb *item, struct report_stamp stamp)
@@ -238,8 +251,8 @@ static unsigned update_keys(struct reports *r, const struct report *next, struct
 	uint8_t nkro[REPORT_NKRO_LEN];
 	unsigned changed = 0;
 
-	place_boot(current->keys, next->keys, r->boot.boot, boot);
-	nkro_of(next->keys, boot, nkro);
+	place_boot(current->keyboard, next->keyboard, r->boot.boot, boot);
+	nkro_of(next->keyboard, boot, nkro);
 	*current = *next;
 	if (memcmp(boot, r->boot.boot, sizeof(boot)) != 0) {
 		memcpy(r->boot.boot, boot, sizeof(boot));
@@ -254,22 +267,22 @@ static unsigned update_keys(struct reports *r, const struct report *next, struct
 
 unsigned reports_update(struct reports *r, const struct report *next, struct report_stamp stamp)
 {
-	struct report *current = &r->current[next->kind];
+	struct report *current = &r->current[next->tag];
 	struct report_usb out;
 	struct report sent;
 
-	if (next->kind == REPORT_KEYBOARD) {
+	if (next->tag == REPORT_KEYBOARD) {
 		return update_keys(r, next, stamp);
 	}
 	sent = *next;
-	if (next->kind != REPORT_MOUSE && !reports_usage_declared(next->kind, next->usage)) {
-		sent.usage = 0;
+	if (next->tag != REPORT_MOUSE && !reports_usage_declared(next->tag, usage_of(next))) {
+		sent = (struct report){.tag = next->tag};
 	}
 	if (same_state(current, &sent) && !has_motion(next)) {
 		return 0;
 	}
 	*current = sent;
-	if (next->kind == REPORT_MOUSE) {
+	if (next->tag == REPORT_MOUSE) {
 		/* A mouse's held state is its buttons; its motion is sent once. */
 		current->mouse = (struct report_mouse){.buttons = next->mouse.buttons};
 	}
@@ -277,9 +290,9 @@ unsigned reports_update(struct reports *r, const struct report *next, struct rep
 	return queue(r, &out, stamp);
 }
 
-unsigned reports_release(struct reports *r, enum report_kind kind)
+unsigned reports_release(struct reports *r, report_Tag kind)
 {
-	const struct report released = {.kind = kind};
+	const struct report released = {.tag = kind};
 
 	return reports_update(r, &released, REPORT_UNSTAMPED);
 }
@@ -311,7 +324,7 @@ void reports_release_all(struct reports *r)
 bool reports_any_held(const struct reports *r)
 {
 	for (int kind = 0; kind < REPORT_KINDS; kind++) {
-		struct report released = {.kind = kind};
+		struct report released = {.tag = kind};
 
 		if (!same_state(&r->current[kind], &released)) {
 			return true;
@@ -455,7 +468,7 @@ int reports_scale_wheel(int *carry, int value, int from_steps, int to_steps)
 
 void reports_mute_buttons(bool *muted, struct report *r)
 {
-	if (r->kind != REPORT_MOUSE || !*muted) {
+	if (r->tag != REPORT_MOUSE || !*muted) {
 		return;
 	}
 	if (r->mouse.buttons == 0) {

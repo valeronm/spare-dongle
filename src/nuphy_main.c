@@ -186,7 +186,7 @@ static void handle(const struct rx_item *item)
 		return;
 	}
 	if (nuphy_report(&keys, &m, &next)) {
-		if (next.kind == REPORT_MOUSE) {
+		if (next.tag == REPORT_MOUSE) {
 			/* The keyboard counts the wheel in whole notches. */
 			int wheel = next.mouse.wheel * usb_mouse_wheel_steps();
 

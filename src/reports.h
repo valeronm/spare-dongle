@@ -34,13 +34,15 @@
 #define REPORT_SYSTEM_MIN 0x81
 #define REPORT_SYSTEM_MAX 0x83
 
-enum report_kind {
+#define REPORT_KINDS 4
+
+enum report_Tag {
 	REPORT_KEYBOARD,
 	REPORT_CONSUMER,
 	REPORT_SYSTEM,
 	REPORT_MOUSE,
-	REPORT_KINDS,
 };
+typedef uint8_t report_Tag;
 
 struct report_mouse {
 	uint16_t buttons;
@@ -49,11 +51,12 @@ struct report_mouse {
 };
 
 struct report {
-	enum report_kind kind;
+	report_Tag tag;
 	union {
 		/* The held keys, modifiers included as 0xe0-0xe7. */
-		uint8_t keys[REPORT_KEYS_LEN];
-		uint16_t usage;
+		uint8_t keyboard[REPORT_KEYS_LEN];
+		uint16_t consumer;
+		uint16_t system;
 		struct report_mouse mouse;
 	};
 };
@@ -127,7 +130,7 @@ int reports_clamp(int value, int min, int max);
  * released one or one the USB report descriptors do not declare gives way to the other source's
  * held usage. */
 struct report reports_consumer(uint16_t changed, uint16_t other);
-bool reports_usage_declared(enum report_kind kind, uint16_t usage);
+bool reports_usage_declared(report_Tag kind, uint16_t usage);
 /* Converts wheel steps of from_steps per notch into to_steps per notch, keeping the part of a step
  * not yet sent in carry. */
 int reports_scale_wheel(int *carry, int value, int from_steps, int to_steps);
@@ -150,7 +153,7 @@ bool reports_pressed(const struct report *r, size_t n);
  */
 unsigned reports_update(struct reports *r, const struct report *next, struct report_stamp stamp);
 /* Returns the interfaces whose report changed. */
-unsigned reports_release(struct reports *r, enum report_kind kind);
+unsigned reports_release(struct reports *r, report_Tag kind);
 /* Releases the report kinds a device of this kind sends, and returns the interfaces whose report
  * changed. A mouse's diverted buttons send consumer usages into the report a keyboard's media keys
  * share, so a mouse releases it only when holds_consumer is set. */

@@ -940,9 +940,9 @@ static void test_keystroke_report_is_the_decrypted_modifier_and_keys(void)
 		unifying_link_reset(&l);
 		sync_at(&l, 1);
 		CHECK(receive_keystroke(&l, 1, cases[i].plain, &r));
-		CHECK_EQ(r.kind, REPORT_KEYBOARD);
+		CHECK_EQ(r.tag, REPORT_KEYBOARD);
 		want = reports_held_keys(cases[i].want[0], &cases[i].want[2]);
-		CHECK_MEM(r.keys, want.keys, REPORT_KEYS_LEN);
+		CHECK_MEM(r.keyboard, want.keyboard, REPORT_KEYS_LEN);
 		CHECK(l.keyboard_down);
 	}
 }
@@ -994,11 +994,11 @@ static void test_counters_inside_the_window_are_accepted_up_to_its_edge(void)
 static void test_a_far_jump_alone_is_not_typed(void)
 {
 	struct unifying_link l;
-	struct report r = {.kind = REPORT_SYSTEM};
+	struct report r = {.tag = REPORT_SYSTEM};
 
 	accept_counter_1000(&l);
 	CHECK(!receive_keystroke(&l, 6000, press_a, &r));
-	CHECK_EQ(r.kind, REPORT_SYSTEM);
+	CHECK_EQ(r.tag, REPORT_SYSTEM);
 	CHECK_EQ(l.next_counter, 1001);
 }
 
@@ -1010,7 +1010,7 @@ static void test_a_far_jump_confirmed_by_the_next_counter_is_typed(void)
 	accept_counter_1000(&l);
 	CHECK(!receive_keystroke(&l, 6000, press_a, &r));
 	CHECK(receive_keystroke(&l, 6001, press_a, &r));
-	CHECK_EQ(r.kind, REPORT_KEYBOARD);
+	CHECK_EQ(r.tag, REPORT_KEYBOARD);
 	CHECK_EQ(l.next_counter, 6002);
 	CHECK(!receive_keystroke(&l, 6000, press_a, &r));
 }
@@ -1068,12 +1068,12 @@ static void test_under_attack_a_lone_valid_frame_types_nothing(void)
 static void test_under_attack_a_consecutive_pair_types_the_first(void)
 {
 	struct unifying_link l;
-	struct report r = {.kind = REPORT_SYSTEM};
+	struct report r = {.tag = REPORT_SYSTEM};
 
 	start_attack(&l);
 	CHECK(!receive_keystroke_at(&l, 1001, press_a, ATTACK_START + 10, &r));
 	CHECK(receive_keystroke_at(&l, 1002, press_b, ATTACK_START + 20, &r));
-	CHECK_EQ(r.kind, REPORT_KEYBOARD);
+	CHECK_EQ(r.tag, REPORT_KEYBOARD);
 	CHECK(reports_key_held(&r, 0x04));
 	CHECK_EQ(l.next_counter, 1002);
 	CHECK(receive_keystroke_at(&l, 1003, press_a, ATTACK_START + 30, &r));
@@ -1163,8 +1163,8 @@ static void test_under_attack_a_press_confirmed_by_its_release_types_both(void)
 	CHECK_EQ(receive_keystrokes_at(&l, 1001, press_a, ATTACK_START + 10, out), 0);
 	CHECK_EQ(receive_keystrokes_at(&l, 1002, release, ATTACK_START + 20, out), 2);
 	CHECK(reports_key_held(&out[0], 0x04));
-	CHECK_EQ(out[1].kind, REPORT_KEYBOARD);
-	CHECK_MEM(out[1].keys, no_keys, REPORT_KEYS_LEN);
+	CHECK_EQ(out[1].tag, REPORT_KEYBOARD);
+	CHECK_MEM(out[1].keyboard, no_keys, REPORT_KEYS_LEN);
 	CHECK_EQ(l.next_counter, 1003);
 	CHECK(!l.keyboard_down);
 	CHECK_EQ(receive_keystrokes_at(&l, 1004, press_a, ATTACK_START + 30, out), 0);
@@ -1376,12 +1376,12 @@ static void test_the_first_counter_may_be_zero(void)
 static void test_a_plaintext_without_the_marker_byte_is_rejected_and_keeps_the_counter(void)
 {
 	struct unifying_link l;
-	struct report r = {.kind = REPORT_SYSTEM};
+	struct report r = {.tag = REPORT_SYSTEM};
 
 	unifying_link_reset(&l);
 	sync_at(&l, 1000);
 	CHECK(!receive_keystroke(&l, 1000, forged, &r));
-	CHECK_EQ(r.kind, REPORT_SYSTEM);
+	CHECK_EQ(r.tag, REPORT_SYSTEM);
 	CHECK(!l.keyboard_down);
 	CHECK_EQ(l.next_counter, 1000);
 	CHECK(receive_keystroke_at(&l, 1000, press_a, UNIFYING_ATTACK_MS, &r));
@@ -1410,16 +1410,16 @@ static void test_media_frames_carry_the_usage_in_bytes_2_and_3(void)
 
 	unifying_link_reset(&l);
 	CHECK(unifying_media_report(&l, checked(media_volume_up, sizeof(media_volume_up)), &r));
-	CHECK_EQ(r.kind, REPORT_CONSUMER);
-	CHECK_EQ(r.usage, 0x00e9);
+	CHECK_EQ(r.tag, REPORT_CONSUMER);
+	CHECK_EQ(r.consumer, 0x00e9);
 	CHECK(l.media_usage != 0);
 	CHECK(unifying_media_report(&l, checked(media_volume_down, sizeof(media_volume_down)), &r));
-	CHECK_EQ(r.usage, 0x00ea);
+	CHECK_EQ(r.consumer, 0x00ea);
 	CHECK(unifying_media_report(&l, checked(media_mute, sizeof(media_mute)), &r));
-	CHECK_EQ(r.usage, 0x00cd);
+	CHECK_EQ(r.consumer, 0x00cd);
 	CHECK(unifying_media_report(&l, checked(media_release, sizeof(media_release)), &r));
-	CHECK_EQ(r.kind, REPORT_CONSUMER);
-	CHECK_EQ(r.usage, 0);
+	CHECK_EQ(r.tag, REPORT_CONSUMER);
+	CHECK_EQ(r.consumer, 0);
 	CHECK_EQ(l.media_usage, 0);
 }
 
@@ -1435,7 +1435,7 @@ static void test_a_media_usage_outside_the_descriptor_is_not_held(void)
 	f[3] = (REPORT_CONSUMER_MAX + 1) >> 8;
 	seal(f, sizeof(f));
 	CHECK(unifying_media_report(&l, checked(f, sizeof(f)), &r));
-	CHECK_EQ(r.usage, 0);
+	CHECK_EQ(r.consumer, 0);
 	CHECK(!unifying_link_reconnect(&l, 0x07, checked(connect_10, sizeof(connect_10))));
 }
 
@@ -2033,7 +2033,7 @@ static void test_a_session_types_a_keystroke_from_the_device_pipe(void)
 	keystroke(f, 0x5f66f459, press_a);
 	unifying_session_frame(&s, PIPE_0, f, sizeof(f), 0, 20, nonce, fake_aes, &out);
 	CHECK_EQ(out.reports, 1);
-	CHECK_EQ(out.report[0].kind, REPORT_KEYBOARD);
+	CHECK_EQ(out.report[0].tag, REPORT_KEYBOARD);
 	CHECK(reports_key_held(&out.report[0], 0x04));
 }
 
@@ -2305,8 +2305,8 @@ static void test_diverted_brightness_keys_type_the_brightness_usages(void)
 		hidpp(f, 0x08, 0x00, 0x00, steps[i].cid, 0x00);
 		session_feed(&s, f, sizeof(f), 100 + i, &out);
 		CHECK_EQ(out.reports, 1);
-		CHECK_EQ(out.report[0].kind, REPORT_CONSUMER);
-		CHECK_EQ(out.report[0].usage, steps[i].usage);
+		CHECK_EQ(out.report[0].tag, REPORT_CONSUMER);
+		CHECK_EQ(out.report[0].consumer, steps[i].usage);
 	}
 }
 
@@ -2543,16 +2543,16 @@ static void test_releasing_a_brightness_key_leaves_a_held_media_key_down(void)
 
 	session_diverted(&s);
 	session_feed(&s, media_volume_up, sizeof(media_volume_up), 100, &out);
-	CHECK_EQ(out.report[0].usage, 0x00e9);
+	CHECK_EQ(out.report[0].consumer, 0x00e9);
 	hidpp(f, 0x08, 0x00, 0x00, 0xc7, 0x00);
 	session_feed(&s, f, sizeof(f), 110, &out);
-	CHECK_EQ(out.report[0].usage, HIDPP_BRIGHTNESS_DOWN);
+	CHECK_EQ(out.report[0].consumer, HIDPP_BRIGHTNESS_DOWN);
 	hidpp(f, 0x08, 0x00, 0x00, 0x00, 0x00);
 	session_feed(&s, f, sizeof(f), 120, &out);
 	CHECK_EQ(out.reports, 1);
-	CHECK_EQ(out.report[0].usage, 0x00e9);
+	CHECK_EQ(out.report[0].consumer, 0x00e9);
 	session_feed(&s, media_release, sizeof(media_release), 130, &out);
-	CHECK_EQ(out.report[0].usage, 0);
+	CHECK_EQ(out.report[0].consumer, 0);
 }
 
 static void test_a_held_brightness_key_is_released_by_the_silence(void)
@@ -3422,7 +3422,7 @@ static void test_a_media_key_takes_over_and_its_release_does_not(void)
 	send(&s, 1, media_volume_up, sizeof(media_volume_up), 1020, &out);
 	CHECK_EQ(s.active, 1);
 	CHECK_EQ(out.reports, 1);
-	CHECK_EQ(out.report[0].usage, 0xe9);
+	CHECK_EQ(out.report[0].consumer, 0xe9);
 }
 
 static const struct hidpp_msg host_ping = {.device = 0xff, .feature = 0x00, .function = 0x1b,

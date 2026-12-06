@@ -107,11 +107,11 @@ _Static_assert(NUPHY_KEYBOARD_LEN == REPORT_KEYBOARD_LEN,
 static void held_keys(const struct nuphy_keys *k, struct report *out)
 {
 	*out = reports_held_keys(k->boot[0], &k->boot[2]);
-	out->keys[REPORT_MODIFIER_FIRST / 8] |= k->nkro.modifiers;
+	out->keyboard[REPORT_MODIFIER_FIRST / 8] |= k->nkro.modifiers;
 	for (size_t i = 0; i < NUPHY_NKRO_LEN; i++) {
-		out->keys[i] |= k->nkro.keys[i];
+		out->keyboard[i] |= k->nkro.keys[i];
 	}
-	out->keys[0] &= (uint8_t)~((1u << REPORT_KEY_FIRST) - 1);
+	out->keyboard[0] &= (uint8_t)~((1u << REPORT_KEY_FIRST) - 1);
 }
 
 bool nuphy_report(struct nuphy_keys *k, const struct nuphy_msg *m, struct report *out)
@@ -126,13 +126,13 @@ bool nuphy_report(struct nuphy_keys *k, const struct nuphy_msg *m, struct report
 		held_keys(k, out);
 		return true;
 	case NUPHY_MOUSE:
-		*out = (struct report){.kind = REPORT_MOUSE, .mouse = m->mouse};
+		*out = (struct report){.tag = REPORT_MOUSE, .mouse = m->mouse};
 		return true;
 	case NUPHY_CONSUMER:
-		*out = (struct report){.kind = REPORT_CONSUMER, .usage = m->usage};
+		*out = (struct report){.tag = REPORT_CONSUMER, .consumer = m->usage};
 		return true;
 	case NUPHY_SYSTEM:
-		*out = (struct report){.kind = REPORT_SYSTEM, .usage = m->usage};
+		*out = (struct report){.tag = REPORT_SYSTEM, .system = m->usage};
 		return true;
 	default:
 		return false;

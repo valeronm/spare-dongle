@@ -40,8 +40,8 @@ static void check_keyboard(const struct report *r, uint8_t modifiers, const char
 
 	CHECK_EQ(hex(slots, keys), REPORT_KEY_SLOTS);
 	want = reports_held_keys(modifiers, keys);
-	CHECK_EQ(r->kind, REPORT_KEYBOARD);
-	CHECK_MEM(r->keys, want.keys, REPORT_KEYS_LEN);
+	CHECK_EQ(r->tag, REPORT_KEYBOARD);
+	CHECK_MEM(r->keyboard, want.keyboard, REPORT_KEYS_LEN);
 }
 
 
@@ -80,15 +80,15 @@ static void consumer_usage(void)
 
 	hidkeys_reset(&keys);
 	CHECK_EQ(send(&air75, 3, "e900", out), 1);
-	CHECK_EQ(out[0].kind, REPORT_CONSUMER);
-	CHECK_EQ(out[0].usage, 0xe9);
+	CHECK_EQ(out[0].tag, REPORT_CONSUMER);
+	CHECK_EQ(out[0].consumer, 0xe9);
 	CHECK_EQ(send(&air75, 3, "0000", out), 1);
-	CHECK_EQ(out[0].usage, 0);
+	CHECK_EQ(out[0].consumer, 0);
 	CHECK_EQ(send(&mx, 3, "e9000000", out), 1);
-	CHECK_EQ(out[0].kind, REPORT_CONSUMER);
-	CHECK_EQ(out[0].usage, 0xe9);
+	CHECK_EQ(out[0].tag, REPORT_CONSUMER);
+	CHECK_EQ(out[0].consumer, 0xe9);
 	CHECK_EQ(send(&mx, 3, "00000000", out), 1);
-	CHECK_EQ(out[0].usage, 0);
+	CHECK_EQ(out[0].consumer, 0);
 }
 
 static void mx_second_consumer_slot(void)
@@ -97,14 +97,14 @@ static void mx_second_consumer_slot(void)
 
 	hidkeys_reset(&keys);
 	CHECK_EQ(send(&mx, 3, "0000cd00", out), 1);
-	CHECK_EQ(out[0].usage, 0xcd);
+	CHECK_EQ(out[0].consumer, 0xcd);
 }
 
 static void replay(const char *name, const struct hidmap *m)
 {
 	char text[160];
 	struct report out[REPORT_KINDS];
-	struct report last = {.kind = REPORT_KEYBOARD};
+	struct report last = {.tag = REPORT_KEYBOARD};
 	unsigned int id;
 	size_t lines = 0, pressed = 0;
 	FILE *f = fixture_open(name);
@@ -118,7 +118,7 @@ static void replay(const char *name, const struct hidmap *m)
 
 		lines++;
 		for (size_t i = 0; i < n; i++) {
-			if (out[i].kind == REPORT_KEYBOARD) {
+			if (out[i].tag == REPORT_KEYBOARD) {
 				last = out[i];
 				pressed += !reports_keys_empty(&last);
 			}
@@ -172,14 +172,14 @@ static void out_of_range_usages_are_dropped(void)
 
 	hidkeys_reset(&keys);
 	CHECK_EQ(send(&air75, 3, "a102", out), 1);
-	CHECK_EQ(out[0].usage, 0);
+	CHECK_EQ(out[0].consumer, 0);
 	CHECK_EQ(send(&air75, 3, "a002", out), 1);
-	CHECK_EQ(out[0].usage, 0x2a0);
+	CHECK_EQ(out[0].consumer, 0x2a0);
 	CHECK_EQ(send(&air75, 5, "8400", out), 1);
-	CHECK_EQ(out[0].kind, REPORT_SYSTEM);
-	CHECK_EQ(out[0].usage, 0);
+	CHECK_EQ(out[0].tag, REPORT_SYSTEM);
+	CHECK_EQ(out[0].system, 0);
 	CHECK_EQ(send(&air75, 5, "8200", out), 1);
-	CHECK_EQ(out[0].usage, 0x82);
+	CHECK_EQ(out[0].system, 0x82);
 }
 
 static void a_usage_in_range_is_taken_after_one_out_of_range(void)
@@ -198,8 +198,8 @@ static void a_usage_in_range_is_taken_after_one_out_of_range(void)
 		 HIDMAP_RESULT_OK);
 	hidkeys_reset(&keys);
 	CHECK_EQ(send(&m, 3, "a102e900", out), 1);
-	CHECK_EQ(out[0].kind, REPORT_CONSUMER);
-	CHECK_EQ(out[0].usage, 0xe9);
+	CHECK_EQ(out[0].tag, REPORT_CONSUMER);
+	CHECK_EQ(out[0].consumer, 0xe9);
 }
 
 static void array_values_below_four_are_not_keys(void)
@@ -250,7 +250,7 @@ static void check_pointer(const char *text, uint16_t buttons, int16_t x, int16_t
 	struct report out;
 
 	CHECK(hidkeys_pointer(&mouse.pointer, 2, data, len, &out));
-	CHECK_EQ(out.kind, REPORT_MOUSE);
+	CHECK_EQ(out.tag, REPORT_MOUSE);
 	CHECK_EQ(out.mouse.buttons, buttons);
 	CHECK_EQ(out.mouse.x, x);
 	CHECK_EQ(out.mouse.y, y);

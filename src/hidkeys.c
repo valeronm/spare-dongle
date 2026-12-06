@@ -68,7 +68,7 @@ static void keys_down(const struct hidmap_field *f, const uint8_t *data, uint8_t
 }
 
 static uint16_t first_usage(const struct hidmap_field *f, const uint8_t *data,
-			    enum report_kind kind)
+			    report_Tag kind)
 {
 	for (uint8_t i = 0; i < f->count; i++) {
 		int32_t usage = usage_at(f, data, i);
@@ -83,10 +83,10 @@ static uint16_t first_usage(const struct hidmap_field *f, const uint8_t *data,
 
 static void keyboard_report(const struct hidkeys *k, struct report *out)
 {
-	*out = (struct report){.kind = REPORT_KEYBOARD};
+	*out = (struct report){.tag = REPORT_KEYBOARD};
 	for (uint8_t i = 0; i < k->count; i++) {
 		for (size_t byte = 0; byte < REPORT_KEYS_LEN; byte++) {
-			out->keys[byte] |= k->sources[i].down[byte];
+			out->keyboard[byte] |= k->sources[i].down[byte];
 		}
 	}
 }
@@ -106,9 +106,9 @@ size_t hidkeys_translate(struct hidkeys *k, const struct hidmap *m, uint8_t repo
 	}
 	for (uint8_t i = 0; i < m->count; i++) {
 		const struct hidmap_field *f = &m->fields[i];
-		enum report_kind kind = f->target == HIDMAP_TARGET_KEYBOARD   ? REPORT_KEYBOARD
-					: f->target == HIDMAP_TARGET_CONSUMER ? REPORT_CONSUMER
-								       : REPORT_SYSTEM;
+		report_Tag kind = f->target == HIDMAP_TARGET_KEYBOARD   ? REPORT_KEYBOARD
+				  : f->target == HIDMAP_TARGET_CONSUMER ? REPORT_CONSUMER
+								 : REPORT_SYSTEM;
 
 		if (f->report_id != report_id) {
 			continue;
@@ -134,14 +134,14 @@ size_t hidkeys_translate(struct hidkeys *k, const struct hidmap *m, uint8_t repo
 	}
 	if (carries[REPORT_CONSUMER]) {
 		out[n++] = (struct report){
-			.kind = REPORT_CONSUMER,
-			.usage = usage[REPORT_CONSUMER],
+			.tag = REPORT_CONSUMER,
+			.consumer = usage[REPORT_CONSUMER],
 		};
 	}
 	if (carries[REPORT_SYSTEM]) {
 		out[n++] = (struct report){
-			.kind = REPORT_SYSTEM,
-			.usage = usage[REPORT_SYSTEM],
+			.tag = REPORT_SYSTEM,
+			.system = usage[REPORT_SYSTEM],
 		};
 	}
 	return n;
@@ -174,7 +174,7 @@ bool hidkeys_pointer(const struct hidmap_pointer *p, uint8_t report_id, const ui
 		return false;
 	}
 	*out = (struct report){
-		.kind = REPORT_MOUSE,
+		.tag = REPORT_MOUSE,
 		.mouse = {
 			.buttons = (uint16_t)value_at(&p->buttons, data),
 			.x = (int16_t)reports_clamp(value_at(&p->x, data), -INT16_MAX, INT16_MAX),

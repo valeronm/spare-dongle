@@ -244,16 +244,16 @@ static void test_report_messages_convert_to_reports(void)
 	struct report out;
 
 	CHECK(nuphy_report(&keys, &key, &out));
-	CHECK_EQ(out.kind, REPORT_KEYBOARD);
+	CHECK_EQ(out.tag, REPORT_KEYBOARD);
 	CHECK(reports_key_held(&out, 0x09));
 	CHECK(nuphy_report(&keys, &consumer, &out));
-	CHECK_EQ(out.kind, REPORT_CONSUMER);
-	CHECK_EQ(out.usage, 0x00e9);
+	CHECK_EQ(out.tag, REPORT_CONSUMER);
+	CHECK_EQ(out.consumer, 0x00e9);
 	CHECK(nuphy_report(&keys, &sys, &out));
-	CHECK_EQ(out.kind, REPORT_SYSTEM);
-	CHECK_EQ(out.usage, 0x0082);
+	CHECK_EQ(out.tag, REPORT_SYSTEM);
+	CHECK_EQ(out.system, 0x0082);
 	CHECK(nuphy_report(&keys, &pointer, &out));
-	CHECK_EQ(out.kind, REPORT_MOUSE);
+	CHECK_EQ(out.tag, REPORT_MOUSE);
 	CHECK_EQ(out.mouse.buttons, 0x05);
 	CHECK_EQ(out.mouse.x, 3);
 	CHECK_EQ(out.mouse.y, -2);
