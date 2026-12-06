@@ -174,8 +174,9 @@ What the code does not show:
   the Air75 V2, which advertises about every 650 ms; the continuous auto-connect cost a moving mouse
   no reports it could measure.
 - The MX Keys reconnects to its bonded host with a short burst of directed adverts only, which
-  Zephyr's host drops during a scan unless the central scans under its identity address. The Air75
-  V2 reconnects with undirected adverts carrying the HID service.
+  Zephyr's host drops during a scan unless the central scans under its identity address; the
+  auto-connect answers that burst at once. The Air75 V2 reconnects with undirected adverts carrying
+  the HID service.
 - Between one connect in six and one in two to the Air75 V2 or the Mi Silent Mouse fails with
   reason `0x3e`: the dongle runs the first six connection events and hears nothing in any of them,
   at a 7.5 ms and a 30 ms connection interval alike and with fresh batteries in the mouse. Sometimes
