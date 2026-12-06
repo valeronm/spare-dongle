@@ -1,7 +1,17 @@
 [workspace]
-members = ["tool", "wire", "hidmap", "ffi"]
-default-members = ["tool", "wire", "hidmap"]
+members = ["tool", "wire", "report", "hidmap", "hidkeys", "ffi"]
+default-members = ["tool", "wire", "report", "hidmap", "hidkeys"]
 resolver = "3"
+
+# The crates that read what a connected device sends opt in: a panic restarts the dongle, so every
+# way past a buffer or an integer's range has to be a checked case.
+[workspace.lints.clippy]
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
 
 # The C library the firmware and the host tests link: a panic stops the program, since nothing
 # unwinds across C.

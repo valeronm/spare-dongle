@@ -12,7 +12,11 @@ test = false
 
 [dependencies]
 diagwire = { path = "../wire" }
+hidkeys = { path = "../hidkeys" }
 hidmap = { path = "../hidmap" }
+report = { path = "../report" }
 
 [build-dependencies]
 cbindgen = { version = "0.29", default-features = false }
+
+[lints]

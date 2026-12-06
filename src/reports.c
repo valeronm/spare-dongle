@@ -33,22 +33,12 @@ int reports_clamp(int value, int min, int max)
 
 struct report reports_consumer(uint16_t changed, uint16_t other)
 {
-	return (struct report){
-		.tag = REPORT_CONSUMER,
-		.consumer = reports_usage_declared(REPORT_CONSUMER, changed) ? changed : other,
-	};
-}
+	struct report r = {.tag = REPORT_CONSUMER, .consumer = changed};
 
-bool reports_usage_declared(report_Tag kind, uint16_t usage)
-{
-	switch (kind) {
-	case REPORT_CONSUMER:
-		return usage >= 1 && usage <= REPORT_CONSUMER_MAX;
-	case REPORT_SYSTEM:
-		return usage >= REPORT_SYSTEM_MIN && usage <= REPORT_SYSTEM_MAX;
-	default:
-		return false;
+	if (!report_usage_declared(&r)) {
+		r.consumer = other;
 	}
+	return r;
 }
 
 /* The usage a consumer or system report holds; 0 for another kind. */
@@ -275,7 +265,7 @@ unsigned reports_update(struct reports *r, const struct report *next, struct rep
 		return update_keys(r, next, stamp);
 	}
 	sent = *next;
-	if (next->tag != REPORT_MOUSE && !reports_usage_declared(next->tag, usage_of(next))) {
+	if (next->tag != REPORT_MOUSE && !report_usage_declared(next)) {
 		sent = (struct report){.tag = next->tag};
 	}
 	if (same_state(current, &sent) && !has_motion(next)) {

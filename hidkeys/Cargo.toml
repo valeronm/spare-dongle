@@ -1,0 +1,13 @@
+[package]
+name = "hidkeys"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+hidmap = { path = "../hidmap" }
+report = { path = "../report" }
+
+[lints]
+workspace = true

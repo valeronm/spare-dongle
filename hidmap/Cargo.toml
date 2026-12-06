@@ -8,12 +8,5 @@ publish = false
 [dependencies]
 diagwire = { path = "../wire" }
 
-# A report map comes from whatever device connects, and a panic restarts the dongle: every way past
-# a buffer or an integer's range has to be a checked case that returns an error.
-[lints.clippy]
-indexing_slicing = "deny"
-arithmetic_side_effects = "deny"
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-unreachable = "deny"
+[lints]
+workspace = true

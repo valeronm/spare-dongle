@@ -17,3 +17,5 @@ serialport = { version = "4.10", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[lints]

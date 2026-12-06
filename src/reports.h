@@ -6,13 +6,10 @@
 #include <stdint.h>
 
 #include "device.h"
+#include "diagwire.h"
 
 #define REPORTS_QUEUE_LEN 64
 #define REPORT_KEYBOARD_LEN 8
-/* One bit per keyboard-page usage, bit u % 8 of byte u / 8. */
-#define REPORT_KEYS_LEN 32
-/* Keyboard-page usages below this are no key and the error codes. */
-#define REPORT_KEY_FIRST 0x04
 #define REPORT_MODIFIER_FIRST 0xe0
 #define REPORT_KEY_SLOTS 6
 /* The NKRO report covers the keyboard-page usages below the modifiers. */
@@ -29,37 +26,6 @@
 #define REPORT_EXTRA_USAGE_LEN 3
 #define REPORT_EXTRA_LEN (1 + REPORT_NKRO_LEN)
 #define REPORT_USB_MAX_LEN REPORT_EXTRA_LEN
-/* The usages the USB report descriptors declare. */
-#define REPORT_CONSUMER_MAX 0x2a0
-#define REPORT_SYSTEM_MIN 0x81
-#define REPORT_SYSTEM_MAX 0x83
-
-#define REPORT_KINDS 4
-
-enum report_Tag {
-	REPORT_KEYBOARD,
-	REPORT_CONSUMER,
-	REPORT_SYSTEM,
-	REPORT_MOUSE,
-};
-typedef uint8_t report_Tag;
-
-struct report_mouse {
-	uint16_t buttons;
-	int16_t x, y;
-	int8_t wheel, pan;
-};
-
-struct report {
-	report_Tag tag;
-	union {
-		/* The held keys, modifiers included as 0xe0-0xe7. */
-		uint8_t keyboard[REPORT_KEYS_LEN];
-		uint16_t consumer;
-		uint16_t system;
-		struct report_mouse mouse;
-	};
-};
 
 enum report_usb_kind {
 	REPORT_USB_BOOT,
@@ -130,7 +96,6 @@ int reports_clamp(int value, int min, int max);
  * released one or one the USB report descriptors do not declare gives way to the other source's
  * held usage. */
 struct report reports_consumer(uint16_t changed, uint16_t other);
-bool reports_usage_declared(report_Tag kind, uint16_t usage);
 /* Converts wheel steps of from_steps per notch into to_steps per notch, keeping the part of a step
  * not yet sent in carry. */
 int reports_scale_wheel(int *carry, int value, int from_steps, int to_steps);

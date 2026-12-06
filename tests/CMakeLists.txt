@@ -41,7 +41,7 @@ suite(pairwin ../src/pairwin.c)
 suite(hidmap)
 target_compile_definitions(test_hidmap PRIVATE
   FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
-suite(hidkeys ../src/hidkeys.c ../src/reports.c)
+suite(hidkeys ../src/reports.c)
 target_compile_definitions(test_hidkeys PRIVATE
   FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 suite(btpolicy ../src/btpolicy.c)

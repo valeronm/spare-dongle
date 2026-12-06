@@ -16,6 +16,7 @@ function(diagwire_build rust_target)
       cargo build --profile ffi ${cargo_target}
       --manifest-path ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Cargo.toml --target-dir ${dir}
     COMMAND ${CMAKE_OBJCOPY} --wildcard --keep-global-symbol=diag_* --keep-global-symbol=hidmap_*
+      --keep-global-symbol=hidkeys_* --keep-global-symbol=report_*
       ${built} ${lib}.new
     # The library's timestamp stays unless its bytes change.
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${lib}.new ${lib}

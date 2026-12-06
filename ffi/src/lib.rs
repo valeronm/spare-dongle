@@ -1,10 +1,13 @@
-//! The C interface to the diagnostic protocol and the report map parser: each `out` buffer comes
-//! with its capacity, and a reply that would not fit stops the firmware rather than writing past
-//! it.
+//! The C interface to the diagnostic protocol and the Bluetooth report translators: each
+//! diagnostic `out` buffer comes with its capacity, and a reply that would not fit stops the
+//! firmware rather than writing past it.
 
 #![no_std]
 
 use core::slice;
+
+use hidkeys::{HIDKEYS_REPORTS_MAX, Hidkeys};
+use report::Report;
 
 use diagwire::{
     Command, Device, DeviceKind, Event, Heard, Minute, Protocol, Request, Status, WatchChannel,
@@ -275,6 +278,68 @@ pub unsafe extern "C" fn hidmap_parse(
         Err(hidmap::Error::NoKeyboard) => HidmapResult::NoKeyboard,
         Err(hidmap::Error::NoPointer) => HidmapResult::NoPointer,
     }
+}
+
+/// # Safety
+/// `k` is valid for a write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hidkeys_reset(k: *mut Hidkeys) {
+    unsafe { k.write(Hidkeys::default()) };
+}
+
+/// Writes one report for each kind this input report carries and returns how many, as
+/// `Hidkeys::translate` does.
+///
+/// # Safety
+/// `k` and `m` are valid, `data` is valid for `len` bytes, or `len` is 0, and `out` for writes of
+/// `HIDKEYS_REPORTS_MAX` reports.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hidkeys_translate(
+    k: *mut Hidkeys,
+    m: *const hidmap::Hidmap,
+    report_id: u8,
+    data: *const u8,
+    len: usize,
+    out: *mut Report,
+) -> usize {
+    let mut n = 0;
+    let data = unsafe { items(data, len) };
+    unsafe { &mut *k }.translate(unsafe { &*m }, report_id, data, |r| {
+        if n < HIDKEYS_REPORTS_MAX {
+            unsafe { out.add(n).write(r) };
+            n += 1;
+        }
+    });
+    n
+}
+
+/// Writes the mouse report a pointer input report carries, as `hidkeys::pointer` does; false
+/// leaves `out` as it was.
+///
+/// # Safety
+/// `p` is valid, `data` is valid for `len` bytes, or `len` is 0, and `out` for a write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hidkeys_pointer(
+    p: *const hidmap::HidmapPointer,
+    report_id: u8,
+    data: *const u8,
+    len: usize,
+    out: *mut Report,
+) -> bool {
+    match hidkeys::pointer(unsafe { &*p }, report_id, unsafe { items(data, len) }) {
+        Some(r) => {
+            unsafe { out.write(r) };
+            true
+        }
+        None => false,
+    }
+}
+
+/// # Safety
+/// `r` is valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn report_usage_declared(r: *const Report) -> bool {
+    unsafe { &*r }.usage_declared()
 }
 
 unsafe extern "C" {
