@@ -15,7 +15,8 @@ function(diagwire_build rust_target)
     COMMAND ${CMAKE_COMMAND} -E env DIAGWIRE_HEADER=${dir}/diagwire.h
       cargo build --profile ffi ${cargo_target}
       --manifest-path ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Cargo.toml --target-dir ${dir}
-    COMMAND ${CMAKE_OBJCOPY} --wildcard --keep-global-symbol=diag_* ${built} ${lib}.new
+    COMMAND ${CMAKE_OBJCOPY} --wildcard --keep-global-symbol=diag_* --keep-global-symbol=hidmap_*
+      ${built} ${lib}.new
     # The library's timestamp stays unless its bytes change.
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${lib}.new ${lib}
     BYPRODUCTS ${lib} ${dir}/diagwire.h USES_TERMINAL)

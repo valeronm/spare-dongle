@@ -161,7 +161,7 @@ peripheral latency lets a device skip only idle events, not input.
 
 Scanning, connecting, pairing and the GATT reads are in `src/ble.c`, the choice of device, the
 active device per kind and the pairing policy in `src/btpolicy.c`, the report-map parse in
-`src/hidmap.c`, and the forwarding and HID++ in `src/bluetooth_main.c` and `src/hidpp.c`.
+`hidmap/src/lib.rs`, and the forwarding and HID++ in `src/bluetooth_main.c` and `src/hidpp.c`.
 
 ### Scanning and connecting
 

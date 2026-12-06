@@ -9,12 +9,7 @@
 #include "history.h"
 
 #define HIDPP_TRIES 3
-#define HIDPP_PARAMS_MAX 16
 #define HIDPP_SHORT_REPORT_ID 0x10
-#define HIDPP_LONG_REPORT_ID 0x11
-/* The bytes after the report ID: device, feature and function, then the parameters. */
-#define HIDPP_HEADER_LEN 3
-#define HIDPP_LONG_LEN (HIDPP_HEADER_LEN + HIDPP_PARAMS_MAX)
 /* The software ID of the dongle's own requests. */
 #define HIDPP_SOFTWARE_ID 0x01
 /* The feature of an error reply, which carries the request's feature and function after it. */

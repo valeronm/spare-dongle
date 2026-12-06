@@ -10,6 +10,9 @@
   `src/survey.*`, `src/chanmove.h` and `src/device.h` include only the C standard library, each
   other and the header `ffi` generates.
   Their tests build them with the host compiler, where no Zephyr, nrfx or ESB header exists.
+- The `hidmap` crate reads the report map of any device that connects, and a panic restarts the
+  board, so it answers every input with a result; its Clippy lints refuse slice indexing and
+  unchecked arithmetic.
 - Radio, USB, flash and the clock reach those modules only through `src/core.c`,
   `src/nuphy_main.c`, `src/unifying_main.c`, `src/bluetooth_main.c`, `src/main.c`, `src/diag.c`
   and `src/store.c`.
@@ -30,15 +33,15 @@
 
 - `wire` is the one definition of the protocol's numbers, the records the firmware stores and
   sends, and their byte layout; the firmware reaches it only through `ffi`, whose C header cbindgen
-  generates from both crates on every build.
+  generates from the crates it links on every build.
 - The hex files in `tool/fixtures` are the wire format as shipped, and `wire`'s tests check its
   encoding against them, so a frame change starts in a fixture.
 - A wire change bumps `VERSION` in `wire/src/lib.rs` once per release, and the version byte in
   `status.hex` holds it.
 - C sets a `struct diag_detail`'s tag only to a generated `DIAG_DETAIL_*` value: Rust reads any
   other tag as undefined behavior, and no check stands between them.
-- `ffi`'s library exports only `diag_*` symbols; the firmware build localizes everything else, so
-  an export under another name fails to link.
+- `ffi`'s library exports only `diag_*` and `hidmap_*` symbols; the firmware build localizes
+  everything else, so an export under another name fails to link.
 
 ## Protocol docs
 

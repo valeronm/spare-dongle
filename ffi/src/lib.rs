@@ -1,12 +1,14 @@
-//! The C interface to the diagnostic protocol: each `out` buffer comes with its capacity, and a
-//! reply that would not fit stops the firmware rather than writing past it.
+//! The C interface to the diagnostic protocol and the report map parser: each `out` buffer comes
+//! with its capacity, and a reply that would not fit stops the firmware rather than writing past
+//! it.
 
 #![no_std]
 
 use core::slice;
 
 use diagwire::{
-    Command, Device, Event, Heard, Minute, Protocol, Request, Status, WatchChannel, WatchHead,
+    Command, Device, DeviceKind, Event, Heard, Minute, Protocol, Request, Status, WatchChannel,
+    WatchHead,
 };
 
 /// # Safety
@@ -239,6 +241,41 @@ pub static diag_nuphy_fixed_channels: [u8; diagwire::NUPHY_FIXED_COUNT] =
 #[allow(non_upper_case_globals)]
 pub static diag_unifying_channels: [u8; diagwire::UNIFYING_CHANNEL_COUNT] =
     diagwire::UNIFYING_CHANNELS;
+
+/// What `hidmap_parse` made of a report map.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HidmapResult {
+    Ok,
+    Malformed,
+    TooLarge,
+    NoKeyboard,
+    NoPointer,
+}
+
+/// Reads a report map as `hidmap::parse` does; `kind` is an enum device_kind, and any kind but a
+/// mouse is read as a keyboard.
+///
+/// # Safety
+/// `map` is valid for `len` bytes, or `len` is 0, and `out` for a write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hidmap_parse(
+    map: *const u8,
+    len: usize,
+    kind: u8,
+    out: *mut hidmap::Hidmap,
+) -> HidmapResult {
+    let kind = DeviceKind::from_code(kind).unwrap_or(DeviceKind::Keyboard);
+    // The C caller's map may not be initialized, and a reference needs a valid one.
+    unsafe { out.write(hidmap::Hidmap::default()) };
+    match hidmap::parse(unsafe { items(map, len) }, kind, unsafe { &mut *out }) {
+        Ok(()) => HidmapResult::Ok,
+        Err(hidmap::Error::Malformed) => HidmapResult::Malformed,
+        Err(hidmap::Error::TooLarge) => HidmapResult::TooLarge,
+        Err(hidmap::Error::NoKeyboard) => HidmapResult::NoKeyboard,
+        Err(hidmap::Error::NoPointer) => HidmapResult::NoPointer,
+    }
+}
 
 unsafe extern "C" {
     fn abort() -> !;
