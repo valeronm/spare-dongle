@@ -191,15 +191,15 @@ static enum hidchan_host_result receiver_forward(uint8_t number, const struct hi
 static const char *map_fault(enum hidmap_result result)
 {
 	switch (result) {
-	case HIDMAP_MALFORMED:
+	case HIDMAP_RESULT_MALFORMED:
 		return "malformed";
-	case HIDMAP_TOO_LARGE:
+	case HIDMAP_RESULT_TOO_LARGE:
 		return "too large";
-	case HIDMAP_NO_KEYBOARD:
+	case HIDMAP_RESULT_NO_KEYBOARD:
 		return "without a keyboard";
-	case HIDMAP_NO_POINTER:
+	case HIDMAP_RESULT_NO_POINTER:
 		return "without a pointer";
-	case HIDMAP_OK:
+	case HIDMAP_RESULT_OK:
 		break;
 	}
 	return "usable";
@@ -472,10 +472,10 @@ static void on_map_read(uint8_t slot)
 
 	len = ble_copy_map(slot, map_bytes, sizeof(map_bytes));
 	result = hidmap_parse(map_bytes, len, kind, &maps[slot]);
-	if (result != HIDMAP_OK) {
+	if (result != HIDMAP_RESULT_OK) {
 		printk("bluetooth %s \"%s\" refused: report map %s\n", what, name,
 		       map_fault(result));
-		if (result == HIDMAP_NO_KEYBOARD || result == HIDMAP_NO_POINTER) {
+		if (result == HIDMAP_RESULT_NO_KEYBOARD || result == HIDMAP_RESULT_NO_POINTER) {
 			forget(slot, btpolicy_peer(&policy, slot), HISTORY_FORGOTTEN_UNUSABLE_MAP);
 		}
 		ble_disconnect(slot);

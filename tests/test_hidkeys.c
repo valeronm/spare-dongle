@@ -11,7 +11,7 @@ static void load(const char *name, enum device_kind kind, struct hidmap *m)
 	uint8_t map[512];
 	size_t len = load_fixture(name, map, sizeof(map));
 
-	CHECK_EQ(hidmap_parse(map, len, kind, m), HIDMAP_OK);
+	CHECK_EQ(hidmap_parse(map, len, kind, m), HIDMAP_RESULT_OK);
 }
 
 static size_t hex(const char *text, uint8_t *out)
@@ -195,7 +195,7 @@ static void a_usage_in_range_is_taken_after_one_out_of_range(void)
 
 	CHECK_EQ(hidmap_parse(two_consumer_usages, sizeof(two_consumer_usages), DEVICE_KIND_KEYBOARD,
 			      &m),
-		 HIDMAP_OK);
+		 HIDMAP_RESULT_OK);
 	hidkeys_reset(&keys);
 	CHECK_EQ(send(&m, 3, "a102e900", out), 1);
 	CHECK_EQ(out[0].kind, REPORT_CONSUMER);

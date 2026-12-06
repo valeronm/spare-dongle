@@ -10,16 +10,16 @@
 #define HIDMAP_FIELDS_MAX 16
 
 enum hidmap_target {
-	HIDMAP_KEYBOARD,
-	HIDMAP_CONSUMER,
-	HIDMAP_SYSTEM,
+	HIDMAP_TARGET_KEYBOARD,
+	HIDMAP_TARGET_CONSUMER,
+	HIDMAP_TARGET_SYSTEM,
 };
 
 enum hidmap_shape {
 	/* count one-bit flags; flag i is usage usage_min + i. */
-	HIDMAP_BITS,
+	HIDMAP_SHAPE_BITS,
 	/* count values of size bits; a value v is usage usage_min + v - logical_min. */
-	HIDMAP_ARRAY,
+	HIDMAP_SHAPE_ARRAY,
 };
 
 struct hidmap_field {
@@ -60,11 +60,11 @@ struct hidmap {
 };
 
 enum hidmap_result {
-	HIDMAP_OK,
-	HIDMAP_MALFORMED,
-	HIDMAP_TOO_LARGE,
-	HIDMAP_NO_KEYBOARD,
-	HIDMAP_NO_POINTER,
+	HIDMAP_RESULT_OK,
+	HIDMAP_RESULT_MALFORMED,
+	HIDMAP_RESULT_TOO_LARGE,
+	HIDMAP_RESULT_NO_KEYBOARD,
+	HIDMAP_RESULT_NO_POINTER,
 };
 
 /* Keeps the keyboard, consumer and system input fields that give their usages as a range; a

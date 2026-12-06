@@ -47,7 +47,7 @@ static int32_t usage_at(const struct hidmap_field *f, const uint8_t *data, uint8
 {
 	uint32_t v = bits_at(data, f->bit_offset + (uint32_t)i * f->size, f->size);
 
-	if (f->shape == HIDMAP_BITS) {
+	if (f->shape == HIDMAP_SHAPE_BITS) {
 		return v ? (int32_t)f->usage_min + i : NO_USAGE;
 	}
 	if (v < f->logical_min || v > f->logical_max) {
@@ -106,8 +106,8 @@ size_t hidkeys_translate(struct hidkeys *k, const struct hidmap *m, uint8_t repo
 	}
 	for (uint8_t i = 0; i < m->count; i++) {
 		const struct hidmap_field *f = &m->fields[i];
-		enum report_kind kind = f->target == HIDMAP_KEYBOARD   ? REPORT_KEYBOARD
-					: f->target == HIDMAP_CONSUMER ? REPORT_CONSUMER
+		enum report_kind kind = f->target == HIDMAP_TARGET_KEYBOARD   ? REPORT_KEYBOARD
+					: f->target == HIDMAP_TARGET_CONSUMER ? REPORT_CONSUMER
 								       : REPORT_SYSTEM;
 
 		if (f->report_id != report_id) {

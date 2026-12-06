@@ -121,9 +121,9 @@ static const struct {
 	uint16_t usage;
 	uint16_t field_page;
 } targets[] = {
-	[HIDMAP_KEYBOARD] = {PAGE_GENERIC_DESKTOP, USAGE_KEYBOARD, PAGE_KEYBOARD},
-	[HIDMAP_CONSUMER] = {PAGE_CONSUMER, USAGE_CONSUMER_CONTROL, PAGE_CONSUMER},
-	[HIDMAP_SYSTEM] = {PAGE_GENERIC_DESKTOP, USAGE_SYSTEM_CONTROL, PAGE_GENERIC_DESKTOP},
+	[HIDMAP_TARGET_KEYBOARD] = {PAGE_GENERIC_DESKTOP, USAGE_KEYBOARD, PAGE_KEYBOARD},
+	[HIDMAP_TARGET_CONSUMER] = {PAGE_CONSUMER, USAGE_CONSUMER_CONTROL, PAGE_CONSUMER},
+	[HIDMAP_TARGET_SYSTEM] = {PAGE_GENERIC_DESKTOP, USAGE_SYSTEM_CONTROL, PAGE_GENERIC_DESKTOP},
 };
 
 static void enter_application(struct parser *p)
@@ -255,10 +255,10 @@ static enum hidmap_result on_input(struct parser *p, uint32_t flags, struct hidm
 	uint64_t width = (uint64_t)p->g.size * p->g.count;
 
 	if (!bits) {
-		return HIDMAP_TOO_LARGE;
+		return HIDMAP_RESULT_TOO_LARGE;
 	}
 	if (*bits + width > UINT16_MAX) {
-		return HIDMAP_MALFORMED;
+		return HIDMAP_RESULT_MALFORMED;
 	}
 	if (p->in_mouse) {
 		pointer_input(p, flags, *bits);
@@ -267,13 +267,13 @@ static enum hidmap_result on_input(struct parser *p, uint32_t flags, struct hidm
 		struct hidmap_field *f;
 
 		if (out->count == HIDMAP_FIELDS_MAX) {
-			return HIDMAP_TOO_LARGE;
+			return HIDMAP_RESULT_TOO_LARGE;
 		}
 		f = &out->fields[out->count++];
 		*f = (struct hidmap_field){
 			.report_id = p->g.report_id,
 			.target = p->target,
-			.shape = (flags & FLAG_VARIABLE) ? HIDMAP_BITS : HIDMAP_ARRAY,
+			.shape = (flags & FLAG_VARIABLE) ? HIDMAP_SHAPE_BITS : HIDMAP_SHAPE_ARRAY,
 			.bit_offset = (uint16_t)*bits,
 			.size = (uint8_t)p->g.size,
 			.count = (uint8_t)p->g.count,
@@ -283,20 +283,20 @@ static enum hidmap_result on_input(struct parser *p, uint32_t flags, struct hidm
 		};
 	}
 	*bits += (uint32_t)width;
-	return HIDMAP_OK;
+	return HIDMAP_RESULT_OK;
 }
 
 static enum hidmap_result on_main(struct parser *p, uint8_t tag, uint32_t value,
 				  struct hidmap *out)
 {
-	enum hidmap_result result = HIDMAP_OK;
+	enum hidmap_result result = HIDMAP_RESULT_OK;
 
 	switch (tag) {
 	case MAIN_INPUT:
 		result = on_input(p, value, out);
 		break;
 	case MAIN_OUTPUT:
-		if (p->in_target && p->target == HIDMAP_KEYBOARD && p->g.page == PAGE_LED &&
+		if (p->in_target && p->target == HIDMAP_TARGET_KEYBOARD && p->g.page == PAGE_LED &&
 		    !out->has_leds) {
 			out->has_leds = true;
 			out->led_report_id = p->g.report_id;
@@ -308,7 +308,7 @@ static enum hidmap_result on_main(struct parser *p, uint8_t tag, uint32_t value,
 		break;
 	case MAIN_COLLECTION:
 		if (p->depth == UINT8_MAX) {
-			return HIDMAP_MALFORMED;
+			return HIDMAP_RESULT_MALFORMED;
 		}
 		if (p->depth == 0 && value == COLLECTION_APPLICATION) {
 			enter_application(p);
@@ -317,7 +317,7 @@ static enum hidmap_result on_main(struct parser *p, uint8_t tag, uint32_t value,
 		break;
 	case MAIN_END_COLLECTION:
 		if (p->depth == 0) {
-			return HIDMAP_MALFORMED;
+			return HIDMAP_RESULT_MALFORMED;
 		}
 		if (--p->depth == 0) {
 			p->in_target = false;
@@ -358,20 +358,20 @@ static enum hidmap_result on_global(struct parser *p, uint8_t tag, const uint8_t
 		break;
 	case GLOBAL_PUSH:
 		if (p->stacked == STACK_DEPTH) {
-			return HIDMAP_MALFORMED;
+			return HIDMAP_RESULT_MALFORMED;
 		}
 		p->stack[p->stacked++] = p->g;
 		break;
 	case GLOBAL_POP:
 		if (p->stacked == 0) {
-			return HIDMAP_MALFORMED;
+			return HIDMAP_RESULT_MALFORMED;
 		}
 		p->g = p->stack[--p->stacked];
 		break;
 	default:
 		break;
 	}
-	return HIDMAP_OK;
+	return HIDMAP_RESULT_OK;
 }
 
 static void on_local(struct parser *p, uint8_t tag, uint32_t value, uint8_t size)
@@ -408,17 +408,17 @@ enum hidmap_result hidmap_parse(const uint8_t *map, size_t len, enum device_kind
 		uint8_t size = prefix & 3;
 		uint8_t type = (prefix >> 2) & 3;
 		uint8_t tag = prefix >> 4;
-		enum hidmap_result result = HIDMAP_OK;
+		enum hidmap_result result = HIDMAP_RESULT_OK;
 		const uint8_t *data = &map[at];
 
 		if (prefix == LONG_ITEM) {
-			return HIDMAP_MALFORMED;
+			return HIDMAP_RESULT_MALFORMED;
 		}
 		if (size == 3) {
 			size = 4;
 		}
 		if (size > len - at) {
-			return HIDMAP_MALFORMED;
+			return HIDMAP_RESULT_MALFORMED;
 		}
 		at += size;
 		if (type == TYPE_MAIN) {
@@ -428,20 +428,20 @@ enum hidmap_result hidmap_parse(const uint8_t *map, size_t len, enum device_kind
 		} else if (type == TYPE_LOCAL) {
 			on_local(&p, tag, unsigned_value(data, size), size);
 		}
-		if (result != HIDMAP_OK) {
+		if (result != HIDMAP_RESULT_OK) {
 			return result;
 		}
 	}
 	if (p.depth != 0) {
-		return HIDMAP_MALFORMED;
+		return HIDMAP_RESULT_MALFORMED;
 	}
 	if (kind == DEVICE_KIND_MOUSE) {
-		return has_pointer(&out->pointer) ? HIDMAP_OK : HIDMAP_NO_POINTER;
+		return has_pointer(&out->pointer) ? HIDMAP_RESULT_OK : HIDMAP_RESULT_NO_POINTER;
 	}
 	for (uint8_t i = 0; i < out->count; i++) {
-		if (out->fields[i].target == HIDMAP_KEYBOARD) {
-			return HIDMAP_OK;
+		if (out->fields[i].target == HIDMAP_TARGET_KEYBOARD) {
+			return HIDMAP_RESULT_OK;
 		}
 	}
-	return HIDMAP_NO_KEYBOARD;
+	return HIDMAP_RESULT_NO_KEYBOARD;
 }
