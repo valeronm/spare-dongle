@@ -910,11 +910,22 @@ fn event_device(
     format!("{device}, address {last:02x}")
 }
 
-/// `s` gives the protocol and the paired Unifying device the event is read against.
+/// A Unifying event carries no address, only its slot, which is fixed to the keyboard's place.
+fn events_named_by_slot(protocol: Protocol) -> bool {
+    protocol == Protocol::Unifying
+}
+
+/// `s` gives the protocol, and `stored` the stored devices the event is read against.
 pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
     let protocol = s.protocol();
     let kind = e.kind.map_or("device", DeviceKind::name);
     let device = |addr: &[u8; EVENT_ADDR_LEN]| event_device(addr, stored, protocol);
+    let in_slot = stored
+        .iter()
+        .find(|d| events_named_by_slot(protocol) && d.slot.is_some() && d.slot == e.slot);
+    let named = in_slot.and_then(|d| d.name.as_deref());
+    let keyboard = named.map_or("keyboard".into(), |name| format!("keyboard {name}"));
+    let link = named.map_or("link".into(), |name| format!("link to keyboard {name}"));
     match e.detail {
         Ok(Detail::Boot { reset_cause }) => {
             format!("booted, {}", reset_by(reset_cause))
@@ -930,9 +941,9 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
         }) => format!(
             "{} after {}, last signal {rssi} dBm, {}, {}",
             match protocol {
-                Protocol::Nuphy => "link lost",
-                Protocol::Unifying => "keyboard silent",
-                Protocol::Bluetooth => "keyboard disconnected",
+                Protocol::Nuphy => "link lost".into(),
+                Protocol::Unifying => format!("{keyboard} silent"),
+                Protocol::Bluetooth => "keyboard disconnected".into(),
             },
             duration(gap_ms),
             since_input(e.time_ms, since_input_s, "key"),
@@ -950,14 +961,19 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
             down_ms,
         }) => match Up::from_code(up) {
             Some(Up::Woke) => format!(
-                "keyboard woke after {} on channel {channel}, signal {rssi} dBm",
+                "{keyboard} woke after {} on channel {channel}, signal {rssi} dBm",
                 duration(down_ms)
             ),
             Some(Up::Again) => format!(
-                "link restored after {} on channel {channel}, signal {rssi} dBm",
+                "{link} restored after {} on channel {channel}, signal {rssi} dBm",
                 duration(down_ms)
             ),
-            _ => format!("link up on channel {channel}, signal {rssi} dBm"),
+            _ => match named {
+                Some(name) => {
+                    format!("keyboard {name} connected on channel {channel}, signal {rssi} dBm")
+                }
+                None => format!("link up on channel {channel}, signal {rssi} dBm"),
+            },
         },
         Ok(Detail::LinkMoved {
             from,
@@ -991,10 +1007,9 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
             kind: device_type,
             store_err,
         }) => {
-            let name = match &s.link {
-                Link::Unifying(u) if u.wpid == wpid => s.device.name.as_deref(),
-                _ => None,
-            };
+            let name = in_slot
+                .filter(|d| d.addr[..2] == wpid)
+                .and_then(|d| d.name.as_deref());
             let kind = unifying_kind(device_type).unwrap_or("device");
             let device = name.map_or(kind.to_string(), |name| format!("{kind} {name}"));
             format!("paired {device}, WPID {}{}", hex(&wpid), saving(store_err))
@@ -1009,10 +1024,15 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
             Protocol::Bluetooth => "pairing attempt timed out".into(),
         },
         Ok(Detail::Reconnect { release_all: true }) => {
-            "keyboard reconnected, held keys released".into()
+            format!("{keyboard} reconnected, held keys released")
         }
-        Ok(Detail::Reconnect { release_all: false }) => "keyboard reconnected".into(),
-        Ok(Detail::Attack) => "forged keystroke, attack mode for 5 s".into(),
+        Ok(Detail::Reconnect { release_all: false }) => format!("{keyboard} reconnected"),
+        Ok(Detail::Attack) => match named {
+            Some(name) => {
+                format!("keyboard {name} in attack mode for 5 s after a forged keystroke")
+            }
+            None => "forged keystroke, attack mode for 5 s".into(),
+        },
         Ok(Detail::KeyboardForgotten { addr }) if events_name_devices(protocol) => {
             format!("keyboard forgotten, {}", device(&addr))
         }
@@ -1073,16 +1093,17 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
             refused,
             control,
         }) => match (Divert::from_code(outcome), control) {
-            (Some(Divert::NoFeature), _) => "keyboard has no keys to divert over HID++".into(),
+            (Some(Divert::NoFeature), _) => format!("{keyboard} has no keys to divert over HID++"),
             (Some(Divert::Unanswered), 0) => {
-                "keyboard did not answer the HID++ feature lookup".into()
+                format!("{keyboard} did not answer the HID++ feature lookup")
             }
             (Some(Divert::Unanswered), cid) => {
-                format!("keyboard did not answer the HID++ divert of control {cid:#06x}")
+                format!("{keyboard} did not answer the HID++ divert of control {cid:#06x}")
             }
             _ => format!(
-                "{diverted} of {} keys diverted over HID++",
-                u16::from(diverted) + u16::from(refused)
+                "{}{diverted} of {} keys diverted over HID++",
+                named.map_or(String::new(), |name| format!("keyboard {name} has ")),
+                u16::from(diverted) + u16::from(refused),
             ),
         },
         Ok(Detail::WheelSet { outcome, steps }) => match Wheel::from_code(outcome) {
@@ -1616,6 +1637,53 @@ mod tests {
     }
 
     #[test]
+    fn six_unifying_slots_mark_each_heard_keyboard() {
+        let s = crate::protocol::tests::six_unifying_keyboards();
+        let keyboard = |slot, octet| StoredDevice {
+            addr: [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, octet],
+            kind: DeviceKind::Keyboard,
+            name: Some("MX Keys".into()),
+            slot: Some(slot),
+            pairing: None,
+        };
+        assert_eq!(
+            texts(device_lines(
+                &[keyboard(0, 0x07), keyboard(4, 0x0b)],
+                Protocol::Unifying,
+                &s.slots
+            )),
+            [
+                "1  keyboard  MX Keys  serial b8bcd5b3, WPID 408a, address 07  connected",
+                "2  keyboard  MX Keys  serial b8bcd5b3, WPID 408a, address 0b  used last",
+            ]
+        );
+    }
+
+    #[test]
+    fn devices_shows_a_sleeping_unifying_keyboard_as_not_connected() {
+        let mut s = crate::protocol::tests::six_unifying_keyboards();
+        s.slots[4].connected = false;
+        let keyboard = |slot, octet| StoredDevice {
+            addr: [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, octet],
+            kind: DeviceKind::Keyboard,
+            name: Some("MX Keys".into()),
+            slot: Some(slot),
+            pairing: None,
+        };
+        assert_eq!(
+            texts(device_lines(
+                &[keyboard(0, 0x07), keyboard(4, 0x0b)],
+                Protocol::Unifying,
+                &s.slots
+            )),
+            [
+                "1  keyboard  MX Keys  serial b8bcd5b3, WPID 408a, address 07  connected",
+                "2  keyboard  MX Keys  serial b8bcd5b3, WPID 408a, address 0b",
+            ]
+        );
+    }
+
+    #[test]
     fn two_places_holding_one_unifying_keyboard_read_differently() {
         let mut keyboard = StoredDevice {
             addr: [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x07],
@@ -1884,11 +1952,12 @@ mod tests {
     #[test]
     fn a_pairing_event_names_the_device_when_it_is_the_one_paired_now() {
         let mx_keys = status_of(Protocol::Unifying);
+        let stored = [mx_keys_in_slot_0()];
         assert_eq!(
             describe_event(
                 &event(EventType::UnifyingPaired, 0x70, 0x15, 1, 0),
                 &mx_keys,
-                &[]
+                &stored
             ),
             "paired keyboard MX Keys, WPID 7015"
         );
@@ -1896,9 +1965,105 @@ mod tests {
             describe_event(
                 &event(EventType::UnifyingPaired, 0x40, 0x82, 2, 0),
                 &mx_keys,
-                &[]
+                &stored
             ),
             "paired mouse, WPID 4082"
+        );
+    }
+
+    fn stored_keyboard(slot: u8, addr: [u8; 7], name: &str) -> StoredDevice {
+        StoredDevice {
+            addr,
+            kind: DeviceKind::Keyboard,
+            name: Some(name.into()),
+            slot: Some(slot),
+            pairing: None,
+        }
+    }
+
+    fn mx_keys_in_slot_0() -> StoredDevice {
+        stored_keyboard(0, [0x70, 0x15, 0xb8, 0xbc, 0xd5, 0xb3, 0x07], "MX Keys")
+    }
+
+    fn k780_in_slot_4() -> StoredDevice {
+        stored_keyboard(4, [0x40, 0x1b, 0x11, 0x22, 0x33, 0x44, 0x0b], "K780")
+    }
+
+    #[test]
+    fn a_pairing_event_names_the_device_paired_in_its_own_slot() {
+        let s = crate::protocol::tests::six_unifying_keyboards();
+        let mut paired = event(EventType::UnifyingPaired, 0x40, 0x1b, 1, 0);
+        paired.slot = Some(4);
+        assert_eq!(
+            describe_event(&paired, &s, &[mx_keys_in_slot_0(), k780_in_slot_4()]),
+            "paired keyboard K780, WPID 401b"
+        );
+    }
+
+    #[test]
+    fn a_pairing_event_names_the_keyboard_stored_in_its_slot() {
+        let s = crate::protocol::tests::six_unifying_keyboards();
+        let stored = [k780_in_slot_4()];
+        let paired = |a, b| Event {
+            slot: Some(4),
+            ..event(EventType::UnifyingPaired, a, b, 1, 0)
+        };
+        assert_eq!(
+            describe_event(&paired(0x40, 0x1b), &s, &stored),
+            "paired keyboard K780, WPID 401b"
+        );
+        assert_eq!(
+            describe_event(&paired(0x40, 0x8a), &s, &stored),
+            "paired keyboard, WPID 408a"
+        );
+    }
+
+    #[test]
+    fn unifying_events_name_the_keyboard_in_their_slot() {
+        let mut s = crate::protocol::tests::six_unifying_keyboards();
+        s.slots[4].connected = false;
+        let stored = [mx_keys_in_slot_0(), k780_in_slot_4()];
+        let in_slot = |slot, e: Event| describe_event(&Event { slot, ..e }, &s, &stored);
+        let on_4 = |e| in_slot(Some(4), e);
+        assert_eq!(
+            on_4(event(EventType::LinkLost, 0xc4, 0xff, 0xff, 2300)),
+            "keyboard K780 silent after 2 s, last signal -60 dBm, no key since boot, noise -"
+        );
+        assert_eq!(
+            on_4(event(EventType::LinkUp, 2, 0xc4, 2, 1_920_000)),
+            "keyboard K780 woke after 32 min 0 s on channel 2, signal -60 dBm"
+        );
+        assert_eq!(
+            on_4(event(EventType::LinkUp, 2, 0xc4, 1, 2000)),
+            "link to keyboard K780 restored after 2 s on channel 2, signal -60 dBm"
+        );
+        assert_eq!(
+            on_4(event(EventType::LinkUp, 2, 0xc4, 0, 0)),
+            "keyboard K780 connected on channel 2, signal -60 dBm"
+        );
+        assert_eq!(
+            on_4(event(EventType::Reconnect, 1, 0, 0, 0)),
+            "keyboard K780 reconnected, held keys released"
+        );
+        assert_eq!(
+            on_4(event(EventType::Attack, 0, 0, 0, 0)),
+            "keyboard K780 in attack mode for 5 s after a forged keystroke"
+        );
+        assert_eq!(
+            on_4(event(EventType::KeysDiverted, 0, 2, 1, 0)),
+            "keyboard K780 has 2 of 3 keys diverted over HID++"
+        );
+        assert_eq!(
+            on_4(event(EventType::KeysDiverted, 1, 0, 0, 0)),
+            "keyboard K780 has no keys to divert over HID++"
+        );
+        assert_eq!(
+            in_slot(Some(2), event(EventType::Reconnect, 0, 0, 0, 0)),
+            "keyboard reconnected"
+        );
+        assert_eq!(
+            in_slot(None, event(EventType::Attack, 0, 0, 0, 0)),
+            "forged keystroke, attack mode for 5 s"
         );
     }
 

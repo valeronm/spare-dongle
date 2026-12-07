@@ -359,13 +359,14 @@ uint16_t core_since_input_s(uint8_t slot)
 	return diag_since_input_s(last < 0 ? -1 : k_uptime_get() - last);
 }
 
-/* The noise watch runs only under ESB, whose protocols have one slot. */
+/* Noise on the shared channel harms the keyboard heard most weakly. */
 static uint8_t threshold_bucket(void)
 {
 	int8_t weakest;
 
-	return history_weakest(&history, 0, &weakest) ? chanwatch_threshold_bucket(weakest)
-						      : CHANWATCH_NO_THRESHOLD;
+	return history_weakest_heard(&history, loop->slot_count, &weakest)
+		       ? chanwatch_threshold_bucket(weakest)
+		       : CHANWATCH_NO_THRESHOLD;
 }
 
 static void scan(void)

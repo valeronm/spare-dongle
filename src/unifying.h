@@ -88,10 +88,10 @@ void unifying_led_want(struct unifying_led *led, uint8_t leds);
 void unifying_led_resend(struct unifying_led *led);
 
 /*
- * Returns true, with *leds to send, while a device is paired and either a resend is requested or
- * the wanted state differs from the last one queued.
+ * Returns true, with *leds to send, while either a resend is requested or the wanted state differs
+ * from the last one queued.
  */
-bool unifying_led_due(const struct unifying_led *led, bool has_device, uint8_t *leds);
+bool unifying_led_due(const struct unifying_led *led, uint8_t *leds);
 
 void unifying_led_sent(struct unifying_led *led, uint8_t leds);
 
@@ -101,18 +101,11 @@ enum unifying_queued {
 	UNIFYING_QUEUED_HIDPP,
 };
 
-/*
- * At most one of the dongle's own frames waits on the active keyboard's pipe, and pairing replies
- * share its taken count. The frame counts as taken once the taken count moves past taken_count,
- * which is sampled before queueing, as the frame can be taken at once.
- */
 struct unifying_queue {
 	enum unifying_queued frame;
-	uint32_t taken_count;
-	/* The radio's count of frames on pipe, sampled before queueing: a frame after it carried
-	 * the queued frame on its acknowledgment. */
+	/* radio_frames_received on the place's pipe, sampled before queueing: ESB hands a queued
+	 * frame to the next packet on the pipe and drops it at the one after. */
 	uint32_t frames_count;
-	uint8_t pipe;
 };
 
 /* Records any frame from the keyboard, including one that failed its checksum. */
@@ -133,29 +126,36 @@ struct unifying_host_msg {
 	struct hidpp_msg m;
 };
 
-struct unifying_session {
-	struct unifying_receiver receiver;
-	struct unifying_pairing pairing;
-	struct unifying_link links[UNIFYING_PLACES];
-	/* A stored place while any is stored, else UNIFYING_NO_PLACE. */
-	uint8_t active;
-	struct unifying_led led;
-	struct hidchan chan;
-	struct device_battery battery;
-	struct unifying_queue queue;
-	struct unifying_sweep sweep;
-	uint8_t channel;
+/* One stored place's keyboard; the place is its slot. */
+struct unifying_keyboard {
+	struct unifying_link link;
 	bool heard;
 	uint64_t heard_ms;
 	int8_t rssi;
 	bool silent;
 	uint64_t silent_since_ms;
 	bool connect_in_silence;
-	/* After a move, silence detection and the release of held keys wait until this time or
-	 * until the keyboard is heard. */
+	/* The session's press order at its last press; 0 before any. */
+	uint32_t pressed;
+	struct unifying_led led;
+	struct hidchan chan;
+	struct device_battery battery;
+	/* The dongle's own frame waiting on the place's pipe, LED or HID++. */
+	struct unifying_queue queue;
+};
+
+struct unifying_session {
+	struct unifying_receiver receiver;
+	struct unifying_pairing pairing;
+	struct unifying_keyboard keyboards[UNIFYING_PLACES];
+	uint32_t presses;
+	/* The host's LED state, which every stored keyboard is sent. */
+	uint8_t leds;
+	struct unifying_sweep sweep;
+	uint8_t channel;
+	/* After a move, each keyboard's silence detection and the release of its held keys wait
+	 * until this time or until that keyboard is heard. */
 	uint64_t search_until_ms;
-	/* A host request the keyboard left unanswered, waiting for the main loop. */
-	struct unifying_host_msg unanswered;
 };
 
 enum unifying_heard {
@@ -169,6 +169,11 @@ enum unifying_heard {
 /* What the caller must do after a frame; zeroed by the call. */
 struct unifying_frame_out {
 	enum unifying_rx_event event;
+	/* The place the frame came from, on its own pipe or as a connect frame; else
+	 * UNIFYING_NO_PLACE. */
+	uint8_t place;
+	/* That place's held keys are to be released (a connect frame). */
+	bool release;
 	uint8_t reply_pipe;
 	size_t reply_len;
 	uint8_t reply[UNIFYING_FRAME_MAX];
@@ -176,22 +181,17 @@ struct unifying_frame_out {
 	uint8_t paired_place;
 	size_t reports;
 	struct report report[UNIFYING_KEYSTROKE_REPORTS];
-	bool release_all;
 	/* A diverted control's usage, carried apart from the media reports. */
 	bool diverted;
 	uint16_t diverted_usage;
 	/* A device-address frame that fails its checksum or a refused keystroke. */
 	bool invalid;
-	/* The frame came from the active keyboard and counts as its packet. */
-	bool from_active;
 	enum unifying_heard heard;
 	/* The clock reading at the frame for UNIFYING_HEARD_FIRST; otherwise the time since the
 	 * silence was noticed. */
 	uint32_t down_ms;
 	bool reconnected;
 	bool attack_started;
-	/* The active keyboard was heard for the first time or took over from another. */
-	bool active_identified;
 	/* Listening on pipes drops the queued replies, so it precedes any reply this call queues. */
 	bool listen;
 	uint8_t pipes;
@@ -199,17 +199,29 @@ struct unifying_frame_out {
 	struct unifying_host_msg for_host;
 };
 
+/* What the tick asks the caller to queue on one place's pipe. */
+struct unifying_send {
+	uint8_t place;
+	enum unifying_queued frame;
+	/* Meaningful only for UNIFYING_QUEUED_LED. */
+	uint8_t leds;
+	size_t len;
+	uint8_t bytes[UNIFYING_FRAME_MAX];
+};
+
 /* What the caller must do after a tick; zeroed by the call. */
 struct unifying_tick_out {
-	bool went_silent;
-	/* Time since the last frame when the silence was noticed. */
-	uint32_t silent_ms;
-	bool release_all;
-	bool send_led;
-	uint8_t leds;
-	size_t hidpp_len;
-	uint8_t hidpp[UNIFYING_FRAME_MAX];
-	struct hidpp_event hidpp_event;
+	/* Bits by place. */
+	uint8_t went_silent;
+	uint8_t release;
+	/* Time since the place's last frame when its silence was noticed. */
+	uint32_t silent_ms[UNIFYING_PLACES];
+	size_t sends;
+	struct unifying_send send[UNIFYING_PLACES];
+	/* By place. */
+	struct hidpp_event hidpp_event[UNIFYING_PLACES];
+	/* By place: the host request a keyboard that went silent left unanswered. */
+	struct unifying_host_msg unanswered[UNIFYING_PLACES];
 	bool attempt_expired;
 	/* The handshake step an expired attempt had answered, 1 or 2. */
 	uint8_t expired_step;
@@ -221,11 +233,14 @@ struct unifying_tick_out {
 };
 
 struct unifying_forget_out {
-	bool release_all;
+	/* The forgotten place held keys; release its slot. */
+	bool release;
 	bool window_closed;
 	bool set_channel;
 	uint8_t channel;
 	uint8_t pipes;
+	/* The host request the forgotten keyboard left unanswered. */
+	struct unifying_host_msg unanswered;
 };
 
 void unifying_session_init(struct unifying_session *s, const struct unifying_receiver *r);
@@ -233,8 +248,8 @@ void unifying_session_init(struct unifying_session *s, const struct unifying_rec
 void unifying_session_restore(struct unifying_session *s, uint8_t place,
 			      const uint8_t record[UNIFYING_RECORD_LEN]);
 /* Drops the place's keyboard and keeps the pairing window unless it cuts a pairing short; out tells
- * the caller to release the keys when it was the active one, to set the channel when it changed, to
- * log a closed window, and to listen on pipes. */
+ * the caller to release the place's keys, to set the channel when it changed, to log a closed
+ * window, to listen on pipes, and to answer the host request the keyboard held. */
 void unifying_session_forget(struct unifying_session *s, uint8_t place,
 			     struct unifying_forget_out *out);
 
@@ -245,8 +260,9 @@ bool unifying_session_frame(struct unifying_session *s, uint8_t pipe, const uint
 			    const uint8_t nonce[UNIFYING_NONCE_LEN], unifying_aes_fn aes,
 			    struct unifying_frame_out *out);
 
+/* frames[place] is radio_frames_received on the place's pipe. */
 void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool leds_changed,
-			   uint8_t host_leds, uint32_t taken_count,
+			   uint8_t host_leds, const uint32_t frames[UNIFYING_PLACES],
 			   struct unifying_tick_out *out);
 
 /* Moves a paired session with pairing closed to channel, one of the pairing channels; the caller
@@ -254,33 +270,35 @@ void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool led
 enum chanmove_result unifying_session_move(struct unifying_session *s, uint8_t channel,
 					   uint64_t now_ms);
 
-void unifying_session_led_queued(struct unifying_session *s, uint8_t leds, uint32_t taken_count);
-
-void unifying_session_hidpp_queued(struct unifying_session *s, uint32_t taken_count,
+void unifying_session_led_queued(struct unifying_session *s, uint8_t place, uint8_t leds,
+				 uint32_t frames_count);
+void unifying_session_hidpp_queued(struct unifying_session *s, uint8_t place,
 				   uint32_t frames_count);
-/* The HID++ frame the last tick gave could not be queued; it is given again. */
-void unifying_session_hidpp_unqueued(struct unifying_session *s);
+/* The HID++ frame the last tick gave the place could not be queued; it is given again. */
+void unifying_session_hidpp_unqueued(struct unifying_session *s, uint8_t place);
 
-/* The replies queued on the radio were dropped. */
-void unifying_session_replies_dropped(struct unifying_session *s, uint32_t frames_count,
-				      uint64_t now_ms);
+/* Every queued frame was dropped; frames[place] as for the tick. */
+void unifying_session_replies_dropped(struct unifying_session *s,
+				      const uint32_t frames[UNIFYING_PLACES], uint64_t now_ms);
 
 /* False when every place is stored. */
 bool unifying_session_open_pairing(struct unifying_session *s, uint64_t now_ms);
 
-bool unifying_session_connected(const struct unifying_session *s, uint64_t now_ms);
+bool unifying_session_place_connected(const struct unifying_session *s, uint8_t place,
+				      uint64_t now_ms);
+/* The connected keyboard pressed last, or else the one heard last. */
+bool unifying_session_used_last(const struct unifying_session *s, uint8_t place, uint64_t now_ms);
 
-/* Call before each frame: the frame that proves a HID++ request was taken may carry its reply. */
-void unifying_session_taken(struct unifying_session *s, uint32_t taken_count, uint64_t now_ms);
+/* Call before each frame from place, with radio_frames_received on its pipe: the frame that
+ * proves a HID++ request was taken may carry its reply. */
+void unifying_session_taken(struct unifying_session *s, uint8_t place, uint32_t frames_count,
+			    uint64_t now_ms);
 /* Fills the stored keyboards, numbered by place plus one. */
 void unifying_session_view(const struct unifying_session *s, uint64_t now_ms,
 			   struct receiver_view *v);
 enum hidchan_host_result unifying_session_from_host(struct unifying_session *s, uint8_t number,
 						    const struct hidpp_msg *request,
 						    uint64_t now_ms, struct hidpp_msg *reply);
-/* Takes the host request the keyboard left unanswered, with its receiver number. */
-bool unifying_session_take_unanswered(struct unifying_session *s, uint8_t *number,
-				      struct hidpp_msg *request);
 
 /* Points *out at the channels unifying_session_move accepts and returns how many. */
 size_t unifying_session_channels(const uint8_t **out);

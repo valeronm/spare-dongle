@@ -418,6 +418,33 @@ static void test_weakest_is_per_slot(void)
 	CHECK_EQ(weakest, -90);
 }
 
+static void test_weakest_heard_is_the_weakest_of_the_slots_heard(void)
+{
+	struct history_totals t = {0};
+	int8_t weakest = 0;
+
+	history_init(&h, 0, &t);
+	CHECK(!history_weakest_heard(&h, 6, &weakest));
+	history_rssi(&h, 4, -85);
+	CHECK(history_weakest_heard(&h, 6, &weakest));
+	CHECK_EQ(weakest, -85);
+	history_rssi(&h, 0, -60);
+	history_rssi(&h, 2, -90);
+	CHECK(history_weakest_heard(&h, 6, &weakest));
+	CHECK_EQ(weakest, -90);
+	CHECK(history_weakest_heard(&h, 2, &weakest));
+	CHECK_EQ(weakest, -60);
+	history_tick(&h, MINUTE, &t);
+	history_rssi(&h, 0, -50);
+	CHECK(history_weakest_heard(&h, 6, &weakest));
+	CHECK_EQ(weakest, -90);
+	history_tick(&h, 2 * MINUTE, &t);
+	CHECK(history_weakest_heard(&h, 6, &weakest));
+	CHECK_EQ(weakest, -50);
+	history_tick(&h, 3 * MINUTE, &t);
+	CHECK(!history_weakest_heard(&h, 6, &weakest));
+}
+
 int main(void)
 {
 	RUN(test_weakest_is_absent_without_packets);
@@ -442,5 +469,6 @@ int main(void)
 	RUN(test_each_slot_has_its_own_gaps_and_losses);
 	RUN(test_an_event_about_no_slot_leaves_the_readings);
 	RUN(test_weakest_is_per_slot);
+	RUN(test_weakest_heard_is_the_weakest_of_the_slots_heard);
 	return TEST_EXIT();
 }

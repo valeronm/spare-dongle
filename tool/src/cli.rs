@@ -99,8 +99,8 @@ fn labeled(rows: Vec<(&str, String)>) -> Vec<String> {
 }
 
 fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, String)> {
-    let (label, details) = match &s.link {
-        Link::Unifying(k) if slot.holds_device() => {
+    let (label, details) = match (&s.link, &d.unifying) {
+        (_, Some(k)) if slot.holds_device() => {
             let (label, kind) = match unifying_kind(k.kind) {
                 Some(kind) => (kind, String::new()),
                 None => ("device", format!(", type {:#04x}", k.kind)),
@@ -108,7 +108,7 @@ fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, Stri
             let details = format!(", serial {}, WPID {}{kind}", hex(&k.serial), hex(&k.wpid));
             (label, details)
         }
-        Link::Nuphy(nuphy) => (
+        (Link::Nuphy(nuphy), _) => (
             slot.kind.name(),
             nuphy
                 .keyboard_id
@@ -476,8 +476,8 @@ pub fn history<T: Transport>(
 /// The slot holding the one device of a protocol that carries only one, its keyboard.
 fn only_slot(protocol: Protocol) -> Option<u8> {
     match protocol {
-        Protocol::Nuphy | Protocol::Unifying => Some(0),
-        Protocol::Bluetooth => None,
+        Protocol::Nuphy => Some(0),
+        Protocol::Unifying | Protocol::Bluetooth => None,
     }
 }
 
@@ -517,11 +517,12 @@ fn shared_rows<T: Transport>(
     minutes: u32,
 ) -> Result<Vec<(u32, String)>> {
     let protocol = s.protocol();
-    let device = only_slot(protocol)
-        .and_then(|slot| s.slot(slot))
-        .map(|slot| slot.kind);
     // Every slot's reply carries the link-wide fields.
     let slot = shown_slots(&s.slots)[0];
+    let device = s
+        .slot(slot)
+        .map(|slot| slot.kind)
+        .filter(|_| protocol != Protocol::Bluetooth);
     minute_rows(dev, s, slot, minutes, |m| minute_line(protocol, m, device))
 }
 
@@ -800,7 +801,7 @@ mod tests {
         awaited, clicked, clicked_entered, mouse_status, nuphy, opened, status_of,
         status_with_window, unifying, unpaired,
     };
-    use crate::protocol::{Command, Pairing, Protocol};
+    use crate::protocol::{Command, DeviceKind, Pairing, Protocol};
 
     #[test]
     fn the_pairing_row_names_the_picked_device() {
@@ -917,6 +918,57 @@ mod tests {
         );
     }
 
+    /// A Unifying dongle with an MX Keys in slot 0 and a K780 in slot 4, answering each slot's
+    /// status as the slot asked.
+    fn two_unifying_keyboards() -> Device<Fake> {
+        Device::new(
+            Fake::new(|req| {
+                assert_eq!(req[0], Command::Status as u8);
+                let slot = req[6];
+                let reply = crate::protocol::tests::edit(
+                    &crate::protocol::tests::status_running(Protocol::Unifying as u8),
+                    |w| {
+                        w.slot_count = 6;
+                        w.slots = [diagwire::Slot {
+                            kind: DeviceKind::Keyboard as u8,
+                            stored: false,
+                            ready: false,
+                            used_last: false,
+                        }; 6];
+                        for n in [0, 4] {
+                            w.slots[n].stored = true;
+                            w.slots[n].ready = true;
+                        }
+                        w.slot = slot;
+                        if slot == 4 {
+                            w.keyboard_id[..2].copy_from_slice(&[0x40, 0x1b]);
+                            w.keyboard_serial = [0x11, 0x22, 0x33, 0x44];
+                            w.name = [0; diagwire::NAME_MAX];
+                            w.name[..4].copy_from_slice(b"K780");
+                        }
+                    },
+                );
+                parts(req[0], req[1], &reply)
+            }),
+            0,
+        )
+    }
+
+    #[test]
+    fn each_unifying_keyboard_shows_its_own_serial_and_wpid() {
+        let mut dev = two_unifying_keyboards();
+        let s = dev.status().unwrap();
+        let lines = status_lines(&s, &dev.shown(&s).unwrap());
+        let keyboards: Vec<_> = lines.iter().filter(|l| l.starts_with("keyboard")).collect();
+        assert_eq!(
+            keyboards,
+            [
+                "keyboard  MX Keys, serial b8bcd5b3, WPID 7015, connected",
+                "keyboard  K780, serial 11223344, WPID 401b, connected",
+            ]
+        );
+    }
+
     #[test]
     fn a_bluetooth_status_has_a_section_for_each_shown_slot() {
         let s = mouse_status();
@@ -932,6 +984,7 @@ mod tests {
             pairing: None,
             battery: None,
             link: None,
+            unifying: None,
         };
         assert_eq!(
             status_lines(&s, &[keyboard, s.device.clone()]),
@@ -1714,6 +1767,63 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             "MX Master 3S · Bolt is not connected, and the dongle holds a history only for a device that is"
+        );
+    }
+
+    fn unifying_keyboards(slots: [u8; 2]) -> Vec<u8> {
+        crate::protocol::tests::devices_edited(|d| {
+            for (device, (slot, name)) in
+                d.iter_mut().zip(slots.into_iter().zip(["MX Keys", "K780"]))
+            {
+                device.kind = DeviceKind::Keyboard as u8;
+                device.pairing = 0;
+                device.slot = slot;
+                device.name = [0; diagwire::NAME_MAX];
+                device.name[..name.len()].copy_from_slice(name.as_bytes());
+            }
+        })
+    }
+
+    #[test]
+    fn a_unifying_keyboards_history_is_in_its_own_slot() {
+        let mut dev = devices_dev(unifying_keyboards([0, 4]));
+        assert_eq!(
+            history_slot(&mut dev, Protocol::Unifying, 2).unwrap(),
+            ("keyboard  K780".to_string(), 4)
+        );
+    }
+
+    #[test]
+    fn a_sleeping_unifying_keyboards_history_reads_its_own_slot() {
+        let mut s = crate::protocol::tests::six_unifying_keyboards();
+        s.minute_next = 1442;
+        s.minute_oldest = 0;
+        s.slots[4].connected = false;
+        let (title, slot) = history_slot(
+            &mut devices_dev(unifying_keyboards([0, 4])),
+            Protocol::Unifying,
+            2,
+        )
+        .unwrap();
+        assert_eq!(title, "keyboard  K780");
+        let row = "packets     4  signal -  latency -";
+        assert_eq!(
+            device_rows(&mut history_dev(), &s, slot, 2).unwrap(),
+            [(1440, row.to_string()), (1441, row.to_string())]
+        );
+    }
+
+    #[test]
+    fn a_unifying_history_with_no_device_asked_shows_the_first_stored_keyboard() {
+        let mut s = crate::protocol::tests::six_unifying_keyboards();
+        s.minute_next = 1442;
+        s.minute_oldest = 0;
+        s.slots[0].stored = false;
+        s.slots[0].connected = false;
+        let row = "invalid   0  dropped   0  usb-retries   0  keyboard: packets     1  signal -  latency -  noise -";
+        assert_eq!(
+            shared_rows(&mut history_dev(), &s, 2).unwrap(),
+            [(1440, row.to_string()), (1441, row.to_string())]
         );
     }
 

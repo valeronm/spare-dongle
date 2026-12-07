@@ -62,6 +62,8 @@ void history_latency(struct history *h, uint8_t slot, uint32_t delay_us);
 /* The slot's weakest reading over the current and the previous minute; false when neither had
  * one. */
 bool history_weakest(const struct history *h, uint8_t slot, int8_t *out);
+/* The weakest reading of the first slots over the same minutes; false when none had one. */
+bool history_weakest_heard(const struct history *h, uint8_t slots, int8_t *out);
 
 /* A gap or loss event records the readings since its slot's last history_rssi in place of e's
  * noise. */

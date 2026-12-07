@@ -244,6 +244,8 @@ pub struct SlotStatus {
     pub battery: Option<Battery>,
     /// `None` for a slot without a Bluetooth link.
     pub link: Option<DeviceLink>,
+    /// `None` outside Unifying.
+    pub unifying: Option<UnifyingLink>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -328,7 +330,7 @@ pub struct UnifyingLink {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
     Nuphy(NuphyLink),
-    Unifying(UnifyingLink),
+    Unifying,
     Bluetooth,
 }
 
@@ -336,7 +338,7 @@ impl Link {
     pub fn protocol(&self) -> Protocol {
         match self {
             Self::Nuphy(_) => Protocol::Nuphy,
-            Self::Unifying(_) => Protocol::Unifying,
+            Self::Unifying => Protocol::Unifying,
             Self::Bluetooth => Protocol::Bluetooth,
         }
     }
@@ -488,7 +490,7 @@ impl Status {
     /// The channels a move can send the link to, ascending.
     pub fn keyboard_channels(&self) -> Vec<u8> {
         let mut channels: Vec<u8> = match &self.link {
-            Link::Unifying(_) => UNIFYING_CHANNELS.to_vec(),
+            Link::Unifying => UNIFYING_CHANNELS.to_vec(),
             Link::Bluetooth => Vec::new(),
             Link::Nuphy(nuphy) => NUPHY_FIXED_CHANNELS
                 .into_iter()
@@ -597,6 +599,11 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
                 params,
                 asked: (w.asked.interval_min != 0).then_some(w.asked),
             }),
+            unifying: (protocol == Protocol::Unifying).then(|| UnifyingLink {
+                wpid: [w.keyboard_id[0], w.keyboard_id[1]],
+                serial: w.keyboard_serial,
+                kind: w.keyboard_type,
+            }),
         },
     }))
 }
@@ -668,7 +675,7 @@ pub struct StoredDevice {
     pub addr: [u8; ADDR_LEN],
     pub kind: DeviceKind,
     pub name: Option<String>,
-    /// The slot it is connected in.
+    /// The slot it holds; whether it is connected is in the slot table.
     pub slot: Option<u8>,
     /// `None` under NuPhy and Unifying.
     pub pairing: Option<Pairing>,
@@ -719,18 +726,13 @@ pub fn read_devices(payload: &[u8]) -> Result<Vec<StoredDevice>> {
 }
 
 fn read_link(w: &diagwire::Status, protocol: Protocol) -> Link {
-    let id = w.keyboard_id;
     match protocol {
         Protocol::Bluetooth => Link::Bluetooth,
-        Protocol::Unifying => Link::Unifying(UnifyingLink {
-            wpid: [id[0], id[1]],
-            serial: w.keyboard_serial,
-            kind: w.keyboard_type,
-        }),
+        Protocol::Unifying => Link::Unifying,
         Protocol::Nuphy => Link::Nuphy(NuphyLink {
             own: present(w.own),
             forced: present(w.forced),
-            keyboard_id: present(id),
+            keyboard_id: present(w.keyboard_id),
         }),
     }
 }
@@ -1043,6 +1045,26 @@ pub(crate) mod tests {
         s
     }
 
+    /// A Unifying dongle with six keyboard slots, the keyboards in slots 0 and 4 heard and slot 4's
+    /// used last.
+    pub(crate) fn six_unifying_keyboards() -> Status {
+        let payload = edit(&status_running(Protocol::Unifying as u8), |s| {
+            s.slot_count = 6;
+            s.slots = [diagwire::Slot {
+                kind: DeviceKind::Keyboard as u8,
+                stored: true,
+                ready: false,
+                used_last: false,
+            }; 6];
+            s.slots[0].ready = true;
+            s.slots[4].ready = true;
+            s.slots[4].used_last = true;
+        });
+        let mut s = read_status(&payload).unwrap().unwrap();
+        s.pairing_window = PairingWindow::Closed;
+        s
+    }
+
     pub(crate) fn opened(mut s: Status) -> Status {
         s.pairing_window = PairingWindow::Open;
         s
@@ -1064,10 +1086,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn unifying(s: &mut Status) -> &mut UnifyingLink {
-        match &mut s.link {
-            Link::Unifying(unifying) => unifying,
-            _ => panic!("not a Unifying status"),
-        }
+        s.device.unifying.as_mut().expect("not a Unifying status")
     }
 
     pub(crate) fn unpaired(protocol: Protocol) -> Status {
@@ -1306,12 +1325,13 @@ pub(crate) mod tests {
                     pairing: None,
                     battery: Some(Battery::Level(85, Some(ChargeState::Charging))),
                     link: Some(FIXTURE_LINK),
+                    unifying: None,
                 },
             })
         );
         assert_eq!(
-            decoded(&status_running(Protocol::Unifying as u8)).map(|s| s.link),
-            Some(Link::Unifying(UnifyingLink {
+            decoded(&status_running(Protocol::Unifying as u8)).map(|s| s.device.unifying),
+            Some(Some(UnifyingLink {
                 wpid: [0x70, 0x15],
                 serial: [0xb8, 0xbc, 0xd5, 0xb3],
                 kind: 1,
@@ -1411,6 +1431,7 @@ pub(crate) mod tests {
                     }),
                     battery: None,
                     link: Some(FIXTURE_LINK),
+                    unifying: None,
                 },
             })
         );

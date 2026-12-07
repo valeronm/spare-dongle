@@ -19,7 +19,7 @@ _Static_assert(sizeof(((struct diag_status *)0)->keyboard_serial) == UNIFYING_SE
 
 static struct unifying_session session;
 static uint8_t next_nonce[UNIFYING_NONCE_LEN];
-/* The time the loop's pass gives its tick: a window opened at a later time reads as expired. */
+/* A time no later than the pass's tick: a window opened at a later time reads as expired. */
 static uint64_t pass_ms;
 
 static void print_hex(const char *label, const uint8_t *buf, size_t len)
@@ -51,15 +51,6 @@ static void aes_ecb(const uint8_t key[UNIFYING_KEY_LEN], const uint8_t in[UNIFYI
 	memcpy(out, ecb_block.cipher, sizeof(ecb_block.cipher));
 }
 
-static bool active_pipe(uint8_t *pipe)
-{
-	if (session.active == UNIFYING_NO_PLACE) {
-		return false;
-	}
-	*pipe = unifying_place_pipe(session.active);
-	return true;
-}
-
 static void on_paired(uint8_t place)
 {
 	const struct unifying_device *d = &session.pairing.devices[place];
@@ -69,8 +60,8 @@ static void on_paired(uint8_t place)
 	unifying_record_of(&session.pairing, place, record);
 	err = store_save_unifying(place, record, sizeof(record));
 	printk("pairing saved in place %u: %d\n", place, err);
-	core_slot_paired(0);
-	core_log(0, DEVICE_KIND_KEYBOARD,
+	core_slot_paired(place);
+	core_log(place, DEVICE_KIND_KEYBOARD,
 		 (struct diag_detail){.tag = DIAG_DETAIL_UNIFYING_PAIRED,
 				      .UNIFYING_PAIRED = {.wpid = {d->wpid[0], d->wpid[1]},
 							  .kind = d->type,
@@ -123,42 +114,24 @@ static void report_pairing(enum unifying_rx_event event, const uint8_t *reply, s
 	}
 }
 
-static void queue_leds(uint8_t leds)
+static void queue_send(const struct unifying_send *send)
 {
-	uint8_t frame[UNIFYING_LED_FRAME_LEN];
-	uint32_t taken;
-	uint8_t pipe;
-	size_t n = unifying_led_frame(leds, frame);
+	uint8_t pipe = unifying_place_pipe(send->place);
+	uint32_t frames = radio_frames_received(pipe);
+	int err = radio_reply(pipe, send->bytes, send->len);
 
-	if (!active_pipe(&pipe)) {
+	if (send->frame == UNIFYING_QUEUED_LED) {
+		if (err == 0) {
+			unifying_session_led_queued(&session, send->place, send->leds, frames);
+		}
 		return;
 	}
-	taken = radio_replies_taken();
-	if (radio_reply(pipe, frame, n) == 0) {
-		unifying_session_led_queued(&session, leds, taken);
-	}
-}
-
-static void queue_hidpp(const uint8_t *frame, size_t len)
-{
-	uint32_t taken;
-	uint32_t frames;
-	uint8_t pipe;
-	int err;
-
-	if (!active_pipe(&pipe)) {
-		unifying_session_hidpp_unqueued(&session);
-		return;
-	}
-	taken = radio_replies_taken();
-	frames = radio_frames_received(pipe);
-	err = radio_reply(pipe, frame, len);
 	if (err) {
 		printk("queueing HID++ request failed: %d\n", err);
-		unifying_session_hidpp_unqueued(&session);
+		unifying_session_hidpp_unqueued(&session, send->place);
 		return;
 	}
-	unifying_session_hidpp_queued(&session, taken, frames);
+	unifying_session_hidpp_queued(&session, send->place, frames);
 }
 
 static uint8_t link_up_kind(enum unifying_heard h)
@@ -173,10 +146,10 @@ static uint8_t link_up_kind(enum unifying_heard h)
 	}
 }
 
-static void log_hidpp_event(const struct hidpp_event *e)
+static void log_hidpp_event(uint8_t place, const struct hidpp_event *e)
 {
 	if (e->pending) {
-		core_log(0, DEVICE_KIND_KEYBOARD, e->detail);
+		core_log(place, DEVICE_KIND_KEYBOARD, e->detail);
 	}
 }
 
@@ -184,15 +157,16 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 {
 	if (out->invalid) {
 		core_count(CORE_INVALID);
-	} else if (out->from_active) {
-		core_packet(0);
-		core_rssi(0, item->rssi);
+	} else if (out->place != UNIFYING_NO_PLACE &&
+		   item->pipe == unifying_place_pipe(out->place)) {
+		core_packet(out->place);
+		core_rssi(out->place, item->rssi);
 	}
 	if (out->listen) {
 		listen(out->pipes);
 	}
 	if (out->heard != UNIFYING_HEARD_NONE) {
-		core_log(0, DEVICE_KIND_KEYBOARD,
+		core_log(out->place, DEVICE_KIND_KEYBOARD,
 			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_UP,
 					      .LINK_UP = {.channel = session.channel,
 							  .rssi = item->rssi,
@@ -200,12 +174,13 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 							  .down_ms = out->down_ms}});
 	}
 	if (out->reconnected) {
-		core_log(0, DEVICE_KIND_KEYBOARD,
+		core_log(out->place, DEVICE_KIND_KEYBOARD,
 			 (struct diag_detail){.tag = DIAG_DETAIL_RECONNECT,
-					      .RECONNECT = {.release_all = out->release_all}});
+					      .RECONNECT = {.release_all = out->release}});
 	}
 	if (out->attack_started) {
-		core_log(0, DEVICE_KIND_KEYBOARD, (struct diag_detail){.tag = DIAG_DETAIL_ATTACK});
+		core_log(out->place, DEVICE_KIND_KEYBOARD,
+			 (struct diag_detail){.tag = DIAG_DETAIL_ATTACK});
 	}
 	if (out->event == UNIFYING_RX_ANSWERED_1) {
 		sys_rand_get(next_nonce, sizeof(next_nonce));
@@ -225,18 +200,27 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 		on_paired(out->paired_place);
 		report_found(out->paired_place);
 	}
-	if (out->release_all) {
-		core_release_keys();
+	if (out->release) {
+		core_release_device(out->place);
 	}
 	for (size_t i = 0; i < out->reports; i++) {
-		core_submit(0, &out->report[i], &item->received_us);
+		core_submit(out->place, &out->report[i], &item->received_us);
 	}
 	if (out->diverted) {
-		core_submit_diverted(0, out->diverted_usage, &item->received_us);
+		core_submit_diverted(out->place, out->diverted_usage, &item->received_us);
 	}
-	log_hidpp_event(&out->hidpp_event);
+	if (out->place != UNIFYING_NO_PLACE) {
+		log_hidpp_event(out->place, &out->hidpp_event);
+	}
 	if (out->for_host.number != 0) {
 		core_hidpp_to_host(out->for_host.number, &out->for_host.m);
+	}
+}
+
+static void send_unanswered(const struct unifying_host_msg *unanswered)
+{
+	if (unanswered->number != 0) {
+		core_hidpp_unanswered(unanswered->number, &unanswered->m);
 	}
 }
 
@@ -245,21 +229,24 @@ static void apply_tick(const struct unifying_tick_out *out)
 	if (out->listen) {
 		listen(out->pipes);
 	}
-	if (out->release_all) {
-		core_release_keys();
+	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
+		if (out->release & 1u << place) {
+			core_release_device(place);
+		}
 	}
-	if (out->send_led) {
-		queue_leds(out->leds);
+	for (size_t i = 0; i < out->sends; i++) {
+		queue_send(&out->send[i]);
 	}
-	if (out->hidpp_len != 0) {
-		queue_hidpp(out->hidpp, out->hidpp_len);
-	}
-	if (out->went_silent) {
-		core_log(0, DEVICE_KIND_KEYBOARD,
-			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_LOST,
-					      .LINK_LOST = {.rssi = session.rssi,
-							    .since_input_s = core_since_input_s(0),
-							    .gap_ms = out->silent_ms}});
+	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
+		if (out->went_silent & 1u << place) {
+			core_log(place, DEVICE_KIND_KEYBOARD,
+				 (struct diag_detail){
+					 .tag = DIAG_DETAIL_LINK_LOST,
+					 .LINK_LOST = {.rssi = session.keyboards[place].rssi,
+						       .since_input_s = core_since_input_s(place),
+						       .gap_ms = out->silent_ms[place]}});
+		}
+		send_unanswered(&out->unanswered[place]);
 	}
 	if (out->attempt_expired) {
 		printk("pairing timed out\n");
@@ -274,7 +261,9 @@ static void apply_tick(const struct unifying_tick_out *out)
 	if (out->set_channel) {
 		core_set_channel(out->channel);
 	}
-	log_hidpp_event(&out->hidpp_event);
+	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
+		log_hidpp_event(place, &out->hidpp_event[place]);
+	}
 }
 
 static struct radio_config unifying_radio(const struct unifying_receiver *r, uint8_t channel)
@@ -306,10 +295,19 @@ static int movable(void)
 	return unifying_session_movable(&session);
 }
 
+static void frames_received(uint32_t frames[UNIFYING_PLACES])
+{
+	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
+		frames[place] = radio_frames_received(unifying_place_pipe(place));
+	}
+}
+
 static void replies_dropped(void)
 {
-	unifying_session_replies_dropped(&session, radio_frames_received(session.queue.pipe),
-					 (uint64_t)k_uptime_get());
+	uint32_t frames[UNIFYING_PLACES];
+
+	frames_received(frames);
+	unifying_session_replies_dropped(&session, frames, (uint64_t)k_uptime_get());
 }
 
 static enum chanmove_result move_on_request(uint8_t channel, uint8_t *from)
@@ -323,71 +321,61 @@ static bool pairing(void)
 	return unifying_pairing_active(&session.pairing, (uint64_t)k_uptime_get());
 }
 
+_Static_assert(UNIFYING_PLACES <= DEVICE_SLOTS, "a slot per place");
+
 static void slots(struct diag_slot *out)
 {
-	out[0] = (struct diag_slot){
-		.kind = DEVICE_KIND_KEYBOARD,
-		.stored = unifying_has_device(&session.pairing),
-		.ready = unifying_session_connected(&session, (uint64_t)k_uptime_get()),
-	};
-	out[0].used_last = out[0].ready;
+	uint64_t now = (uint64_t)k_uptime_get();
+
+	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
+		out[place] = (struct diag_slot){
+			.kind = DEVICE_KIND_KEYBOARD,
+			.stored = session.pairing.stored[place],
+			.ready = unifying_session_place_connected(&session, place, now),
+			.used_last = unifying_session_used_last(&session, place, now),
+		};
+	}
 }
 
 static void fill_status(struct diag_status *st, uint8_t slot)
 {
 	uint64_t now = (uint64_t)k_uptime_get();
+	const struct unifying_keyboard *k = &session.keyboards[slot];
 
-	ARG_UNUSED(slot);
 	st->pairing_window = unifying_pairing_window(&session.pairing, now);
 	st->channel = session.channel;
-	if (session.heard) {
-		st->last_rssi = session.rssi;
-		st->last_rx_age_ms = (uint32_t)MIN(now - session.heard_ms, UINT32_MAX - 1);
+	if (k->heard) {
+		st->last_rssi = k->rssi;
+		st->last_rx_age_ms = (uint32_t)MIN(now - k->heard_ms, UINT32_MAX - 1);
 	}
-	if (unifying_has_device(&session.pairing)) {
-		const struct unifying_device *d = &session.pairing.devices[session.active];
+	if (session.pairing.stored[slot]) {
+		const struct unifying_device *d = &session.pairing.devices[slot];
 
 		memcpy(st->keyboard_id, d->wpid, sizeof(d->wpid));
 		memcpy(st->keyboard_serial, d->serial, sizeof(st->keyboard_serial));
 		st->keyboard_type = d->type;
 		memcpy(st->name, d->name, sizeof(d->name));
-		st->battery = session.battery;
+		st->battery = k->battery;
 	}
 }
 
-static void listed(struct diag_device *out, uint8_t place, uint64_t now)
-{
-	const struct unifying_device *d = &session.pairing.devices[place];
-	bool connected = place == session.active &&
-			 unifying_session_connected(&session, now);
-
-	*out = (struct diag_device){.kind = DEVICE_KIND_KEYBOARD,
-				    .slot = connected ? 0 : DEVICE_NO_SLOT};
-	unifying_list_address(&session.pairing, place, out->addr);
-	memcpy(out->name, d->name, sizeof(d->name));
-}
-
-static void send_devices(const struct diag_request *req, uint64_t now)
+static void send_devices(const struct diag_request *req)
 {
 	struct diag_device devices[UNIFYING_PLACES];
-	size_t n = 0;
 
-	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
-		if (session.pairing.stored[place]) {
-			listed(&devices[n++], place, now);
-		}
-	}
-	core_reply_devices(req, devices, n);
+	core_reply_devices(req, devices, unifying_list(&session.pairing, devices));
 }
 
-/* A store failure keeps the keyboard; a radio failure comes after it is forgotten. */
-static enum diag_error forget_place(uint8_t place)
+/* A store failure keeps the keyboard; a radio failure comes after it is forgotten. *unanswered is
+ * reported after the caller's own answer. */
+static enum diag_error forget_place(uint8_t place, struct unifying_host_msg *unanswered)
 {
 	struct unifying_forget_out out;
 	uint8_t addr[DIAG_ADDR_LEN];
 	int radio_err = 0;
 	int listen_err;
 
+	unanswered->number = 0;
 	if (store_delete_unifying(place) != 0) {
 		return DIAG_ERROR_STORE;
 	}
@@ -397,9 +385,10 @@ static enum diag_error forget_place(uint8_t place)
 		radio_err = core_set_channel(out.channel);
 	}
 	listen_err = listen(out.pipes);
-	if (out.release_all) {
-		core_release_keys();
+	if (out.release) {
+		core_release_device(place);
 	}
+	*unanswered = out.unanswered;
 	core_log_keyboard_forgotten(addr);
 	if (out.window_closed) {
 		core_log_pairing_closed();
@@ -410,18 +399,20 @@ static enum diag_error forget_place(uint8_t place)
 static void forget_keyboard(const struct diag_request *req)
 {
 	uint8_t place = unifying_find_place(&session.pairing, req->data);
+	struct unifying_host_msg unanswered;
 	enum diag_error err;
 
 	if (place == UNIFYING_NO_PLACE) {
 		diag_reply_error(req, DIAG_ERROR_NO_SUCH_DEVICE, 0);
 		return;
 	}
-	err = forget_place(place);
+	err = forget_place(place, &unanswered);
 	if (err != 0) {
 		diag_reply_error(req, err, 0);
-		return;
+	} else {
+		diag_reply(req, NULL, 0, DIAG_AFTER_NONE);
 	}
-	diag_reply(req, NULL, 0, DIAG_AFTER_NONE);
+	send_unanswered(&unanswered);
 }
 
 static bool open_pairing(uint64_t now)
@@ -438,7 +429,7 @@ static void serve_diag(const struct diag_request *req, uint64_t now)
 {
 	switch (req->command) {
 	case DIAG_COMMAND_DEVICES:
-		send_devices(req, now);
+		send_devices(req);
 		break;
 	case DIAG_COMMAND_FORGET:
 		forget_keyboard(req);
@@ -471,6 +462,7 @@ static enum hidchan_host_result receiver_forward(uint8_t number, const struct hi
 /* The receiver lists only stored places, numbered as unifying_session_view numbers them. */
 static void receiver_forget(uint8_t number)
 {
+	struct unifying_host_msg unanswered;
 	uint8_t place;
 	enum diag_error err;
 
@@ -478,9 +470,10 @@ static void receiver_forget(uint8_t number)
 		core_receiver_forgotten(RECEIVER_FORGET_FAILED);
 		return;
 	}
-	err = forget_place(place);
+	err = forget_place(place, &unanswered);
 	core_receiver_forgotten(err == DIAG_ERROR_STORE ? RECEIVER_FORGET_FAILED
 							: RECEIVER_FORGOTTEN);
+	send_unanswered(&unanswered);
 }
 
 /* A found keyboard is already paired, so the host never asks to pair one. */
@@ -503,20 +496,10 @@ static bool receiver_act(enum receiver_action action)
 	return false;
 }
 
-static void send_unanswered(void)
-{
-	struct hidpp_msg request;
-	uint8_t number;
-
-	if (unifying_session_take_unanswered(&session, &number, &request)) {
-		core_hidpp_unanswered(number, &request);
-	}
-}
-
 static const struct core_loop loop = {
 	.home = home,
 	.take_noise = core_take_radio_noise,
-	.slot_count = 1,
+	.slot_count = UNIFYING_PLACES,
 	.slots = slots,
 	.fill_status = fill_status,
 	.movable = movable,
@@ -562,6 +545,7 @@ FUNC_NORETURN void unifying_run(int store_err)
 		struct unifying_tick_out tick_out;
 		struct diag_request req;
 		struct rx_item item;
+		uint32_t frames[UNIFYING_PLACES];
 		uint32_t dropped;
 		uint8_t leds;
 		bool changed;
@@ -570,7 +554,8 @@ FUNC_NORETURN void unifying_run(int store_err)
 
 		pass_ms = now;
 		if (got) {
-			unifying_session_taken(&session, radio_replies_taken(), now);
+			unifying_session_taken(&session, unifying_pipe_place(item.pipe),
+					       radio_frames_received(item.pipe), now);
 		}
 		if (got && unifying_session_frame(&session, item.pipe, item.data, item.len, item.rssi,
 						  now, next_nonce, aes_ecb, &frame_out)) {
@@ -578,13 +563,15 @@ FUNC_NORETURN void unifying_run(int store_err)
 		}
 		changed = core_take_leds(&leds);
 		core_poll();
-		unifying_session_tick(&session, now, changed, leds, radio_replies_taken(),
-				      &tick_out);
+		/* A move or a dropped reply queue in core_poll reaches the session with its own
+		 * time. */
+		now = (uint64_t)k_uptime_get();
+		frames_received(frames);
+		unifying_session_tick(&session, now, changed, leds, frames, &tick_out);
 		apply_tick(&tick_out);
 		while (core_take_request(&req)) {
 			serve_diag(&req, now);
 		}
-		send_unanswered();
 		dropped = core_rx_dropped();
 		/* A clear request zeroes the drop count. */
 		if (dropped > reported_drops) {

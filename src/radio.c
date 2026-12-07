@@ -16,7 +16,6 @@ static struct noise_tally noise;
 static volatile bool listening;
 static volatile uint32_t listen_generation;
 static volatile uint32_t payloads_seen;
-static atomic_t replies_taken;
 static atomic_t frames_received[CONFIG_ESB_PIPE_COUNT];
 static bool mpsl_down;
 
@@ -24,10 +23,6 @@ static void on_esb_event(const struct esb_evt *evt)
 {
 	struct esb_payload rx;
 
-	if (evt->evt_id == ESB_EVENT_TX_SUCCESS) {
-		atomic_inc(&replies_taken);
-		return;
-	}
 	if (evt->evt_id != ESB_EVENT_RX_RECEIVED) {
 		return;
 	}
@@ -220,11 +215,6 @@ uint32_t radio_frames_received(uint8_t pipe)
 		return 0;
 	}
 	return (uint32_t)atomic_get(&frames_received[pipe]);
-}
-
-uint32_t radio_replies_taken(void)
-{
-	return (uint32_t)atomic_get(&replies_taken);
 }
 
 int radio_reply(uint8_t pipe, const uint8_t *frame, size_t len)

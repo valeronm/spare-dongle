@@ -174,3 +174,18 @@ bool history_weakest(const struct history *h, uint8_t slot, int8_t *out)
 	}
 	return found;
 }
+
+bool history_weakest_heard(const struct history *h, uint8_t slots, int8_t *out)
+{
+	bool found = false;
+
+	for (uint8_t slot = 0; slot < slots; slot++) {
+		int8_t weakest;
+
+		if (history_weakest(h, slot, &weakest) && (!found || weakest < *out)) {
+			*out = weakest;
+			found = true;
+		}
+	}
+	return found;
+}

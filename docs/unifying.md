@@ -21,7 +21,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Keyboards | yes | yes | ⚪ |
 | Mice | yes | no | 🔴 |
 | Devices paired | up to six | up to six | ⚪ |
-| Devices connected at once | up to six[^unifying] | one | 🔴 |
+| Devices connected at once | up to six[^unifying] | up to six keyboards | ⚪ |
 | Mouse wheel | with a paired mouse | no mice | 🔴 |
 | **Keys** | | | |
 | Keyboard keys (6KRO) | yes | yes | ⚪ |
@@ -54,15 +54,16 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | HID++ passed to Logitech Options and Solaar | yes[^solaar] | to Solaar patched to know the dongle; Logitech Options not tried | 🔴 |
 
 On the PC, Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] speaks HID++. SpareDongle
-stores up to six keyboards and types from one at a time: a stored keyboard takes over when a key is
-pressed on it. Each pairing takes a free place, so pairing the same Easy-Switch key again leaves its
-earlier pairing stored until it is forgotten. SpareDongle and the Unifying receiver both pair a
-keyboard that is switched off and on while pairing is open[^solaar-pair] ([Pairing](#pairing)).
+stores up to six keyboards, and every one it hears types at once, the keys held on each merged with
+the others' as on a USB hub, so Shift held on one keyboard applies to the keys typed on another.
+Each pairing takes a free place, so pairing the same Easy-Switch key again leaves its earlier
+pairing stored until it is forgotten. SpareDongle and the Unifying receiver both pair a keyboard
+that is switched off and on while pairing is open[^solaar-pair] ([Pairing](#pairing)).
 
-In Unifying mode the dongle passes HID++ between the PC and the keyboard typing, as in Bluetooth
+In Unifying mode the dongle passes HID++ between the PC and each keyboard it hears, as in Bluetooth
 mode, and what can be configured is up to the program on the PC. Solaar, once patched to know the
-dongle as for [Bluetooth](bluetooth.md#features), lists the stored keyboards, shows the one typing
-online while the dongle hears it, and reads and changes its settings; the Fn swap was checked, and a
+dongle as for [Bluetooth](bluetooth.md#features), lists the stored keyboards, shows each one online
+while the dongle hears it, and reads and changes its settings; the Fn swap was checked, and a
 first read of the MX Keys takes about 5 s. It also unpairs a keyboard, which the dongle forgets as
 `spare-dongle forget` does, and pairs one from its pairing window with no passkey. The dongle
 stores the keyboard as soon as it pairs, before Solaar asks for it, so a keyboard that pairs as
@@ -75,8 +76,11 @@ Solaar's window is closed stays stored.
 | Channel after pairing | moves after a missed keep-alive[^newlin] | moves only to a quieter channel | 🟢 |
 
 SpareDongle keeps measuring the noise on the keyboard's channels between packets and moves to a
-clearly quieter one. Only noise strong enough to matter at the keyboard's signal counts, so a
-keyboard close to the dongle rarely causes a move.
+clearly quieter one. Only noise strong enough to matter at the signal of the weakest keyboard
+heard counts, so keyboards close to the dongle rarely cause a move.
+
+A keyboard that goes silent or reconnects releases only the keys held on it, and the keys held on
+the other keyboards stay held.
 
 No public source reports how often a Unifying receiver drops reports. SpareDongle lost none of
 49,832 packets from an MX Keys at close range.
@@ -94,9 +98,8 @@ keystrokes.
 SpareDongle refuses a keystroke that fails decryption or carries a counter used since the keyboard
 last connected, and forgets those counters at the keyboard's connect frame, which a single forged
 frame can fake. Before the keyboard's counter is known, and for 5 s after a failed decryption, it
-types a key press only once the next frame confirms it. A forged unencrypted frame sent to a stored
-keyboard's address, such as a media key, makes that keyboard the one SpareDongle types from and
-releases the keys held on the other.
+types a key press only once the next frame confirms it. A forged media key or connect frame sent to
+a stored keyboard's address releases no keys held on the other keyboards.
 
 | | Unifying receiver | SpareDongle |  |
 |---|---|---|---|
@@ -117,6 +120,14 @@ can change the screen brightness, as with the media keys.
 The keyboard and the receiver talk over Nordic Enhanced ShockBurst (ESB) at 2 Mbps, as on the
 [NuPhy link](nuphy.md#on-air), sending on demand with no polling interval (under 1 ms on air for a
 clean frame). The original MX Keys has wireless product ID (WPID) `408A`.
+
+Each stored place is a keyboard of its own, and the dongle keeps its link, silence, LEDs, HID++
+channel and battery apart from the other places', in `src/unifying.c`. The dongle's own frames, LED
+and HID++, ride on the ACK payloads of each keyboard's pipe, at most one waiting per pipe. ESB hands
+a queued payload to the next frame on that pipe and drops it at the one after, so the dongle counts
+a frame as taken once two frames have arrived on the pipe since it was queued. While a keyboard
+pairs, the pairing replies share the radio's queue, and the other keyboards' frames wait until it
+ends.
 
 ### Radio settings
 
@@ -217,6 +228,7 @@ checked against the MX Keys on air:
 - How long the MX Keys keeps searching for a receiver it lost.
 - Which response filler bytes a keyboard checks.
 - What the connect frames' fields mean beyond their observed bytes.
+- How two keyboards sending at the same moment share the channel, since only one was on air.
 
 [^unifying]: Logitech, [What is Unifying](https://www.logitech.com/en-hk/resource-center/what-is-unifying.html):
     "Connect up to six Logitech Unifying wireless mice or keyboards".

@@ -161,6 +161,9 @@ uint8_t unifying_listen_pipes(const struct unifying_pairing *p);
 /* The address a device list shows for the place: product ID, serial, then the place's octet. */
 void unifying_list_address(const struct unifying_pairing *p, uint8_t place,
 			   uint8_t out[DIAG_ADDR_LEN]);
+/* One entry per stored place, in place order; a place is its keyboard's slot, heard or not.
+ * Returns the number written. */
+size_t unifying_list(const struct unifying_pairing *p, struct diag_device out[UNIFYING_PLACES]);
 /* The stored place whose list address is addr, else UNIFYING_NO_PLACE. */
 uint8_t unifying_find_place(const struct unifying_pairing *p, const uint8_t addr[DIAG_ADDR_LEN]);
 

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Several Unifying keyboards can type at once, each holding its own keys, instead of the last one
+  used taking over.
+- In Unifying mode the events, `status` and `history` show each keyboard's own name, details and
+  minutes, and `history` reads a keyboard while it sleeps.
+- A Unifying keyboard paired after the last one was forgotten shows the PC's Caps Lock state.
 - A paired Bluetooth device that wakes up connects without the few-second delay it sometimes had.
 - In Bluetooth mode keys and buttons held on one device stay held while another device of the same
   kind is used, so Shift held on one keyboard applies to the keys typed on another.
@@ -10,7 +15,8 @@
   connected ones as `connected`.
 - The events no longer list a switch from one Bluetooth device to another or the Unifying keyboard
   that became active.
-- The diagnostic protocol is now 8, so the 0.9.0 tool and earlier can only `flash` new firmware.
+- The diagnostic protocol is now 8, for six devices instead of four, so the 0.9.0 tool and earlier
+  can only `flash` new firmware.
 
 ## [0.9.0] - 2026-12-02
 
