@@ -82,7 +82,10 @@ struct report_queue {
 
 struct reports {
 	struct report_queue queues[REPORT_IFACES];
+	/* What the host was last sent of each kind, all devices together. */
 	struct report current[REPORT_KINDS];
+	/* What each device holds, by the slot that sent it. */
+	struct report held[DEVICE_SLOTS][REPORT_KINDS];
 	/* The last boot and NKRO reports; a held key keeps its place in them until released. */
 	struct report_usb boot, nkro;
 	bool live;
@@ -115,14 +118,14 @@ bool reports_pressed(const struct report *r, size_t n);
  * the NKRO report: a held key keeps its place, a newly held key takes the first empty boot slot in
  * usage order or else the NKRO report, and a key 0xe0 or above with no free slot is dropped. A
  * consumer or system usage the USB report descriptors do not declare is sent as released.
+ * Each slot holds its own state, and the host is sent all of them together: the keys and buttons
+ * any slot holds, and of the consumer and system usages the one just pressed, or else the one shown
+ * while a slot still holds it, or else any slot's.
  */
-unsigned reports_update(struct reports *r, const struct report *next, struct report_stamp stamp);
-/* Returns the interfaces whose report changed. */
-unsigned reports_release(struct reports *r, report_Tag kind);
-/* Releases the report kinds a device of this kind sends, and returns the interfaces whose report
- * changed. A mouse's diverted buttons send consumer usages into the report a keyboard's media keys
- * share, so a mouse releases it only when holds_consumer is set. */
-unsigned reports_release_device(struct reports *r, enum device_kind kind, bool holds_consumer);
+unsigned reports_update(struct reports *r, uint8_t slot, const struct report *next,
+			struct report_stamp stamp);
+/* Releases what the slot holds, and returns the interfaces whose report changed. */
+unsigned reports_release_device(struct reports *r, uint8_t slot);
 void reports_release_all(struct reports *r);
 /* Returns true while the host sees any key, modifier or media usage down. */
 bool reports_any_held(const struct reports *r);

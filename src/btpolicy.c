@@ -18,13 +18,10 @@ enum device_kind btpolicy_kind_of(uint16_t appearance)
 void btpolicy_init(struct btpolicy *p)
 {
 	*p = (struct btpolicy){0};
-	for (int k = 0; k < DEVICE_KINDS; k++) {
-		p->active[k] = DEVICE_NO_SLOT;
-	}
 	p->events = DEVICE_SLOTS;
 }
 
-/* active is indexed by kind and has no entry for DEVICE_NO_KIND. */
+/* A device whose kind was never learned has no kind to reconnect as. */
 static bool can_reconnect(const struct btlist_entry *e)
 {
 	return e->kind != DEVICE_NO_KIND;
@@ -90,14 +87,14 @@ static uint8_t free_slot(const struct btpolicy *p, uint32_t now_ms)
 	return best;
 }
 
-static uint8_t standby_to_drop(const struct btpolicy *p)
+static uint8_t oldest_to_drop(const struct btpolicy *p)
 {
 	uint8_t best = DEVICE_NO_SLOT;
 
 	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
 		const struct btpolicy_slot *x = &p->slots[s];
 
-		if (x->state != BTPOLICY_READY || p->active[x->kind] == s) {
+		if (x->state != BTPOLICY_READY || btpolicy_used_last(p, s)) {
 			continue;
 		}
 		if (best == DEVICE_NO_SLOT || x->order < p->slots[best].order) {
@@ -148,7 +145,7 @@ struct btpolicy_choice btpolicy_wants(const struct btpolicy *p, const struct btp
 	if (slot != DEVICE_NO_SLOT || a->stored || btpolicy_slot_of(p, a->addr) != DEVICE_NO_SLOT) {
 		return choice(BTPOLICY_CONNECT, slot);
 	}
-	return choice(BTPOLICY_REPLACE, standby_to_drop(p));
+	return choice(BTPOLICY_REPLACE, oldest_to_drop(p));
 }
 
 void btpolicy_connecting(struct btpolicy *p, uint8_t slot, const struct btpolicy_advert *a)
@@ -213,24 +210,11 @@ void btpolicy_ready(struct btpolicy *p, uint8_t slot)
 
 	s->state = BTPOLICY_READY;
 	s->order = ++p->events;
-	if (p->active[s->kind] == DEVICE_NO_SLOT) {
-		p->active[s->kind] = slot;
-	}
 }
 
 bool btpolicy_is_ready(const struct btpolicy *p, uint8_t slot)
 {
 	return p->slots[slot].state == BTPOLICY_READY;
-}
-
-bool btpolicy_is_active(const struct btpolicy *p, uint8_t slot)
-{
-	return btpolicy_is_ready(p, slot) && p->active[p->slots[slot].kind] == slot;
-}
-
-bool btpolicy_is_standby(const struct btpolicy *p, uint8_t slot)
-{
-	return btpolicy_is_ready(p, slot) && !btpolicy_is_active(p, slot);
 }
 
 static bool pressed_later(const struct btpolicy_slot *a, const struct btpolicy_slot *b)
@@ -241,29 +225,29 @@ static bool pressed_later(const struct btpolicy_slot *a, const struct btpolicy_s
 	return a->order > b->order;
 }
 
-static uint8_t latest_standby(const struct btpolicy *p, enum device_kind kind)
+bool btpolicy_used_last(const struct btpolicy *p, uint8_t slot)
 {
-	uint8_t best = DEVICE_NO_SLOT;
+	const struct btpolicy_slot *x = &p->slots[slot];
 
+	if (x->state != BTPOLICY_READY) {
+		return false;
+	}
 	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
-		const struct btpolicy_slot *x = &p->slots[s];
+		const struct btpolicy_slot *other = &p->slots[s];
 
-		if (x->state != BTPOLICY_READY || x->kind != kind) {
-			continue;
-		}
-		if (best == DEVICE_NO_SLOT || pressed_later(x, &p->slots[best])) {
-			best = s;
+		if (s != slot && other->state == BTPOLICY_READY && other->kind == x->kind &&
+		    pressed_later(other, x)) {
+			return false;
 		}
 	}
-	return best;
+	return true;
 }
 
-uint8_t btpolicy_disconnected(struct btpolicy *p, uint8_t slot, uint32_t now_ms, bool never_joined)
+void btpolicy_disconnected(struct btpolicy *p, uint8_t slot, uint32_t now_ms, bool never_joined)
 {
 	struct btpolicy_slot *s = &p->slots[slot];
 	bool failed = s->state != BTPOLICY_READY && s->peer_stored;
 	bool quick = failed && never_joined && s->quick_retries < BTPOLICY_QUICK_RETRIES;
-	uint8_t promoted = DEVICE_NO_SLOT;
 
 	s->quick_retries = quick ? s->quick_retries + 1 : 0;
 	s->retry_pending = failed && !quick;
@@ -274,11 +258,6 @@ uint8_t btpolicy_disconnected(struct btpolicy *p, uint8_t slot, uint32_t now_ms,
 	if (!s->peer_stored) {
 		s->used = false;
 	}
-	if (p->active[s->kind] == slot) {
-		promoted = latest_standby(p, s->kind);
-		p->active[s->kind] = promoted;
-	}
-	return promoted;
 }
 
 enum btpolicy_security btpolicy_security_failed(struct btpolicy *p, uint8_t slot,
@@ -378,25 +357,12 @@ void btpolicy_seed_all(struct btpolicy *p, const struct btlist *l)
 	}
 }
 
-struct btpolicy_input_result btpolicy_input(struct btpolicy *p, uint8_t slot, bool pressed)
+void btpolicy_pressed(struct btpolicy *p, uint8_t slot)
 {
 	struct btpolicy_slot *s = &p->slots[slot];
-	struct btpolicy_input_result r = {.input = BTPOLICY_INPUT_STANDBY,
-					  .released = DEVICE_NO_SLOT};
 
-	if (s->state != BTPOLICY_READY) {
-		return r;
-	}
-	if (pressed) {
+	if (s->state == BTPOLICY_READY) {
 		s->order = ++p->events;
 		s->pressed_order = s->order;
 	}
-	if (p->active[s->kind] == slot) {
-		r.input = BTPOLICY_INPUT_ACTIVE;
-	} else if (pressed) {
-		r.input = BTPOLICY_INPUT_TOOK_OVER;
-		r.released = p->active[s->kind];
-		p->active[s->kind] = slot;
-	}
-	return r;
 }

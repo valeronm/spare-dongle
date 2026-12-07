@@ -97,7 +97,7 @@ static void slots(struct diag_slot *out)
 			.kind = last ? btpolicy_slot_kind(&policy, s) : DEVICE_KIND_KEYBOARD,
 			.stored = btlist_has(&list, last),
 			.ready = btpolicy_is_ready(&policy, s),
-			.standby = btpolicy_is_standby(&policy, s),
+			.used_last = btpolicy_used_last(&policy, s),
 		};
 	}
 }
@@ -503,25 +503,6 @@ static void on_map_read(uint8_t slot)
 	}
 }
 
-static void release_slot(uint8_t slot)
-{
-	const struct connected *c = &devices[slot];
-
-	core_release_device(btpolicy_slot_kind(&policy, slot),
-			    c->media_usage != 0 || c->divert_usage != 0);
-}
-
-static bool take_input(uint8_t slot, bool pressed)
-{
-	struct btpolicy_input_result r = btpolicy_input(&policy, slot, pressed);
-
-	if (r.input == BTPOLICY_INPUT_TOOK_OVER) {
-		release_slot(r.released);
-		log_device((struct diag_detail){.tag = DIAG_DETAIL_BT_ACTIVE}, slot);
-	}
-	return r.input != BTPOLICY_INPUT_STANDBY;
-}
-
 static void answer_unanswered(uint8_t slot)
 {
 	struct hidpp_msg unanswered;
@@ -538,8 +519,6 @@ static void answer_unanswered(uint8_t slot)
 
 static void on_disconnected(uint8_t slot, uint8_t reason)
 {
-	uint8_t promoted;
-
 	if (btpolicy_is_ready(&policy, slot)) {
 		core_log(slot, btpolicy_slot_kind(&policy, slot),
 			 (struct diag_detail){
@@ -547,17 +526,11 @@ static void on_disconnected(uint8_t slot, uint8_t reason)
 				 .BT_DISCONNECTED = {.reason = reason,
 						     .since_input_s = core_since_input_s(slot)}});
 	}
-	if (btpolicy_is_active(&policy, slot)) {
-		release_slot(slot);
-	}
+	core_release_device(slot);
 	attempt_failed(slot, false);
 	answer_unanswered(slot);
 	connection_over(slot);
-	promoted = btpolicy_disconnected(&policy, slot, k_uptime_get_32(),
-					 reason == BLE_REASON_NOT_ESTABLISHED);
-	if (promoted != DEVICE_NO_SLOT) {
-		log_device((struct diag_detail){.tag = DIAG_DETAIL_BT_ACTIVE}, promoted);
-	}
+	btpolicy_disconnected(&policy, slot, k_uptime_get_32(), reason == BLE_REASON_NOT_ESTABLISHED);
 }
 
 static size_t mouse_report(uint8_t slot, const struct ble_event *ev, struct report *out)
@@ -620,9 +593,10 @@ static void on_hidpp_report(const struct ble_event *ev)
 		const struct report out = reports_consumer(rx.usage, c->media_usage);
 
 		c->divert_usage = rx.usage;
-		if (take_input(slot, rx.usage != 0)) {
-			core_submit(slot, &out, &ev->report.received_us);
+		if (rx.usage != 0) {
+			btpolicy_pressed(&policy, slot);
 		}
+		core_submit(slot, &out, &ev->report.received_us);
 	}
 	if (before.level != c->battery.level || before.charging != c->battery.charging) {
 		print_battery(btpolicy_slot_kind(&policy, slot), battery_of(c));
@@ -648,8 +622,8 @@ static void on_report(const struct ble_event *ev)
 	}
 	n = btpolicy_slot_kind(&policy, slot) == DEVICE_KIND_MOUSE ? mouse_report(slot, ev, out)
 								    : keyboard_reports(slot, ev, out);
-	if (!take_input(slot, reports_pressed(out, n))) {
-		return;
+	if (reports_pressed(out, n)) {
+		btpolicy_pressed(&policy, slot);
 	}
 	for (size_t i = 0; i < n; i++) {
 		core_submit(slot, &out[i], &ev->report.received_us);

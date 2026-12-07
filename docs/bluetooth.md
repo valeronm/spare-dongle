@@ -5,8 +5,8 @@ uses it. The Air75 V2, the MX Keys and the MX Master 3S were tested.
 
 The dongle keeps up to four devices connected at once, keyboards and mice in any mix and from
 different makers, and passes on every key press, click and movement from each as it comes. Keys and
-buttons stay held for one keyboard and one mouse, the one of each kind used last: using another of
-the kind releases them.
+buttons held on any of them stay held together, so Shift held on one keyboard applies to the keys
+typed on another.
 
 - [Features](#features)
 - [Reliability](#reliability)
@@ -51,7 +51,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Noise on the keyboard's channels | no | no: the devices hop across every channel | ⚪ |
 | Noise map | no | no | ⚪ |
 | Latency | no | per minute | 🟢 |
-| Events | no | connects, disconnects, pairings, refused pairings and switches of the keyboard and mouse used last | 🟢 |
+| Events | no | connects, disconnects, pairings and refused pairings | 🟢 |
 | **[Logitech HID++](unifying.md#hid)** | | | |
 | HID++ used by the dongle | no: left to software on the PC | brightness keys, battery and wheel resolution ([Reports](#reports)) | 🟢 |
 | HID++ passed to Logitech Options and Solaar | yes | to Solaar patched to know the dongle; Logitech Options not tried | 🔴 |
@@ -152,16 +152,17 @@ The dongle is the Bluetooth LE central and each device a peripheral. As a HID ov
 reads each device's report map at every connection and translates a keyboard's keyboard, media and
 system reports and a mouse's pointer reports into the dongle's own USB reports. It holds each device
 in one of four slots, and a device returns to the slot it last held so its signal and history stay
-together. Per kind, one device is active, the one last pressed or moved, and only its keys and
-buttons stay held in the dongle's report. A press or movement on another of the kind goes through
-and makes that one active, releasing only what the previous device of the same kind held, so
-switching keyboards leaves a held mouse button alone. Each device sends on its BLE connection
-interval (up to 7.5 ms on a 7.5 ms link, or up to 20 ms on a 20 ms keyboard such as the MX Keys);
-peripheral latency lets a device skip only idle events, not input.
+together. Each USB report holds what every device holds together: the keys and buttons held on any
+of them, the movement of each mouse added up, and of the media and system keys, one at a time, the
+one pressed last, or once it is let go one still held on another device. A device that disconnects
+releases only what it held. Each device sends on its BLE connection interval (up to 7.5 ms on a
+7.5 ms link, or up to 20 ms on a 20 ms keyboard such as the MX Keys); peripheral latency lets a
+device skip only idle events, not input.
 
 Scanning, connecting, pairing and the GATT reads are in `src/ble.c`, the choice of device, the
-active device per kind and the pairing policy in `src/btpolicy.c`, the report-map parse in
-`hidmap/src/lib.rs`, and the forwarding and HID++ in `src/bluetooth_main.c` and `src/hidpp.c`.
+device of each kind used last and the pairing policy in `src/btpolicy.c`, the report-map parse in
+`hidmap/src/lib.rs`, the forwarding and HID++ in `src/bluetooth_main.c` and `src/hidpp.c`, and the
+combining of the devices' held keys and buttons in `src/reports.c`.
 
 ### Scanning and connecting
 

@@ -67,12 +67,12 @@ it types from, and up to four under Bluetooth, each a keyboard or a mouse. `stat
 view show each device paired or connected, each with its own name, signal and counters, and
 `status` also its last packet; the channel, noise, USB and the other link-wide counters are shared.
 The live view shows the shared state in one dongle box, and below it a keyboard's box and chart
-beside a mouse's, each showing the active device of its kind, the one used last. `k` steps the
-keyboard's box to the next keyboard, standby ones first, then those not connected, and `m` does the
-same for mice; a box stepped away from the active device stays on its device until its key wraps
-back. With more than one device of a kind, its box's title gives its place among them, as
-`keyboard 1 of 2`, the first being the active one. A terminal too narrow for both shows one, and `k`
-or `m` brings up its kind's box before stepping it. Event lines name the device they are about.
+beside a mouse's, each showing the device of its kind used last. `k` steps the keyboard's box to
+the next keyboard, connected ones first, then those not connected, and `m` does the same for mice; a
+box stepped away from the device used last stays on its device until its key wraps back. With more
+than one device of a kind, its box's title gives its place among them, as `keyboard 1 of 2`, the
+first being the one used last. A terminal too narrow for both shows one, and `k` or `m` brings up
+its kind's box before stepping it. Event lines name the device they are about.
 
 Each connected device's latency is the delay from a report's arrival at the dongle to the PC
 fetching it over USB, as its average and maximum since the last `clear`, or "no report yet" before
@@ -96,9 +96,9 @@ only while the device is connected. A device connects back into the place it las
 that takes over another's place shows that device's earlier minutes as its own.
 
 `devices` lists the paired devices with their kind, marking the keyboard and mouse used last as
-active and the other connected ones as standby, and `forget <n>` removes the one at that place in
-the list. In the live view `d` shows the list in place of the chart, and a device's number asks to
-forget it. A NuPhy dongle that forgets its keyboard stops taking its keys.
+`used last` and the other connected ones as `connected`, and `forget <n>` removes the one at that
+place in the list. In the live view `d` shows the list in place of the chart, and a device's number
+asks to forget it. A NuPhy dongle that forgets its keyboard stops taking its keys.
 
 ## Bluetooth mode
 
@@ -108,14 +108,11 @@ devices hop over, leaving out the three advertising channels, where nearby devic
 time. Each device's signal is its connection's, read from the radio once a second while it is
 connected. The events record each device's connects, disconnects with their reason, pairings and
 refused pairings, each device forgotten, on request or for a report map it cannot use, a device that
-lost its pairing, which has to be forgotten and paired again, each switch of the active keyboard or
-mouse from one device to another, and how a Logitech mouse's wheel was set, by the dongle or by
-another program such as Solaar.
+lost its pairing, which has to be forgotten and paired again, and how a Logitech mouse's wheel was
+set, by the dongle or by another program such as Solaar.
 
-Every connected device's key presses, clicks and movements reach the PC. Per kind, the device used
-last is active, and only its keys and buttons stay held; another connected device of the kind shows
-as `standby` until its next key press, click or movement, which goes through and makes it active.
-The live view dims a standby device's link.
+Every connected device's key presses, clicks and movements reach the PC, and the keys and buttons
+held on any of them stay held together.
 
 - `pair` opens pairing for 60 seconds and lists the new devices in pairing mode, in the order it
   hears them, each with its kind, a Bolt mark and its signal; typing a device's number pairs that

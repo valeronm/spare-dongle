@@ -334,6 +334,7 @@ static void slots(struct diag_slot *out)
 		.stored = unifying_has_device(&session.pairing),
 		.ready = unifying_session_connected(&session, (uint64_t)k_uptime_get()),
 	};
+	out[0].used_last = out[0].ready;
 }
 
 static void fill_status(struct diag_status *st, uint8_t slot)

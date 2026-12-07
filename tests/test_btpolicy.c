@@ -378,8 +378,8 @@ static void a_slot_being_dropped_wants_nothing_until_it_is_idle(void)
 	fill(&keyboards[1], 1);
 	fill(&mice[0], 2);
 	fill(&mice[1], 3);
-	btpolicy_input(&policy, 0, true);
-	btpolicy_input(&policy, 2, true);
+	btpolicy_pressed(&policy, 0);
+	btpolicy_pressed(&policy, 2);
 	c = btpolicy_wants(&policy, &fresh, true, 20);
 	CHECK_EQ(c.want, BTPOLICY_REPLACE);
 	CHECK_EQ(c.slot, 1);
@@ -546,7 +546,7 @@ static void a_stored_device_is_ignored_while_every_link_is_held(void)
 	CHECK(reconnect_count(false, 100) > 0);
 }
 
-static void pairing_with_every_link_held_drops_the_standby_with_the_oldest_input(void)
+static void pairing_with_every_link_held_drops_the_oldest_device_not_used_last(void)
 {
 	struct btpolicy_advert mouse = new_mouse(1);
 	struct btpolicy_advert fresh = new_advert(9);
@@ -558,18 +558,18 @@ static void pairing_with_every_link_held_drops_the_standby_with_the_oldest_input
 
 		fill(&a, s);
 	}
-	btpolicy_input(&policy, 0, true);
-	btpolicy_input(&policy, 3, true);
-	btpolicy_input(&policy, 2, true);
-	CHECK(btpolicy_is_active(&policy, 2));
-	CHECK(!btpolicy_is_active(&policy, 0));
-	btpolicy_input(&policy, 1, true);
+	btpolicy_pressed(&policy, 0);
+	btpolicy_pressed(&policy, 3);
+	btpolicy_pressed(&policy, 2);
+	CHECK(btpolicy_used_last(&policy, 2));
+	CHECK(!btpolicy_used_last(&policy, 0));
+	btpolicy_pressed(&policy, 1);
 	c = btpolicy_wants(&policy, &fresh, true, 40);
 	CHECK_EQ(c.want, BTPOLICY_REPLACE);
 	CHECK_EQ(c.slot, 0);
 }
 
-static void pairing_never_drops_an_active_device(void)
+static void pairing_never_drops_a_device_used_last(void)
 {
 	struct btpolicy_advert mouse = new_mouse(1);
 	struct btpolicy_advert fresh = new_advert(9);
@@ -580,8 +580,8 @@ static void pairing_never_drops_an_active_device(void)
 	btpolicy_init(&policy);
 	fill(&k, 0);
 	fill(&mouse, 1);
-	btpolicy_input(&policy, 0, true);
-	btpolicy_input(&policy, 1, true);
+	btpolicy_pressed(&policy, 0);
+	btpolicy_pressed(&policy, 1);
 	for (uint8_t s = 2; s < DEVICE_SLOTS; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
@@ -590,154 +590,6 @@ static void pairing_never_drops_an_active_device(void)
 	c = btpolicy_wants(&policy, &fresh, true, 30);
 	CHECK_EQ(c.want, BTPOLICY_REPLACE);
 	CHECK_EQ(c.slot, 2);
-}
-
-static void a_press_on_a_standby_device_takes_over_and_a_release_does_not(void)
-{
-	struct btpolicy_advert first = stored_advert(1);
-	struct btpolicy_advert second = stored_advert(2);
-	struct btpolicy_input_result r;
-
-	btpolicy_init(&policy);
-	fill(&first, 0);
-	fill(&second, 1);
-	r = btpolicy_input(&policy, 0, true);
-	CHECK_EQ(r.input, BTPOLICY_INPUT_ACTIVE);
-	CHECK_EQ(r.released, DEVICE_NO_SLOT);
-	CHECK_EQ(btpolicy_input(&policy, 0, false).input, BTPOLICY_INPUT_ACTIVE);
-	CHECK_EQ(btpolicy_input(&policy, 1, false).input, BTPOLICY_INPUT_STANDBY);
-	r = btpolicy_input(&policy, 1, true);
-	CHECK_EQ(r.input, BTPOLICY_INPUT_TOOK_OVER);
-	CHECK_EQ(r.released, 0);
-	CHECK_EQ(btpolicy_input(&policy, 0, true).released, 1);
-}
-
-static void a_keyboard_and_a_mouse_are_active_side_by_side(void)
-{
-	struct btpolicy_advert keyboard = stored_advert(1);
-	struct btpolicy_advert mouse = new_mouse(1);
-
-	btpolicy_init(&policy);
-	fill(&keyboard, 0);
-	fill(&mouse, 1);
-	CHECK(btpolicy_is_active(&policy, 0));
-	CHECK(btpolicy_is_active(&policy, 1));
-	CHECK_EQ(btpolicy_input(&policy, 1, true).input, BTPOLICY_INPUT_ACTIVE);
-	CHECK(btpolicy_is_active(&policy, 0));
-}
-
-static void the_first_device_of_a_kind_is_active_once_ready(void)
-{
-	struct btpolicy_advert first = stored_advert(1);
-	struct btpolicy_advert second = stored_advert(2);
-	struct btpolicy_advert mouse = new_mouse(1);
-
-	btpolicy_init(&policy);
-	btpolicy_connecting(&policy, 0, &first);
-	btpolicy_connected(&policy, 0);
-	CHECK(!btpolicy_is_active(&policy, 0));
-	btpolicy_ready(&policy, 0);
-	CHECK(btpolicy_is_active(&policy, 0));
-	fill(&second, 1);
-	CHECK(!btpolicy_is_active(&policy, 1));
-	CHECK_EQ(btpolicy_input(&policy, 1, false).input, BTPOLICY_INPUT_STANDBY);
-	fill(&mouse, 2);
-	CHECK(btpolicy_is_active(&policy, 2));
-	CHECK(btpolicy_is_active(&policy, 0));
-}
-
-static void a_ready_device_that_is_not_active_is_standby(void)
-{
-	struct btpolicy_advert first = stored_advert(1);
-	struct btpolicy_advert second = stored_advert(2);
-	struct btpolicy_advert third = stored_advert(3);
-
-	btpolicy_init(&policy);
-	fill(&first, 0);
-	fill(&second, 1);
-	btpolicy_connecting(&policy, 2, &third);
-	CHECK(!btpolicy_is_standby(&policy, 0));
-	CHECK(btpolicy_is_standby(&policy, 1));
-	CHECK(!btpolicy_is_standby(&policy, 2));
-	CHECK(!btpolicy_is_standby(&policy, 3));
-}
-
-static void an_active_device_that_disconnects_hands_over_to_the_latest_standby(void)
-{
-	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
-		struct btpolicy_advert a = stored_advert(s);
-
-		fill(&a, s);
-	}
-	btpolicy_input(&policy, 2, true);
-	CHECK_EQ(btpolicy_input(&policy, 0, true).released, 2);
-	CHECK_EQ(btpolicy_disconnected(&policy, 0, 20, false), 2);
-	CHECK(!btpolicy_is_active(&policy, 0));
-	CHECK(btpolicy_is_active(&policy, 2));
-	CHECK(!btpolicy_is_active(&policy, 1));
-	CHECK(!btpolicy_is_active(&policy, 3));
-	CHECK_EQ(btpolicy_input(&policy, 2, false).input, BTPOLICY_INPUT_ACTIVE);
-}
-
-static void a_pressed_standby_outranks_one_only_ready_since(void)
-{
-	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < 2; s++) {
-		struct btpolicy_advert a = stored_advert(s);
-
-		fill(&a, s);
-	}
-	btpolicy_input(&policy, 1, true);
-	btpolicy_input(&policy, 0, true);
-	struct btpolicy_advert later = stored_advert(2);
-
-	fill(&later, 2);
-	CHECK_EQ(btpolicy_disconnected(&policy, 0, 20, false), 1);
-	CHECK(btpolicy_is_active(&policy, 1));
-	CHECK(!btpolicy_is_active(&policy, 2));
-}
-
-static void among_standbys_never_pressed_the_latest_ready_takes_over(void)
-{
-	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < 3; s++) {
-		struct btpolicy_advert a = stored_advert(s);
-
-		fill(&a, s);
-	}
-	CHECK_EQ(btpolicy_disconnected(&policy, 0, 20, false), 2);
-	CHECK(btpolicy_is_active(&policy, 2));
-}
-
-static void a_standby_device_that_disconnects_leaves_the_active_one(void)
-{
-	struct btpolicy_advert first = stored_advert(1);
-	struct btpolicy_advert second = stored_advert(2);
-
-	btpolicy_init(&policy);
-	fill(&first, 0);
-	fill(&second, 1);
-	CHECK_EQ(btpolicy_disconnected(&policy, 1, 20, false), DEVICE_NO_SLOT);
-	CHECK(btpolicy_is_active(&policy, 0));
-}
-
-static void an_active_device_alone_of_its_kind_leaves_its_kind_without_one(void)
-{
-	struct btpolicy_advert keyboard = stored_advert(1);
-	struct btpolicy_advert other = stored_advert(2);
-	struct btpolicy_advert mouse = new_mouse(1);
-
-	btpolicy_init(&policy);
-	fill(&keyboard, 0);
-	fill(&mouse, 1);
-	btpolicy_connecting(&policy, 2, &other);
-	btpolicy_connected(&policy, 2);
-	CHECK_EQ(btpolicy_disconnected(&policy, 0, 20, false), DEVICE_NO_SLOT);
-	CHECK(!btpolicy_is_active(&policy, 0));
-	CHECK(btpolicy_is_active(&policy, 1));
-	btpolicy_ready(&policy, 2);
-	CHECK(btpolicy_is_active(&policy, 2));
 }
 
 static void a_seeded_slot_takes_its_device_back(void)
@@ -845,7 +697,7 @@ static void a_device_forgotten_while_connected_frees_its_slot_once_disconnected(
 	btpolicy_init(&policy);
 	fill(&forgotten, 0);
 	btpolicy_forgotten(&policy, forgotten.addr);
-	CHECK(btpolicy_is_active(&policy, 0));
+	CHECK(btpolicy_used_last(&policy, 0));
 	CHECK_EQ(btpolicy_slot_kind(&policy, 0), DEVICE_KIND_KEYBOARD);
 	btpolicy_disconnected(&policy, 0, 100, false);
 	CHECK_EQ(btpolicy_slot_of(&policy, forgotten.addr), DEVICE_NO_SLOT);
@@ -904,15 +756,6 @@ static void a_slot_that_failed_long_ago_is_free_again(void)
 	CHECK_EQ(btpolicy_wants(&policy, &known, false, failed + 0x90000000).slot, 0);
 }
 
-static void input_from_a_slot_not_ready_is_standby(void)
-{
-	struct btpolicy_advert a = stored_advert(1);
-
-	btpolicy_init(&policy);
-	btpolicy_connecting(&policy, 0, &a);
-	CHECK_EQ(btpolicy_input(&policy, 0, true).input, BTPOLICY_INPUT_STANDBY);
-}
-
 static void reconnects_wait_out_a_retry_and_stop_while_pairing_or_dropping(void)
 {
 	struct btlist list = {0};
@@ -967,11 +810,100 @@ static void an_auto_connected_device_gets_quick_retries_and_becomes_ready(void)
 	btpolicy_reconnected(&policy, 0, first.addr, DEVICE_KIND_KEYBOARD);
 	btpolicy_ready(&policy, 0);
 	CHECK(btpolicy_is_ready(&policy, 0));
-	CHECK(btpolicy_is_active(&policy, 0));
+	CHECK(btpolicy_used_last(&policy, 0));
+}
+
+static void the_device_of_each_kind_pressed_last_is_used_last(void)
+{
+	struct btpolicy_advert first = stored_advert(1);
+	struct btpolicy_advert second = stored_advert(2);
+	struct btpolicy_advert mouse = new_mouse(1);
+
+	btpolicy_init(&policy);
+	fill(&first, 0);
+	fill(&second, 1);
+	fill(&mouse, 2);
+	btpolicy_pressed(&policy, 1);
+	btpolicy_pressed(&policy, 0);
+	CHECK(btpolicy_used_last(&policy, 0));
+	CHECK(!btpolicy_used_last(&policy, 1));
+	CHECK(btpolicy_used_last(&policy, 2));
+}
+
+static void among_devices_never_pressed_the_one_ready_last_is_used_last(void)
+{
+	struct btpolicy_advert first = stored_advert(1);
+	struct btpolicy_advert second = stored_advert(2);
+
+	btpolicy_init(&policy);
+	fill(&first, 0);
+	fill(&second, 1);
+	CHECK(!btpolicy_used_last(&policy, 0));
+	CHECK(btpolicy_used_last(&policy, 1));
+}
+
+static void a_pressed_device_outranks_one_only_ready_since(void)
+{
+	struct btpolicy_advert first = stored_advert(1);
+	struct btpolicy_advert later = stored_advert(2);
+
+	btpolicy_init(&policy);
+	fill(&first, 0);
+	btpolicy_pressed(&policy, 0);
+	fill(&later, 1);
+	CHECK(btpolicy_used_last(&policy, 0));
+	CHECK(!btpolicy_used_last(&policy, 1));
+}
+
+static void a_device_used_last_that_disconnects_hands_it_to_the_one_pressed_before(void)
+{
+	btpolicy_init(&policy);
+	for (uint8_t s = 0; s < 3; s++) {
+		struct btpolicy_advert a = stored_advert(s);
+
+		fill(&a, s);
+	}
+	btpolicy_pressed(&policy, 2);
+	btpolicy_pressed(&policy, 0);
+	btpolicy_disconnected(&policy, 0, 20, false);
+	CHECK(!btpolicy_used_last(&policy, 0));
+	CHECK(btpolicy_used_last(&policy, 2));
+	CHECK(!btpolicy_used_last(&policy, 1));
+}
+
+static void a_device_not_ready_is_never_used_last(void)
+{
+	struct btpolicy_advert a = stored_advert(1);
+
+	btpolicy_init(&policy);
+	btpolicy_connecting(&policy, 0, &a);
+	btpolicy_connected(&policy, 0);
+	CHECK(!btpolicy_used_last(&policy, 0));
+}
+
+static void a_press_from_a_slot_not_ready_counts_for_nothing(void)
+{
+	struct btpolicy_advert first = stored_advert(1);
+	struct btpolicy_advert second = stored_advert(2);
+
+	btpolicy_init(&policy);
+	btpolicy_connecting(&policy, 0, &first);
+	btpolicy_pressed(&policy, 0);
+	btpolicy_connected(&policy, 0);
+	btpolicy_ready(&policy, 0);
+	fill(&second, 1);
+	CHECK(!btpolicy_used_last(&policy, 0));
+	CHECK(btpolicy_used_last(&policy, 1));
 }
 
 int main(void)
 {
+	RUN(the_device_of_each_kind_pressed_last_is_used_last);
+	RUN(among_devices_never_pressed_the_one_ready_last_is_used_last);
+	RUN(a_pressed_device_outranks_one_only_ready_since);
+	RUN(a_device_used_last_that_disconnects_hands_it_to_the_one_pressed_before);
+	RUN(a_device_not_ready_is_never_used_last);
+	RUN(a_press_from_a_slot_not_ready_counts_for_nothing);
 	RUN(a_stored_keyboard_is_wanted_whatever_its_advert_carries);
 	RUN(a_stored_keyboard_waits_while_a_window_is_open);
 	RUN(an_unknown_keyboard_needs_an_open_window);
@@ -1004,17 +936,8 @@ int main(void)
 	RUN(a_new_device_takes_a_never_used_slot_before_the_longest_idle);
 	RUN(a_new_device_that_failed_takes_its_slot_back);
 	RUN(a_stored_device_is_ignored_while_every_link_is_held);
-	RUN(pairing_with_every_link_held_drops_the_standby_with_the_oldest_input);
-	RUN(pairing_never_drops_an_active_device);
-	RUN(a_press_on_a_standby_device_takes_over_and_a_release_does_not);
-	RUN(a_keyboard_and_a_mouse_are_active_side_by_side);
-	RUN(the_first_device_of_a_kind_is_active_once_ready);
-	RUN(a_ready_device_that_is_not_active_is_standby);
-	RUN(an_active_device_that_disconnects_hands_over_to_the_latest_standby);
-	RUN(a_pressed_standby_outranks_one_only_ready_since);
-	RUN(among_standbys_never_pressed_the_latest_ready_takes_over);
-	RUN(a_standby_device_that_disconnects_leaves_the_active_one);
-	RUN(an_active_device_alone_of_its_kind_leaves_its_kind_without_one);
+	RUN(pairing_with_every_link_held_drops_the_oldest_device_not_used_last);
+	RUN(pairing_never_drops_a_device_used_last);
 	RUN(a_seeded_slot_takes_its_device_back);
 	RUN(seeding_stops_once_every_slot_is_used);
 	RUN(a_device_without_a_slot_takes_the_least_recent_seeded_one);
@@ -1025,7 +948,6 @@ int main(void)
 	RUN(a_device_is_found_in_the_slot_that_last_held_it);
 	RUN(the_slot_idle_longest_is_found_whatever_the_uptime);
 	RUN(a_slot_that_failed_long_ago_is_free_again);
-	RUN(input_from_a_slot_not_ready_is_standby);
 	RUN(reconnects_wait_out_a_retry_and_stop_while_pairing_or_dropping);
 	RUN(an_auto_connected_device_gets_quick_retries_and_becomes_ready);
 	return TEST_EXIT();

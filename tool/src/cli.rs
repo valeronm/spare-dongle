@@ -853,16 +853,6 @@ mod tests {
     }
 
     #[test]
-    fn a_connected_bluetooth_keyboard_on_standby_is_shown_so() {
-        let mut s = status_of(Protocol::Bluetooth);
-        s.slots[0].connected = true;
-        s.slots[0].standby = true;
-        let lines = lines(&s);
-        let keyboard = lines.iter().find(|l| l.starts_with("keyboard")).unwrap();
-        assert!(keyboard.ends_with(", standby"), "{keyboard}");
-    }
-
-    #[test]
     fn a_nuphy_status_with_no_reading_shows_no_signal_level() {
         let mut s = status_of(Protocol::Nuphy);
         s.device.signal = None;

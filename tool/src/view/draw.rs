@@ -179,18 +179,9 @@ pub(super) fn status_row(
     Line::from_iter(std::iter::once(Span::raw(status_label(label))).chain(spans))
 }
 
-pub(super) fn link_style(health: LinkHealth) -> Style {
-    let style = Style::new().fg(link_color(health));
-    if health == LinkHealth::Standby {
-        style.add_modifier(Modifier::DIM)
-    } else {
-        style
-    }
-}
-
 pub(super) fn link_color(health: LinkHealth) -> Color {
     match health {
-        LinkHealth::Connected | LinkHealth::Standby => Color::Green,
+        LinkHealth::Connected => Color::Green,
         LinkHealth::Waiting => Color::Yellow,
         LinkHealth::NotPaired | LinkHealth::RadioFailed => Color::Red,
     }
@@ -198,7 +189,7 @@ pub(super) fn link_color(health: LinkHealth) -> Color {
 
 pub(super) fn link_icon(health: LinkHealth) -> char {
     match health {
-        LinkHealth::Connected | LinkHealth::Standby => '●',
+        LinkHealth::Connected => '●',
         LinkHealth::Waiting => '○',
         LinkHealth::NotPaired => '·',
         LinkHealth::RadioFailed => '⚠',
@@ -403,7 +394,6 @@ pub(super) fn toned(text: String, tone: Tone) -> Span<'static> {
         Tone::Pairing(p) => Span::styled(text, Style::new().fg(pairing_color(p))),
         Tone::Weak => Span::styled(text, Style::new().fg(Color::Red)),
         Tone::Bolt => Span::styled(text, Style::new().fg(BOLT_COLOR)),
-        Tone::Standby => Span::styled(text, Style::new().add_modifier(Modifier::DIM)),
     }
 }
 
@@ -484,7 +474,7 @@ pub(super) fn slot_lines(
     };
     let mut link = vec![Span::styled(
         format!("{} {state}", link_icon(health)),
-        link_style(health),
+        Style::new().fg(link_color(health)),
     )];
     if let Some(d) = device
         && let Some(dbm) = d.signal.filter(|_| s.connected(d.slot))

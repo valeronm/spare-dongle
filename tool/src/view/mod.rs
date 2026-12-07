@@ -88,8 +88,8 @@ fn error_text(e: &anyhow::Error) -> String {
 struct Session<T: Transport> {
     device: Device<T>,
     history: History,
-    /// The slot each kind's key stepped its panel to; a kind missing here follows the one the PC
-    /// hears.
+    /// The slot each kind's key stepped its panel to; a kind missing here follows the one used
+    /// last.
     stepped: Vec<(DeviceKind, u8)>,
     /// The kind whose panel shows while only one fits.
     one_kind: DeviceKind,
@@ -242,20 +242,20 @@ struct Panel<'a> {
 }
 
 impl<T: Transport> Session<T> {
-    /// The shown slots holding a `kind`, in the order its key steps through them: the one the PC
-    /// hears, then those on standby, then those not connected.
+    /// The shown slots holding a `kind`, in the order its key steps through them: the one used
+    /// last, then the other connected ones, then those not connected.
     fn of_kind(&self, kind: DeviceKind) -> Vec<&SlotHistory> {
         let status = &self.history.status;
-        let mut slots: Vec<(&SlotHistory, LinkHealth)> = self
+        let mut slots: Vec<(&SlotHistory, (bool, LinkHealth))> = self
             .history
             .slots
             .iter()
             .filter_map(|h| {
                 let slot = status.slot(h.device.slot)?;
-                (slot.kind == kind).then(|| (h, slot_health(status, slot)))
+                (slot.kind == kind).then(|| (h, (slot.used_last, slot_health(status, slot))))
             })
             .collect();
-        slots.sort_by_key(|(_, health)| std::cmp::Reverse(*health));
+        slots.sort_by_key(|(_, rank)| std::cmp::Reverse(*rank));
         slots.into_iter().map(|(h, _)| h).collect()
     }
 
@@ -315,7 +315,7 @@ impl<T: Transport> Session<T> {
     }
 
     /// Brings `kind`'s panel into view while only one panel fits, and otherwise steps it to the
-    /// next of `of_kind`, following the one the PC hears again once it wraps.
+    /// next of `of_kind`, following the one used last again once it wraps.
     fn step_panel(&mut self, kind: DeviceKind, one_panel: bool) {
         if one_panel && self.one_kind != kind {
             self.one_kind = kind;

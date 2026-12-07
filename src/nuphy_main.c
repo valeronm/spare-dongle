@@ -206,6 +206,7 @@ static void slots(struct diag_slot *out)
 		.stored = link.own_known,
 		.ready = link_connected(&link),
 	};
+	out[0].used_last = out[0].ready;
 }
 
 static void fill_status(struct diag_status *s, uint8_t slot)

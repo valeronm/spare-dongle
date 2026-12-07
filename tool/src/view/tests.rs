@@ -784,18 +784,19 @@ fn the_pairing_is_colored_by_how_well_it_protects_the_link() {
     assert_eq!(colored(false, false), Color::Red);
 }
 
-/// `keyboard_and_mouse` with the Air75 V2 connected and heard in slot 2 and the Mi Silent Mouse
-/// on standby in slot 3.
+/// `keyboard_and_mouse` with the MX Master 3S used last, the Air75 V2 connected and used last in
+/// slot 2 and the Mi Silent Mouse connected in slot 3.
 fn two_of_each() -> App<Fake> {
     let mut app = keyboard_and_mouse();
     let h = history(&mut app);
     h.status.slots.truncate(2);
-    for (kind, standby) in [(DeviceKind::Keyboard, false), (DeviceKind::Mouse, true)] {
+    h.status.slots[1].used_last = true;
+    for (kind, used_last) in [(DeviceKind::Keyboard, true), (DeviceKind::Mouse, false)] {
         h.status.slots.push(Slot {
             kind,
             stored: true,
             connected: true,
-            standby,
+            used_last,
         });
     }
     for (slot, name) in [(2, "Air75 V2"), (3, "Mi Silent Mouse")] {
@@ -829,7 +830,7 @@ fn wide(app: &mut App<Fake>) -> String {
 }
 
 #[test]
-fn the_panels_show_the_keyboard_and_the_mouse_the_pc_hears() {
+fn the_panels_show_the_keyboard_and_the_mouse_used_last() {
     let mut app = two_of_each();
     let row = wide(&mut app);
     let keyboard = row.find(AIR75_TITLE);
@@ -858,7 +859,7 @@ fn the_keyboard_panel_sits_left_whatever_its_slot() {
 }
 
 #[test]
-fn k_and_m_step_their_own_panel_and_wrap_back_to_the_heard_device() {
+fn k_and_m_step_their_own_panel_and_wrap_back_to_the_device_used_last() {
     let mut app = two_of_each();
     press(&mut app, 'k');
     let row = wide(&mut app);
@@ -882,21 +883,22 @@ fn k_and_m_step_their_own_panel_and_wrap_back_to_the_heard_device() {
 }
 
 #[test]
-fn an_unstepped_panel_follows_a_takeover_and_a_stepped_one_stays() {
+fn an_unstepped_panel_follows_the_device_used_last_and_a_stepped_one_stays() {
     let mut app = two_of_each();
     press(&mut app, 'm');
     let h = history(&mut app);
     h.status.slots[0].connected = true;
-    h.status.slots[2].standby = true;
-    h.status.slots[1].standby = true;
-    h.status.slots[3].standby = false;
+    h.status.slots[0].used_last = true;
+    h.status.slots[2].used_last = false;
+    h.status.slots[1].used_last = false;
+    h.status.slots[3].used_last = true;
     let row = wide(&mut app);
     assert!(
         row.contains(MX_KEYS_TITLE) && row.contains(MI_TITLE),
         "{row}"
     );
-    history(&mut app).status.slots[1].standby = false;
-    history(&mut app).status.slots[3].standby = true;
+    history(&mut app).status.slots[1].used_last = true;
+    history(&mut app).status.slots[3].used_last = false;
     let row = wide(&mut app);
     assert!(row.contains(MI_TITLE), "{row}");
 }
@@ -2262,26 +2264,17 @@ fn a_connected_bluetooth_status_box_shows_the_signal_interval_and_phy() {
 }
 
 #[test]
-fn a_standby_device_is_dimmed_beside_the_active_one() {
-    let link = |active: bool| {
+fn a_connected_device_is_drawn_alike_whether_used_last_or_not() {
+    for used_last in [false, true] {
         let mut s = status_of(Protocol::Bluetooth);
         s.slots[0].connected = true;
-        s.slots[0].standby = !active;
+        s.slots[0].used_last = used_last;
         s.device.signal = None;
         let terminal = status_box(&s);
-        let state = if active { "connected" } else { "standby" };
-        cell_at(
-            &terminal,
-            DEVICE_TITLE_ROW as u16 + 1,
-            &format!("● {state}"),
-        )
-    };
-    let standby = link(false);
-    assert_eq!(standby.fg, Color::Green);
-    assert!(standby.modifier.contains(Modifier::DIM));
-    let active = link(true);
-    assert_eq!(active.fg, Color::Green);
-    assert!(!active.modifier.contains(Modifier::DIM));
+        let link = cell_at(&terminal, DEVICE_TITLE_ROW as u16 + 1, "● connected");
+        assert_eq!(link.fg, Color::Green);
+        assert!(!link.modifier.contains(Modifier::DIM));
+    }
 }
 
 #[test]

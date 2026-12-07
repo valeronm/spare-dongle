@@ -340,11 +340,11 @@ fn status_carries_the_slots_link_params_and_request() {
 }
 
 #[test]
-fn a_standby_slot_sets_its_flag_bit() {
+fn a_slot_used_last_sets_its_flag_bit() {
     let want = fixture("status-slot1.hex");
     let mut status = Status::decode(&want).unwrap();
-    assert!(!status.slots[1].standby);
-    status.slots[1].standby = true;
+    assert!(!status.slots[1].used_last);
+    status.slots[1].used_last = true;
     let mut out = [0; PAYLOAD_MAX];
     let n = status.encode(&mut out);
     assert_eq!(changed_bits(&want, &out[..n]), [0x04]);
@@ -487,7 +487,6 @@ fn every_detail() -> Vec<Detail> {
         Detail::KeyboardForgotten { addr },
         Detail::UnifyingActive { addr },
         Detail::BtNotForgotten { addr },
-        Detail::BtActive { addr },
     ]
 }
 

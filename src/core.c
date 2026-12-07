@@ -160,7 +160,7 @@ bool core_submit(uint8_t slot, const struct report *r, const uint32_t *received_
 	unsigned changed;
 
 	lock_reports();
-	changed = reports_update(&reports, r, stamp);
+	changed = reports_update(&reports, slot, r, stamp);
 	unlock_reports(changed);
 	if (changed) {
 		last_input_ms[slot] = k_uptime_get();
@@ -178,12 +178,12 @@ void core_release_keys(void)
 	unlock_reports(ALL_IFACES);
 }
 
-void core_release_device(enum device_kind kind, bool holds_consumer)
+void core_release_device(uint8_t slot)
 {
 	unsigned changed;
 
 	lock_reports();
-	changed = reports_release_device(&reports, kind, holds_consumer);
+	changed = reports_release_device(&reports, slot);
 	unlock_reports(changed);
 }
 
@@ -294,7 +294,7 @@ void core_log_pairing_opened(void)
 			 offsetof(struct diag_detail, BT_CONNECTED.addr))
 BUILD_ASSERT(SAME_ADDR(BT_PAIRED) && SAME_ADDR(BT_BOND_LOST) && SAME_ADDR(BT_FORGOTTEN) &&
 	     SAME_ADDR(BT_NOT_FORGOTTEN) && SAME_ADDR(BT_PASSKEY_AWAITED) &&
-	     SAME_ADDR(BT_ACTIVE) && SAME_ADDR(KEYBOARD_FORGOTTEN) && SAME_ADDR(UNIFYING_ACTIVE));
+	     SAME_ADDR(KEYBOARD_FORGOTTEN) && SAME_ADDR(UNIFYING_ACTIVE));
 BUILD_ASSERT(DIAG_ADDR_LEN == 1 + DIAG_EVENT_ADDR_LEN);
 
 void core_log_address(uint8_t slot, enum device_kind kind, struct diag_detail d,

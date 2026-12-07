@@ -95,27 +95,26 @@ pub enum Tone {
     Pairing(Pairing),
     Weak,
     Bolt,
-    Standby,
 }
 
 #[derive(Debug)]
 pub struct DeviceLine {
     columns: Vec<(String, Tone)>,
-    /// Whether the device is on standby, or `None` while it is not connected.
-    standby: Option<bool>,
+    /// Whether the device is the one of its kind used last, or `None` while it is not connected.
+    used_last: Option<bool>,
     pairing: Option<Pairing>,
 }
 
 impl DeviceLine {
     pub fn parts(&self) -> Vec<(String, Tone)> {
         let mut parts = self.columns.clone();
-        match self.standby {
-            Some(true) => parts.push(("  standby".into(), Tone::Standby)),
-            Some(false) => parts.push(("  active".into(), Tone::Plain)),
+        match self.used_last {
+            Some(true) => parts.push(("  used last".into(), Tone::Plain)),
+            Some(false) => parts.push(("  connected".into(), Tone::Plain)),
             None => {}
         }
         if let Some(p) = self.pairing {
-            let separator = if self.standby.is_some() { ", " } else { "  " };
+            let separator = if self.used_last.is_some() { ", " } else { "  " };
             parts.extend([
                 (separator.into(), Tone::Plain),
                 (pairing(p), Tone::Pairing(p)),
@@ -168,7 +167,7 @@ pub fn device_lines(list: &[StoredDevice], protocol: Protocol, slots: &[Slot]) -
     if list.is_empty() {
         return vec![DeviceLine {
             columns: vec![("no device is stored".into(), Tone::Plain)],
-            standby: None,
+            used_last: None,
             pairing: None,
         }];
     }
@@ -181,14 +180,11 @@ pub fn device_lines(list: &[StoredDevice], protocol: Protocol, slots: &[Slot]) -
         .zip(list)
         .map(|(columns, d)| DeviceLine {
             columns,
-            standby: d
+            used_last: d
                 .slot
                 .and_then(|n| slots.get(usize::from(n)))
-                .and_then(|slot| match connection_health(slot) {
-                    LinkHealth::Connected => Some(false),
-                    LinkHealth::Standby => Some(true),
-                    _ => None,
-                }),
+                .filter(|slot| slot.connected)
+                .map(|slot| slot.used_last),
             pairing: d.pairing,
         })
         .collect()
@@ -522,11 +518,10 @@ pub fn slot_health(s: &Status, slot: &Slot) -> LinkHealth {
 }
 
 fn connection_health(slot: &Slot) -> LinkHealth {
-    match (slot.connected, slot.standby) {
-        (true, false) => LinkHealth::Connected,
-        (true, true) => LinkHealth::Standby,
-        (false, _) if slot.stored => LinkHealth::Waiting,
-        (false, _) => LinkHealth::NotPaired,
+    match (slot.connected, slot.stored) {
+        (true, _) => LinkHealth::Connected,
+        (false, true) => LinkHealth::Waiting,
+        (false, false) => LinkHealth::NotPaired,
     }
 }
 
@@ -546,7 +541,6 @@ fn health_name(health: LinkHealth) -> &'static str {
         LinkHealth::RadioFailed => "the radio failed to start",
         LinkHealth::NotPaired => "not paired",
         LinkHealth::Waiting => "not connected",
-        LinkHealth::Standby => "standby",
         LinkHealth::Connected => "connected",
     }
 }
@@ -557,7 +551,6 @@ pub enum LinkHealth {
     RadioFailed,
     NotPaired,
     Waiting,
-    Standby,
     Connected,
 }
 
@@ -1060,7 +1053,6 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
             "could not forget {kind} {}: deleting its pairing failed",
             device(&addr)
         ),
-        Ok(Detail::BtActive { addr }) => format!("active {kind} {}", device(&addr)),
         Ok(Detail::BtForgotten { addr, cause }) => {
             let why = match (Forgotten::from_code(cause), e.kind) {
                 (Some(Forgotten::OnRequest), _) => String::new(),
@@ -1254,8 +1246,8 @@ mod tests {
     #[test]
     fn a_flash_of_firmware_in_a_newer_protocol_says_to_update_the_tool() {
         assert_eq!(
-            flashed(read_status(&status_in_protocol(8)).unwrap()),
-            "flashed; the dongle speaks diagnostic protocol 8, this tool 7; install the \
+            flashed(read_status(&status_in_protocol(9)).unwrap()),
+            "flashed; the dongle speaks diagnostic protocol 9, this tool 8; install the \
              spare-dongle tool from the firmware's release"
         );
     }
@@ -1315,10 +1307,6 @@ mod tests {
         assert_eq!(
             describe_event(&at(EventType::BtNotForgotten, 0), &bt, &[]),
             "could not forget keyboard EB:BB:49:A6:9A:D9: deleting its pairing failed"
-        );
-        assert_eq!(
-            describe_event(&at(EventType::BtActive, 0), &bt, &[]),
-            "active keyboard EB:BB:49:A6:9A:D9"
         );
         assert_eq!(
             describe_event(&at(EventType::BtForgotten, 2), &bt, &[]),
@@ -1498,34 +1486,34 @@ mod tests {
         );
     }
 
-    fn connected_slot(kind: DeviceKind, standby: bool) -> Slot {
+    fn connected_slot(kind: DeviceKind, used_last: bool) -> Slot {
         Slot {
             kind,
             stored: true,
             connected: true,
-            standby,
+            used_last,
         }
     }
 
-    fn both_heard() -> [Slot; 2] {
+    fn both_used_last() -> [Slot; 2] {
         [
-            connected_slot(DeviceKind::Keyboard, false),
-            connected_slot(DeviceKind::Mouse, false),
+            connected_slot(DeviceKind::Keyboard, true),
+            connected_slot(DeviceKind::Mouse, true),
         ]
     }
 
     #[test]
-    fn stored_devices_are_numbered_with_their_kinds_and_whether_the_pc_hears_them() {
+    fn stored_devices_are_numbered_with_their_kinds_and_which_was_used_last() {
         let list = crate::protocol::read_devices(&fixture("devices.hex")).unwrap();
         assert_eq!(
-            texts(device_lines(&list, Protocol::Bluetooth, &both_heard())),
+            texts(device_lines(&list, Protocol::Bluetooth, &both_used_last())),
             [
-                "1  keyboard  MX Keys              EB:BB:49:A6:9A:D9  active, legacy, passkey",
-                "2  mouse     MX Master 3S · Bolt  C8:F2:E0:11:3C:5A  active, secure, passkey",
+                "1  keyboard  MX Keys              EB:BB:49:A6:9A:D9  used last, legacy, passkey",
+                "2  mouse     MX Master 3S · Bolt  C8:F2:E0:11:3C:5A  used last, secure, passkey",
             ]
         );
         assert_eq!(
-            device_lines(&list, Protocol::Bluetooth, &both_heard())[1].pairing,
+            device_lines(&list, Protocol::Bluetooth, &both_used_last())[1].pairing,
             Some(Pairing {
                 secure: true,
                 passkey: true,
@@ -1537,7 +1525,11 @@ mod tests {
             ..list[1].clone()
         };
         assert_eq!(
-            texts(device_lines(&[stored], Protocol::Bluetooth, &both_heard())),
+            texts(device_lines(
+                &[stored],
+                Protocol::Bluetooth,
+                &both_used_last()
+            )),
             ["1  mouse  MX Master 3S · Bolt  C8:F2:E0:11:3C:5A  secure, passkey"]
         );
         let unnamed = StoredDevice {
@@ -1581,23 +1573,18 @@ mod tests {
     }
 
     #[test]
-    fn a_standby_device_reads_as_standby_dimmed() {
+    fn a_device_connected_but_not_used_last_reads_as_connected() {
         let list = crate::protocol::read_devices(&fixture("devices.hex")).unwrap();
         let slots = [
-            connected_slot(DeviceKind::Keyboard, true),
-            connected_slot(DeviceKind::Mouse, false),
+            connected_slot(DeviceKind::Keyboard, false),
+            connected_slot(DeviceKind::Mouse, true),
         ];
         let lines = device_lines(&list, Protocol::Bluetooth, &slots);
-        assert!(
-            lines[0]
-                .parts()
-                .contains(&("  standby".to_string(), Tone::Standby))
-        );
         assert_eq!(
             texts(lines),
             [
-                "1  keyboard  MX Keys              EB:BB:49:A6:9A:D9  standby, legacy, passkey",
-                "2  mouse     MX Master 3S · Bolt  C8:F2:E0:11:3C:5A  active, secure, passkey",
+                "1  keyboard  MX Keys              EB:BB:49:A6:9A:D9  connected, legacy, passkey",
+                "2  mouse     MX Master 3S · Bolt  C8:F2:E0:11:3C:5A  used last, secure, passkey",
             ]
         );
     }
@@ -1615,17 +1602,17 @@ mod tests {
             texts(device_lines(
                 &[keyboard([0x70, 0x15, 0xa3, 0x29, 0, 0, 0])],
                 Protocol::Nuphy,
-                &[connected_slot(DeviceKind::Keyboard, false)]
+                &[connected_slot(DeviceKind::Keyboard, true)]
             )),
-            ["1  keyboard  MX Keys  ID 7015a329  active"]
+            ["1  keyboard  MX Keys  ID 7015a329  used last"]
         );
         assert_eq!(
             texts(device_lines(
                 &[keyboard([0x70, 0x15, 0xb8, 0xbc, 0xd5, 0xb3, 0x07])],
                 Protocol::Unifying,
-                &[connected_slot(DeviceKind::Keyboard, false)]
+                &[connected_slot(DeviceKind::Keyboard, true)]
             )),
-            ["1  keyboard  MX Keys  serial b8bcd5b3, WPID 7015, address 07  active"]
+            ["1  keyboard  MX Keys  serial b8bcd5b3, WPID 7015, address 07  used last"]
         );
     }
 
@@ -2218,17 +2205,6 @@ mod tests {
         }
         assert_eq!(state_name(&s), "not paired");
         assert!(matches!(link_health(&s), LinkHealth::NotPaired));
-    }
-
-    #[test]
-    fn a_connected_slot_on_standby_is_named_so() {
-        let s = status_of(Protocol::Bluetooth);
-        let mut slot = s.slots[0];
-        slot.connected = true;
-        slot.standby = true;
-        assert_eq!(slot_state(&s, &slot), "standby");
-        slot.standby = false;
-        assert_eq!(slot_state(&s, &slot), "connected");
     }
 
     #[test]

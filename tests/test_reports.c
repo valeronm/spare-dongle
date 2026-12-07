@@ -16,7 +16,7 @@ static void hold_bit(uint8_t usage, bool down)
 static unsigned set_key(uint8_t usage, bool down)
 {
 	hold_bit(usage, down);
-	return reports_update(&r, &held, REPORT_UNSTAMPED);
+	return reports_update(&r, 0, &held, REPORT_UNSTAMPED);
 }
 
 static unsigned press(uint8_t usage)
@@ -33,7 +33,7 @@ static unsigned send_key(uint8_t code)
 {
 	held = (struct report){.tag = REPORT_KEYBOARD};
 	if (code == 0) {
-		return reports_update(&r, &held, REPORT_UNSTAMPED);
+		return reports_update(&r, 0, &held, REPORT_UNSTAMPED);
 	}
 	return press(code);
 }
@@ -91,7 +91,7 @@ static void test_media_report_carries_its_usage(void)
 	struct report_entry out;
 
 	before();
-	reports_update(&r, &consumer, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
 	CHECK(reports_peek(&r, REPORT_IFACE_EXTRA, &out));
 	CHECK_EQ(out.report.kind, REPORT_USB_CONSUMER);
 	CHECK_EQ(out.report.usage, 0x00e9);
@@ -120,13 +120,13 @@ static void test_a_usage_outside_the_descriptor_is_sent_as_released(void)
 		struct report outside = usage_report(cases[i].kind, cases[i].outside);
 
 		before();
-		CHECK(!reports_update(&r, &outside, REPORT_UNSTAMPED));
+		CHECK(!reports_update(&r, 0, &outside, REPORT_UNSTAMPED));
 		CHECK(!reports_any_held(&r));
-		CHECK(reports_update(&r, &declared, REPORT_UNSTAMPED));
+		CHECK(reports_update(&r, 0, &declared, REPORT_UNSTAMPED));
 		CHECK(reports_peek(&r, REPORT_IFACE_EXTRA, &out));
 		CHECK_EQ(out.report.usage, cases[i].declared);
 		reports_pop(&r, REPORT_IFACE_EXTRA);
-		CHECK(reports_update(&r, &outside, REPORT_UNSTAMPED));
+		CHECK(reports_update(&r, 0, &outside, REPORT_UNSTAMPED));
 		CHECK(reports_peek(&r, REPORT_IFACE_EXTRA, &out));
 		CHECK_EQ(out.report.usage, 0);
 	}
@@ -180,8 +180,8 @@ static void test_release_all_lets_go_of_held_media_and_system_keys(void)
 	struct report_entry out;
 
 	before();
-	reports_update(&r, &consumer, REPORT_UNSTAMPED);
-	reports_update(&r, &system, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &system, REPORT_UNSTAMPED);
 	drain();
 	reports_release_all(&r);
 	CHECK(reports_peek(&r, REPORT_IFACE_EXTRA, &out));
@@ -214,7 +214,7 @@ static void test_consumer_report_does_not_hold_up_the_keyboard(void)
 	struct report_entry out;
 
 	before();
-	reports_update(&r, &consumer, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
 	send_key(0x09);
 	CHECK(reports_peek(&r, REPORT_IFACE_KEYBOARD, &out));
 	CHECK_EQ(out.report.kind, REPORT_USB_BOOT);
@@ -233,8 +233,8 @@ static void test_going_live_queues_each_kind_on_its_interface(void)
 	before();
 	reports_set_live(&r, false);
 	send_key(0x09);
-	reports_update(&r, &consumer, REPORT_UNSTAMPED);
-	reports_update(&r, &system, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &system, REPORT_UNSTAMPED);
 	reports_set_live(&r, true);
 	CHECK(reports_peek(&r, REPORT_IFACE_KEYBOARD, &out));
 	CHECK_EQ(out.report.kind, REPORT_USB_BOOT);
@@ -267,10 +267,10 @@ static void test_a_key_modifier_or_media_usage_counts_as_held(void)
 	CHECK(reports_any_held(&r));
 	send_key(0);
 	CHECK(!reports_any_held(&r));
-	reports_update(&r, &shift, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &shift, REPORT_UNSTAMPED);
 	CHECK(reports_any_held(&r));
 	reports_release_all(&r);
-	reports_update(&r, &volume, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &volume, REPORT_UNSTAMPED);
 	CHECK(reports_any_held(&r));
 	reports_release_all(&r);
 	CHECK(!reports_any_held(&r));
@@ -285,7 +285,14 @@ static bool move(uint16_t buttons, int16_t x, int16_t y)
 {
 	struct report next = mouse_report(buttons, x, y);
 
-	return reports_update(&r, &next, REPORT_UNSTAMPED);
+	return reports_update(&r, 0, &next, REPORT_UNSTAMPED);
+}
+
+static unsigned mouse_from(uint8_t slot, uint16_t buttons, int16_t x)
+{
+	struct report next = mouse_report(buttons, x, 0);
+
+	return reports_update(&r, slot, &next, REPORT_UNSTAMPED);
 }
 
 static int mouse_queued(void)
@@ -357,8 +364,8 @@ static void test_merged_motion_saturates(void)
 	struct report_entry out;
 
 	before();
-	reports_update(&r, &next, REPORT_UNSTAMPED);
-	reports_update(&r, &next, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &next, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &next, REPORT_UNSTAMPED);
 	reports_peek(&r, REPORT_IFACE_MOUSE, &out);
 	CHECK_EQ(out.report.mouse.x, 32767);
 	CHECK_EQ(out.report.mouse.wheel, 127);
@@ -400,11 +407,11 @@ static void test_releasing_a_keyboard_keeps_a_mouse_button_held(void)
 
 	before();
 	send_key(0x09);
-	reports_update(&r, &consumer, REPORT_UNSTAMPED);
-	reports_update(&r, &system, REPORT_UNSTAMPED);
-	move(1, 0, 0);
+	reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &system, REPORT_UNSTAMPED);
+	mouse_from(1, 1, 0);
 	drain();
-	CHECK_EQ(reports_release_device(&r, DEVICE_KIND_KEYBOARD, false),
+	CHECK_EQ(reports_release_device(&r, 0),
 		 1u << REPORT_IFACE_KEYBOARD | 1u << REPORT_IFACE_EXTRA);
 	CHECK(reports_peek(&r, REPORT_IFACE_KEYBOARD, &out));
 	CHECK_EQ(out.report.boot[2], 0x00);
@@ -426,10 +433,10 @@ static void test_releasing_a_mouse_keeps_a_key_held(void)
 
 	before();
 	send_key(0x09);
-	reports_update(&r, &consumer, REPORT_UNSTAMPED);
-	move(1, 0, 0);
+	reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
+	mouse_from(1, 1, 0);
 	drain();
-	CHECK_EQ(reports_release_device(&r, DEVICE_KIND_MOUSE, false), 1u << REPORT_IFACE_MOUSE);
+	CHECK_EQ(reports_release_device(&r, 1), 1u << REPORT_IFACE_MOUSE);
 	CHECK(reports_peek(&r, REPORT_IFACE_MOUSE, &out));
 	CHECK_EQ(out.report.mouse.buttons, 0);
 	CHECK(!reports_peek(&r, REPORT_IFACE_KEYBOARD, &out));
@@ -443,10 +450,10 @@ static void test_releasing_a_mouse_lets_go_of_the_consumer_usage_it_holds(void)
 	struct report_entry out;
 
 	before();
-	reports_update(&r, &consumer, REPORT_UNSTAMPED);
+	reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
 	move(1, 0, 0);
 	drain();
-	CHECK_EQ(reports_release_device(&r, DEVICE_KIND_MOUSE, true),
+	CHECK_EQ(reports_release_device(&r, 0),
 		 1u << REPORT_IFACE_MOUSE | 1u << REPORT_IFACE_EXTRA);
 	CHECK(reports_peek(&r, REPORT_IFACE_EXTRA, &out));
 	CHECK_EQ(out.report.kind, REPORT_USB_CONSUMER);
@@ -521,7 +528,7 @@ static void move_mouse(uint16_t buttons, uint8_t slot, uint32_t received_us)
 	struct report next = mouse_report(buttons, 1, 0);
 	struct report_stamp stamp = {.slot = slot, .received_us = received_us};
 
-	reports_update(&r, &next, stamp);
+	reports_update(&r, slot, &next, stamp);
 }
 
 static void deliver(enum report_iface iface, uint32_t now_us)
@@ -709,7 +716,7 @@ static void test_keys_pressed_together_fill_slots_in_usage_order(void)
 	for (size_t i = 0; i < sizeof(asdfjkl); i++) {
 		hold_bit(asdfjkl[i], true);
 	}
-	CHECK_EQ(reports_update(&r, &held, REPORT_UNSTAMPED),
+	CHECK_EQ(reports_update(&r, 0, &held, REPORT_UNSTAMPED),
 		 (1u << REPORT_IFACE_KEYBOARD) | (1u << REPORT_IFACE_EXTRA));
 	CHECK(last_on(REPORT_IFACE_KEYBOARD, &u));
 	CHECK_MEM(u.boot, six, sizeof(six));
@@ -834,8 +841,167 @@ static void a_press_is_any_held_input_or_movement(void)
 	CHECK(!reports_pressed(&m, 0));
 }
 
+#define SHIFT 0x02
+
+static unsigned keys_from(uint8_t slot, uint8_t modifiers, uint8_t k0, uint8_t k1)
+{
+	const uint8_t slots[REPORT_KEY_SLOTS] = {k0, k1};
+	struct report next = reports_held_keys(modifiers, slots);
+
+	return reports_update(&r, slot, &next, REPORT_UNSTAMPED);
+}
+
+static unsigned consumer_from(uint8_t slot, uint16_t usage)
+{
+	struct report next = usage_report(REPORT_CONSUMER, usage);
+
+	return reports_update(&r, slot, &next, REPORT_UNSTAMPED);
+}
+
+static void test_a_modifier_held_on_one_keyboard_applies_to_keys_typed_on_another(void)
+{
+	static const uint8_t shifted_a[REPORT_KEYBOARD_LEN] = {SHIFT, 0, 0x04};
+	struct report_usb u;
+
+	before();
+	keys_from(0, SHIFT, 0, 0);
+	keys_from(1, 0, 0x04, 0);
+	CHECK(last_on(REPORT_IFACE_KEYBOARD, &u));
+	CHECK_MEM(u.boot, shifted_a, sizeof(shifted_a));
+}
+
+static void test_a_keyboard_letting_go_keeps_what_another_holds(void)
+{
+	static const uint8_t a[REPORT_KEYBOARD_LEN] = {0, 0, 0x04};
+	struct report_usb u;
+
+	before();
+	keys_from(0, SHIFT, 0, 0);
+	keys_from(1, 0, 0x04, 0);
+	drain();
+	CHECK_EQ(keys_from(0, 0, 0, 0), 1u << REPORT_IFACE_KEYBOARD);
+	CHECK(last_on(REPORT_IFACE_KEYBOARD, &u));
+	CHECK_MEM(u.boot, a, sizeof(a));
+}
+
+static void test_a_key_held_on_two_keyboards_stays_down_until_both_let_go(void)
+{
+	static const uint8_t none[REPORT_KEYBOARD_LEN] = {0};
+	struct report_usb u;
+
+	before();
+	keys_from(0, 0, 0x04, 0);
+	keys_from(1, 0, 0x04, 0);
+	drain();
+	CHECK_EQ(keys_from(0, 0, 0, 0), 0);
+	CHECK_EQ(keys_from(1, 0, 0, 0), 1u << REPORT_IFACE_KEYBOARD);
+	CHECK(last_on(REPORT_IFACE_KEYBOARD, &u));
+	CHECK_MEM(u.boot, none, sizeof(none));
+}
+
+static void test_keys_over_two_keyboards_past_six_go_to_the_nkro_report(void)
+{
+	struct report_usb u;
+
+	before();
+	keys_from(0, 0, 0x04, 0x16);
+	keys_from(1, 0, 0x07, 0x09);
+	keys_from(2, 0, 0x0d, 0x0e);
+	drain();
+	CHECK_EQ(keys_from(3, 0, 0x0f, 0), 1u << REPORT_IFACE_EXTRA);
+	CHECK(last_on(REPORT_IFACE_EXTRA, &u));
+	CHECK(nkro_has(&u, 0x0f));
+}
+
+static void test_releasing_a_keyboard_keeps_another_keyboards_keys(void)
+{
+	static const uint8_t b[REPORT_KEYBOARD_LEN] = {0, 0, 0, 0x05};
+	struct report_usb u;
+
+	before();
+	keys_from(0, 0, 0x04, 0);
+	keys_from(1, 0, 0x05, 0);
+	drain();
+	reports_release_device(&r, 0);
+	CHECK(last_on(REPORT_IFACE_KEYBOARD, &u));
+	CHECK_MEM(u.boot, b, sizeof(b));
+	CHECK(reports_any_held(&r));
+}
+
+static void test_release_all_lets_go_of_every_devices_keys(void)
+{
+	static const uint8_t c[REPORT_KEYBOARD_LEN] = {0, 0, 0x06};
+	struct report_usb u;
+
+	before();
+	keys_from(0, 0, 0x04, 0);
+	keys_from(1, 0, 0x05, 0);
+	reports_release_all(&r);
+	CHECK(!reports_any_held(&r));
+	drain();
+	keys_from(0, 0, 0x06, 0);
+	CHECK(last_on(REPORT_IFACE_KEYBOARD, &u));
+	CHECK_MEM(u.boot, c, sizeof(c));
+}
+
+static void test_buttons_held_on_two_mice_are_down_together(void)
+{
+	struct report_usb u;
+
+	before();
+	mouse_from(0, 1, 0);
+	mouse_from(1, 2, 0);
+	CHECK(last_on(REPORT_IFACE_MOUSE, &u));
+	CHECK_EQ(u.mouse.buttons, 3);
+	mouse_from(1, 2, 5);
+	CHECK(last_on(REPORT_IFACE_MOUSE, &u));
+	CHECK_EQ(u.mouse.buttons, 3);
+	CHECK_EQ(u.mouse.x, 5);
+	reports_release_device(&r, 1);
+	CHECK(last_on(REPORT_IFACE_MOUSE, &u));
+	CHECK_EQ(u.mouse.buttons, 1);
+}
+
+static void test_motion_from_two_mice_adds_up_before_the_host_takes_it(void)
+{
+	struct report_usb u;
+
+	before();
+	mouse_from(0, 0, 3);
+	mouse_from(1, 0, 4);
+	CHECK_EQ(mouse_queued(), 1);
+	CHECK(last_on(REPORT_IFACE_MOUSE, &u));
+	CHECK_EQ(u.mouse.x, 7);
+}
+
+static void test_a_media_key_released_on_one_device_gives_way_to_another_held(void)
+{
+	struct report_usb u;
+
+	before();
+	consumer_from(0, 0x00e9);
+	consumer_from(1, 0x00ea);
+	CHECK(last_on(REPORT_IFACE_EXTRA, &u));
+	CHECK_EQ(u.usage, 0x00ea);
+	consumer_from(1, 0);
+	CHECK(last_on(REPORT_IFACE_EXTRA, &u));
+	CHECK_EQ(u.usage, 0x00e9);
+	consumer_from(0, 0);
+	CHECK(last_on(REPORT_IFACE_EXTRA, &u));
+	CHECK_EQ(u.usage, 0);
+}
+
 int main(void)
 {
+	RUN(test_a_modifier_held_on_one_keyboard_applies_to_keys_typed_on_another);
+	RUN(test_a_keyboard_letting_go_keeps_what_another_holds);
+	RUN(test_a_key_held_on_two_keyboards_stays_down_until_both_let_go);
+	RUN(test_keys_over_two_keyboards_past_six_go_to_the_nkro_report);
+	RUN(test_releasing_a_keyboard_keeps_another_keyboards_keys);
+	RUN(test_release_all_lets_go_of_every_devices_keys);
+	RUN(test_buttons_held_on_two_mice_are_down_together);
+	RUN(test_motion_from_two_mice_adds_up_before_the_host_takes_it);
+	RUN(test_a_media_key_released_on_one_device_gives_way_to_another_held);
 	RUN(a_press_is_any_held_input_or_movement);
 	RUN(test_buttons_held_when_a_mouse_connects_are_muted_until_released);
 	RUN(test_a_seventh_key_goes_to_the_nkro_report);
