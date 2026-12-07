@@ -24,7 +24,7 @@
 #define HIDPP_RETRY_MS 1000
 
 static uint8_t map_bytes[BLE_MAP_MAX];
-static struct hidmap maps[DEVICE_SLOTS];
+static struct hidmap maps[BT_LINKS];
 static struct btpolicy policy;
 static struct btlist list;
 static struct rcvtable numbers;
@@ -50,14 +50,14 @@ struct connected {
 	struct diag_asked_params asked;
 };
 
-static struct connected devices[DEVICE_SLOTS];
+static struct connected devices[BT_LINKS];
 
 /* A device's feature indexes are fixed by its firmware, so a run is kept while the same address
  * reconnects. */
 static struct {
 	uint8_t addr[BTPOLICY_ADDR_LEN];
 	struct hidchan chan;
-} runs[DEVICE_SLOTS];
+} runs[BT_LINKS];
 static uint32_t rssi_tried_ms;
 /* The device that paired last, until it is first ready: a device can drop the link after pairing
  * and be ready only on the next one. All zero when none waits. */
@@ -87,7 +87,7 @@ static struct device_battery battery_of(const struct connected *c)
 
 static void slots(struct diag_slot *out)
 {
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		const uint8_t *last = btpolicy_last_peer(&policy, s);
 
 		out[s] = (struct diag_slot){
@@ -145,7 +145,7 @@ static void host_suspended(bool suspended)
 	if (!suspended) {
 		return;
 	}
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		if (btpolicy_peer(&policy, s)) {
 			btpolicy_dropping(&policy, s);
 			ble_power_off(s);
@@ -158,16 +158,16 @@ static bool pairing(void)
 	return btpair_is_open(&pair, k_uptime_get_32());
 }
 
-static void connected_addresses(const uint8_t *connected[DEVICE_SLOTS])
+static void connected_addresses(const uint8_t *connected[BT_LINKS])
 {
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		connected[s] = btpolicy_is_ready(&policy, s) ? btpolicy_peer(&policy, s) : NULL;
 	}
 }
 
 static void receiver_view(struct receiver_view *v)
 {
-	const uint8_t *connected[DEVICE_SLOTS];
+	const uint8_t *connected[BT_LINKS];
 
 	connected_addresses(connected);
 	rcvtable_view(&numbers, &list, connected, v);
@@ -330,7 +330,7 @@ static void log_device(struct diag_detail d, uint8_t slot)
 
 static void send_leds(uint8_t leds)
 {
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		const struct hidmap *map = &maps[s];
 		int err;
 
@@ -736,7 +736,7 @@ static void serve_pair(const struct diag_request *req)
 static void send_devices(const struct diag_request *req)
 {
 	static struct diag_device devices[BTPOLICY_STORED_MAX];
-	const uint8_t *connected[DEVICE_SLOTS];
+	const uint8_t *connected[BT_LINKS];
 	size_t n;
 
 	connected_addresses(connected);
@@ -802,7 +802,7 @@ static void read_rssi(uint32_t now)
 		return;
 	}
 	rssi_tried_ms = now;
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		int8_t dbm;
 
 		if (!btpolicy_is_ready(&policy, s) || ble_rssi(s, &dbm) != 0) {
@@ -892,7 +892,7 @@ static void report_heard(uint32_t now)
 
 static const struct core_loop loop = {
 	.take_noise = ble_take_noise,
-	.slot_count = DEVICE_SLOTS,
+	.slot_count = BT_LINKS,
 	.slots = slots,
 	.fill_status = fill_status,
 	.host_suspended = host_suspended,
@@ -912,7 +912,7 @@ FUNC_NORETURN void bluetooth_run(int store_err)
 	core_start_history(&loop);
 	btpolicy_init(&policy);
 	btpair_init(&pair);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		connection_over(s);
 	}
 	start_err = ble_start();
@@ -949,7 +949,7 @@ FUNC_NORETURN void bluetooth_run(int store_err)
 			ble_offer_passkey(false, 0);
 		}
 		read_rssi(now);
-		for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+		for (uint8_t s = 0; s < BT_LINKS; s++) {
 			run_hidpp(s, now);
 		}
 		if (!core_radio_has_failed()) {

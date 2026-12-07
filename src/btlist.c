@@ -142,9 +142,9 @@ enum device_kind btlist_kind(const struct btlist *l, const uint8_t *addr)
 	return e ? e->kind : DEVICE_NO_KIND;
 }
 
-uint8_t btlist_slot(const uint8_t *const connected[DEVICE_SLOTS], const uint8_t *addr)
+uint8_t btlist_slot(const uint8_t *const connected[BT_LINKS], const uint8_t *addr)
 {
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		if (connected[s] && memcmp(addr, connected[s], BTPOLICY_ADDR_LEN) == 0) {
 			return s;
 		}
@@ -161,7 +161,7 @@ uint8_t btlist_pairing(const struct btlist_entry *e, bool secure)
 			    e->flags & BTLIST_BOLT);
 }
 
-size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[DEVICE_SLOTS],
+size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[BT_LINKS],
 		      bool (*secure)(const uint8_t addr[BTPOLICY_ADDR_LEN]),
 		      struct diag_device out[BTPOLICY_STORED_MAX])
 {

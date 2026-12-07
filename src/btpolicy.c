@@ -18,7 +18,7 @@ enum device_kind btpolicy_kind_of(uint16_t appearance)
 void btpolicy_init(struct btpolicy *p)
 {
 	*p = (struct btpolicy){0};
-	p->events = DEVICE_SLOTS;
+	p->events = BT_LINKS;
 }
 
 /* A device whose kind was never learned has no kind to reconnect as. */
@@ -29,7 +29,7 @@ static bool can_reconnect(const struct btlist_entry *e)
 
 static bool setting_up(const struct btpolicy *p)
 {
-	for (int s = 0; s < DEVICE_SLOTS; s++) {
+	for (int s = 0; s < BT_LINKS; s++) {
 		if (p->slots[s].state == BTPOLICY_CONNECTING ||
 		    p->slots[s].state == BTPOLICY_CONNECTED) {
 			return true;
@@ -40,7 +40,7 @@ static bool setting_up(const struct btpolicy *p)
 
 static bool dropping(const struct btpolicy *p)
 {
-	for (int s = 0; s < DEVICE_SLOTS; s++) {
+	for (int s = 0; s < BT_LINKS; s++) {
 		if (p->slots[s].dropping) {
 			return true;
 		}
@@ -55,7 +55,7 @@ static bool waited(const struct btpolicy_slot *s, uint32_t now_ms)
 
 uint8_t btpolicy_slot_of(const struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN])
 {
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		if (p->slots[s].used && memcmp(p->slots[s].peer, addr, BTPOLICY_ADDR_LEN) == 0) {
 			return s;
 		}
@@ -68,7 +68,7 @@ static uint8_t free_slot(const struct btpolicy *p, uint32_t now_ms)
 {
 	uint8_t best = DEVICE_NO_SLOT;
 
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		const struct btpolicy_slot *x = &p->slots[s];
 
 		if (x->state != BTPOLICY_IDLE) {
@@ -91,7 +91,7 @@ static uint8_t oldest_to_drop(const struct btpolicy *p)
 {
 	uint8_t best = DEVICE_NO_SLOT;
 
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		const struct btpolicy_slot *x = &p->slots[s];
 
 		if (x->state != BTPOLICY_READY || btpolicy_used_last(p, s)) {
@@ -232,7 +232,7 @@ bool btpolicy_used_last(const struct btpolicy *p, uint8_t slot)
 	if (x->state != BTPOLICY_READY) {
 		return false;
 	}
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		const struct btpolicy_slot *other = &p->slots[s];
 
 		if (s != slot && other->state == BTPOLICY_READY && other->kind == x->kind &&
@@ -316,13 +316,13 @@ uint32_t btpolicy_click_passkey(uint32_t passkey)
 uint8_t btpolicy_seed(struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN],
 		      enum device_kind kind)
 {
-	for (uint8_t slot = 0; slot < DEVICE_SLOTS; slot++) {
+	for (uint8_t slot = 0; slot < BT_LINKS; slot++) {
 		struct btpolicy_slot *s = &p->slots[slot];
 
 		if (!s->used) {
 			s->used = true;
 			s->kind = kind;
-			s->order = DEVICE_SLOTS - slot;
+			s->order = BT_LINKS - slot;
 			memcpy(s->peer, addr, BTPOLICY_ADDR_LEN);
 			return slot;
 		}

@@ -72,7 +72,7 @@ static void test_the_view_lists_stored_devices_and_marks_connected_ones(void)
 {
 	struct rcvtable t = {0};
 	struct btlist l = {0};
-	const uint8_t *connected[DEVICE_SLOTS] = {mouse};
+	const uint8_t *connected[BT_LINKS] = {mouse};
 	struct receiver_view v = {0};
 
 	btlist_connected(&l, mouse, "MX Master 3S Mac");
@@ -103,7 +103,7 @@ static void test_the_view_hides_a_device_the_list_dropped(void)
 {
 	struct rcvtable t = {0};
 	struct btlist l = {0};
-	const uint8_t *connected[DEVICE_SLOTS] = {0};
+	const uint8_t *connected[BT_LINKS] = {0};
 	struct receiver_view v = {0};
 
 	btlist_connected(&l, mouse, "");
@@ -117,14 +117,14 @@ static void test_the_view_carries_a_devices_kind_and_unit_id(void)
 {
 	struct rcvtable t = {0};
 	struct btlist l = {0};
-	const uint8_t *connected[DEVICE_SLOTS] = {0};
+	const uint8_t *connected[BT_LINKS] = {0};
 	struct receiver_view v = {0};
 
 	btlist_paired(&l, keys, DEVICE_KIND_KEYBOARD, true, false, "MX Keys");
 	btlist_paired(&l, mouse, DEVICE_KIND_MOUSE, true, false, "MX Master");
 	rcvtable_learned(&t, &l, keys, 0xb35b, unit);
 	rcvtable_learned(&t, &l, mouse, 0xb034, (const uint8_t[4]){9, 8, 7, 6});
-	connected[DEVICE_SLOTS - 1] = mouse;
+	connected[BT_LINKS - 1] = mouse;
 	rcvtable_view(&t, &l, connected, &v);
 	CHECK_EQ(v.devices[0].kind, DEVICE_KIND_KEYBOARD);
 	CHECK_EQ(v.devices[1].kind, DEVICE_KIND_MOUSE);
@@ -138,7 +138,7 @@ static void test_a_name_keeps_only_printable_ascii(void)
 {
 	struct rcvtable t = {0};
 	struct btlist l = {0};
-	const uint8_t *connected[DEVICE_SLOTS] = {0};
+	const uint8_t *connected[BT_LINKS] = {0};
 	struct receiver_view v = {0};
 
 	btlist_connected(&l, mouse, "MX\x1b[2J\xff" "Keys");
@@ -151,7 +151,7 @@ static void test_a_name_cut_inside_a_character_has_no_stray_byte(void)
 {
 	struct rcvtable t = {0};
 	struct btlist l = {0};
-	const uint8_t *connected[DEVICE_SLOTS] = {0};
+	const uint8_t *connected[BT_LINKS] = {0};
 	struct receiver_view v = {0};
 
 	btlist_connected(&l, mouse, "Twelve chars\xc3\xa9!");
@@ -165,7 +165,7 @@ static void test_a_name_filling_its_field_is_cut_and_terminated(void)
 {
 	struct rcvtable t = {0};
 	struct btlist l = {0};
-	const uint8_t *connected[DEVICE_SLOTS] = {0};
+	const uint8_t *connected[BT_LINKS] = {0};
 	struct receiver_view v = {0};
 
 	btlist_connected(&l, mouse, "A name that fills the whole stored field");

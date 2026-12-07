@@ -394,7 +394,7 @@ static void a_slot_being_dropped_wants_nothing_until_it_is_idle(void)
 static void every_slot_ready_reconnects_none_and_scans_only_while_pairing(void)
 {
 	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
 		CHECK(reconnect_count(false, 0) > 0);
@@ -530,7 +530,7 @@ static void a_stored_device_is_ignored_while_every_link_is_held(void)
 	struct btpolicy_choice c;
 
 	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
 		fill(&a, s);
@@ -553,7 +553,7 @@ static void pairing_with_every_link_held_drops_the_oldest_device_not_used_last(v
 	struct btpolicy_choice c;
 
 	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		struct btpolicy_advert a = s == 3 ? mouse : stored_advert(s);
 
 		fill(&a, s);
@@ -582,7 +582,7 @@ static void pairing_never_drops_a_device_used_last(void)
 	fill(&mouse, 1);
 	btpolicy_pressed(&policy, 0);
 	btpolicy_pressed(&policy, 1);
-	for (uint8_t s = 2; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 2; s < BT_LINKS; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
 		fill(&a, s);
@@ -609,7 +609,7 @@ static void a_seeded_slot_takes_its_device_back(void)
 static void seeding_stops_once_every_slot_is_used(void)
 {
 	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
 		CHECK_EQ(btpolicy_seed(&policy, a.addr, DEVICE_KIND_KEYBOARD), s);
@@ -625,14 +625,14 @@ static void a_device_without_a_slot_takes_the_least_recent_seeded_one(void)
 	struct btpolicy_choice c;
 
 	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
 		btpolicy_seed(&policy, a.addr, DEVICE_KIND_KEYBOARD);
 	}
 	c = btpolicy_wants(&policy, &extra, false, 0);
 	CHECK_EQ(c.want, BTPOLICY_CONNECT);
-	CHECK_EQ(c.slot, DEVICE_SLOTS - 1);
+	CHECK_EQ(c.slot, BT_LINKS - 1);
 }
 
 static void a_new_device_that_failed_to_pair_frees_its_slot_before_the_longest_idle(void)
@@ -641,15 +641,15 @@ static void a_new_device_that_failed_to_pair_frees_its_slot_before_the_longest_i
 	struct btpolicy_advert fresh = new_advert(9);
 
 	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < DEVICE_SLOTS - 1; s++) {
+	for (uint8_t s = 0; s < BT_LINKS - 1; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
 		btpolicy_seed(&policy, a.addr, DEVICE_KIND_KEYBOARD);
 	}
-	btpolicy_connecting(&policy, DEVICE_SLOTS - 1, &failed);
-	btpolicy_disconnected(&policy, DEVICE_SLOTS - 1, 100, false);
+	btpolicy_connecting(&policy, BT_LINKS - 1, &failed);
+	btpolicy_disconnected(&policy, BT_LINKS - 1, 100, false);
 	CHECK_EQ(btpolicy_slot_of(&policy, failed.addr), DEVICE_NO_SLOT);
-	CHECK_EQ(btpolicy_wants(&policy, &fresh, true, 200).slot, DEVICE_SLOTS - 1);
+	CHECK_EQ(btpolicy_wants(&policy, &fresh, true, 200).slot, BT_LINKS - 1);
 }
 
 static void a_stored_device_of_no_kind_is_not_seeded(void)
@@ -677,7 +677,7 @@ static void a_forgotten_device_frees_its_slot_before_the_longest_idle(void)
 	struct btpolicy_advert fresh = new_advert(9);
 
 	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
 		btpolicy_seed(&policy, a.addr, DEVICE_KIND_KEYBOARD);
@@ -725,7 +725,7 @@ static void the_slot_idle_longest_is_found_whatever_the_uptime(void)
 	struct btpolicy_advert extra = stored_advert(9);
 
 	btpolicy_init(&policy);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		struct btpolicy_advert a = stored_advert(s);
 
 		fill(&a, s);
@@ -746,7 +746,7 @@ static void a_slot_that_failed_long_ago_is_free_again(void)
 	btpolicy_init(&policy);
 	btpolicy_connecting(&policy, 0, &known);
 	btpolicy_disconnected(&policy, 0, failed, false);
-	for (uint8_t s = 1; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 1; s < BT_LINKS; s++) {
 		struct btpolicy_advert a = stored_advert(10 + s);
 
 		fill(&a, s);

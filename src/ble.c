@@ -26,7 +26,7 @@ K_SEM_DEFINE(ble_woken, 0, 1);
 /* A keyboard has a LED report and a Logitech device a HID++ one; a few more are spare. */
 #define BLE_OUTPUTS_MAX 4
 
-BUILD_ASSERT(CONFIG_BT_MAX_CONN == DEVICE_SLOTS);
+BUILD_ASSERT(CONFIG_BT_MAX_CONN == BT_LINKS);
 BUILD_ASSERT(CONFIG_BT_MAX_PAIRED == BTPOLICY_STORED_MAX);
 BUILD_ASSERT(CONFIG_BT_CTLR_FAL_SIZE >= BTPOLICY_STORED_MAX);
 BUILD_ASSERT(BTPOLICY_APPEARANCE_KEYBOARD == BT_APPEARANCE_HID_KEYBOARD);
@@ -71,7 +71,7 @@ struct link {
 	struct output led_out;
 };
 
-static struct link links[DEVICE_SLOTS];
+static struct link links[BT_LINKS];
 /* A new device's advert that lacked the HID service or a kind, kept for its scan response. */
 static struct btpolicy_advert pending;
 static bool pending_set;
@@ -90,7 +90,7 @@ static uint8_t slot_of_link(const struct link *l)
 
 static struct link *link_of_conn(const struct bt_conn *conn)
 {
-	for (int s = 0; s < DEVICE_SLOTS; s++) {
+	for (int s = 0; s < BT_LINKS; s++) {
 		if (links[s].conn == conn) {
 			return &links[s];
 		}
@@ -169,7 +169,7 @@ static uint8_t on_report(struct bt_hogp *h, struct bt_hogp_rep_info *rep, uint8_
 
 /* Each subscription holds an ATT buffer until the device answers, and one device's subscriptions
  * are all sent at once, with the battery discovery's first request behind them. */
-BUILD_ASSERT(CONFIG_BT_ATT_TX_COUNT >= CONFIG_BT_HOGP_REPORTS_MAX / DEVICE_SLOTS + 1);
+BUILD_ASSERT(CONFIG_BT_ATT_TX_COUNT >= CONFIG_BT_HOGP_REPORTS_MAX / BT_LINKS + 1);
 
 static void subscribe(struct link *l)
 {
@@ -403,7 +403,7 @@ static void next_discovery(void)
 		enum discovery what;
 		int err;
 
-		for (int s = 0; s < DEVICE_SLOTS; s++) {
+		for (int s = 0; s < BT_LINKS; s++) {
 			if (links[s].wanted != DISCOVERY_NONE &&
 			    (!l || links[s].wanted < l->wanted)) {
 				l = &links[s];
@@ -598,7 +598,7 @@ static struct link *claim_auto_link(struct bt_conn *conn)
 		if (memcmp(auto_targets[i].addr, peer, BTPOLICY_ADDR_LEN) == 0) {
 			uint8_t slot = auto_targets[i].slot;
 
-			if (slot < DEVICE_SLOTS && !links[slot].conn) {
+			if (slot < BT_LINKS && !links[slot].conn) {
 				l = &links[slot];
 				/* Zephyr drops its own reference to an auto-created connection
 				 * after on_connected returns. */
@@ -909,7 +909,7 @@ int ble_scan(bool on)
 
 /* Reading a device's services takes dozens of exchanges, each two connection intervals long. */
 #define SHORTEST_INTERVAL 6 /* 7.5 ms */
-BUILD_ASSERT(DEVICE_SLOTS * CONFIG_BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT <=
+BUILD_ASSERT(BT_LINKS * CONFIG_BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT <=
 	     BT_CONN_INTERVAL_TO_US(SHORTEST_INTERVAL));
 #define SETUP_CONN_PARAM                                                                           \
 	BT_LE_CONN_PARAM(SHORTEST_INTERVAL, SHORTEST_INTERVAL, 0, BT_GAP_MS_TO_CONN_TIMEOUT(4000))
@@ -1158,7 +1158,7 @@ int ble_start(void)
 	if (!err) {
 		err = bt_conn_auth_info_cb_register(&pairing_callbacks);
 	}
-	for (int s = 0; !err && s < DEVICE_SLOTS; s++) {
+	for (int s = 0; !err && s < BT_LINKS; s++) {
 		bt_hogp_init(&links[s].hogp, &hogp_params);
 		bt_bas_client_init(&links[s].bas);
 	}
@@ -1316,7 +1316,7 @@ static void write_due(struct k_work *work)
 	bool again = false;
 
 	ARG_UNUSED(work);
-	for (uint8_t s = 0; s < DEVICE_SLOTS; s++) {
+	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		struct link *l = &links[s];
 
 		again |= write_output(l, &l->led_out);

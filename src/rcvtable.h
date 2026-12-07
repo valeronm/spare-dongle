@@ -35,6 +35,6 @@ const uint8_t *rcvtable_address(const struct rcvtable *t, uint8_t number);
 bool rcvtable_reconcile(struct rcvtable *t, const struct btlist *l);
 /* Fills the view's devices; connected[s] is the address of the device ready in slot s, or NULL. */
 void rcvtable_view(const struct rcvtable *t, const struct btlist *l,
-		   const uint8_t *const connected[DEVICE_SLOTS], struct receiver_view *v);
+		   const uint8_t *const connected[BT_LINKS], struct receiver_view *v);
 
 #endif

@@ -61,14 +61,14 @@ bool btlist_has(const struct btlist *l, const uint8_t *addr);
 enum device_kind btlist_kind(const struct btlist *l, const uint8_t *addr);
 
 /* The slot whose connected address is addr, or DEVICE_NO_SLOT. */
-uint8_t btlist_slot(const uint8_t *const connected[DEVICE_SLOTS], const uint8_t *addr);
+uint8_t btlist_slot(const uint8_t *const connected[BT_LINKS], const uint8_t *addr);
 
 /* secure tells whether the entry paired with LE Secure Connections. */
 uint8_t btlist_pairing(const struct btlist_entry *e, bool secure);
 
 /* connected[s] is the address of the device ready in slot s, or NULL; secure tells whether the
  * device at an address paired with LE Secure Connections. Returns the number of devices written. */
-size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[DEVICE_SLOTS],
+size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[BT_LINKS],
 		      bool (*secure)(const uint8_t addr[BTPOLICY_ADDR_LEN]),
 		      struct diag_device out[BTPOLICY_STORED_MAX]);
 

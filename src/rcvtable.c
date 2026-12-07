@@ -73,7 +73,7 @@ bool rcvtable_reconcile(struct rcvtable *t, const struct btlist *l)
 }
 
 void rcvtable_view(const struct rcvtable *t, const struct btlist *l,
-		   const uint8_t *const connected[DEVICE_SLOTS], struct receiver_view *v)
+		   const uint8_t *const connected[BT_LINKS], struct receiver_view *v)
 {
 	for (uint8_t i = 0; i < RECEIVER_SLOTS; i++) {
 		const struct rcvtable_record *r = &t->records[i];

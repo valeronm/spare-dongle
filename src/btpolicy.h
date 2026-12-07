@@ -7,6 +7,10 @@
 
 #include "device.h"
 
+/* Link s is device slot s. */
+#define BT_LINKS 4
+_Static_assert(BT_LINKS <= DEVICE_SLOTS, "a link is a slot");
+
 #define BTPOLICY_STORED_MAX 8
 #define BTPOLICY_RETRY_MS 1000
 #define BTPOLICY_QUICK_RETRIES 3
@@ -86,7 +90,7 @@ struct btpolicy_slot {
 };
 
 struct btpolicy {
-	struct btpolicy_slot slots[DEVICE_SLOTS];
+	struct btpolicy_slot slots[BT_LINKS];
 	/* Uptime misorders events 2^31 ms apart, so slots are ordered by this count of disconnects,
 	 * readies and presses. */
 	uint32_t events;
