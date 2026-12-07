@@ -37,9 +37,6 @@ struct connected {
 	uint8_t level;
 	/* From HID++, the only source of the charging state. */
 	struct device_battery battery;
-	/* The consumer usages the device's reports and its diverted keys each hold. */
-	uint16_t media_usage;
-	uint16_t divert_usage;
 	int wheel_carry;
 	bool rssi_read;
 	int8_t rssi;
@@ -551,17 +548,8 @@ static size_t mouse_report(uint8_t slot, const struct ble_event *ev, struct repo
 
 static size_t keyboard_reports(uint8_t slot, const struct ble_event *ev, struct report *out)
 {
-	struct connected *c = &devices[slot];
-	size_t n = hidkeys_translate(&c->keys, &maps[slot], ev->report.id, ev->report.data,
-				     ev->report.len, out);
-
-	for (size_t i = 0; i < n; i++) {
-		if (out[i].tag == REPORT_CONSUMER) {
-			c->media_usage = out[i].consumer;
-			out[i] = reports_consumer(out[i].consumer, c->divert_usage);
-		}
-	}
-	return n;
+	return hidkeys_translate(&devices[slot].keys, &maps[slot], ev->report.id, ev->report.data,
+				 ev->report.len, out);
 }
 
 static void print_battery(enum device_kind kind, struct device_battery b)
@@ -589,14 +577,11 @@ static void on_hidpp_report(const struct ble_event *ev)
 	if (number != 0 && rx.for_host) {
 		core_hidpp_to_host(number, &rx.host);
 	}
-	if (rx.diverted && rx.usage != c->divert_usage) {
-		const struct report out = reports_consumer(rx.usage, c->media_usage);
-
-		c->divert_usage = rx.usage;
+	if (rx.diverted) {
 		if (rx.usage != 0) {
 			btpolicy_pressed(&policy, slot);
 		}
-		core_submit(slot, &out, &ev->report.received_us);
+		core_submit_diverted(slot, rx.usage, &ev->report.received_us);
 	}
 	if (before.level != c->battery.level || before.charging != c->battery.charging) {
 		print_battery(btpolicy_slot_kind(&policy, slot), battery_of(c));

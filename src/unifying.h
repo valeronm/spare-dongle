@@ -39,9 +39,8 @@ struct unifying_link {
 	uint16_t keepalive_ms;
 	uint64_t last_ms;
 	bool keyboard_down;
-	/* Media frames and diverted controls each hold a consumer usage; a report carries one. */
-	uint16_t media_usage;
-	uint16_t divert_usage;
+	bool media_down;
+	bool divert_down;
 	uint32_t refused;
 };
 
@@ -178,6 +177,9 @@ struct unifying_frame_out {
 	size_t reports;
 	struct report report[UNIFYING_KEYSTROKE_REPORTS];
 	bool release_all;
+	/* A diverted control's usage, carried apart from the media reports. */
+	bool diverted;
+	uint16_t diverted_usage;
 	/* A device-address frame that fails its checksum or a refused keystroke. */
 	bool invalid;
 	/* The frame came from the active keyboard and counts as its packet. */

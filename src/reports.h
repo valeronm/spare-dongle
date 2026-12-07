@@ -86,6 +86,8 @@ struct reports {
 	struct report current[REPORT_KINDS];
 	/* What each device holds, by the slot that sent it. */
 	struct report held[DEVICE_SLOTS][REPORT_KINDS];
+	/* The consumer usage of each slot's diverted controls, apart from its own reports. */
+	struct report diverted[DEVICE_SLOTS];
 	/* The last boot and NKRO reports; a held key keeps its place in them until released. */
 	struct report_usb boot, nkro;
 	bool live;
@@ -95,10 +97,6 @@ struct reports {
 
 void reports_init(struct reports *r);
 int reports_clamp(int value, int min, int max);
-/* The consumer report of two sources that each hold one usage: the usage that changed wins, and a
- * released one or one the USB report descriptors do not declare gives way to the other source's
- * held usage. */
-struct report reports_consumer(uint16_t changed, uint16_t other);
 /* Converts wheel steps of from_steps per notch into to_steps per notch, keeping the part of a step
  * not yet sent in carry. */
 int reports_scale_wheel(int *carry, int value, int from_steps, int to_steps);
@@ -124,6 +122,8 @@ bool reports_pressed(const struct report *r, size_t n);
  */
 unsigned reports_update(struct reports *r, uint8_t slot, const struct report *next,
 			struct report_stamp stamp);
+unsigned reports_update_diverted(struct reports *r, uint8_t slot, uint16_t usage,
+				 struct report_stamp stamp);
 /* Releases what the slot holds, and returns the interfaces whose report changed. */
 unsigned reports_release_device(struct reports *r, uint8_t slot);
 void reports_release_all(struct reports *r);

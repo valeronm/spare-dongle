@@ -1321,7 +1321,7 @@ static void test_a_reconnect_releases_held_keys(void)
 	CHECK(!unifying_link_reconnect(&l, 0x07, checked(connect_10, sizeof(connect_10))));
 	unifying_media_report(&l, checked(media_volume_up, sizeof(media_volume_up)), &r);
 	CHECK(unifying_link_reconnect(&l, 0x07, checked(connect_10, sizeof(connect_10))));
-	CHECK_EQ(l.media_usage, 0);
+	CHECK(!l.media_down);
 }
 
 static void test_a_reconnect_with_no_key_held_releases_nothing(void)
@@ -1412,7 +1412,7 @@ static void test_media_frames_carry_the_usage_in_bytes_2_and_3(void)
 	CHECK(unifying_media_report(&l, checked(media_volume_up, sizeof(media_volume_up)), &r));
 	CHECK_EQ(r.tag, REPORT_CONSUMER);
 	CHECK_EQ(r.consumer, 0x00e9);
-	CHECK(l.media_usage != 0);
+	CHECK(l.media_down);
 	CHECK(unifying_media_report(&l, checked(media_volume_down, sizeof(media_volume_down)), &r));
 	CHECK_EQ(r.consumer, 0x00ea);
 	CHECK(unifying_media_report(&l, checked(media_mute, sizeof(media_mute)), &r));
@@ -1420,7 +1420,7 @@ static void test_media_frames_carry_the_usage_in_bytes_2_and_3(void)
 	CHECK(unifying_media_report(&l, checked(media_release, sizeof(media_release)), &r));
 	CHECK_EQ(r.tag, REPORT_CONSUMER);
 	CHECK_EQ(r.consumer, 0);
-	CHECK_EQ(l.media_usage, 0);
+	CHECK(!l.media_down);
 }
 
 static void test_a_media_usage_outside_the_descriptor_is_not_held(void)
@@ -1453,7 +1453,7 @@ static void test_a_media_frame_of_another_type_or_length_is_refused(void)
 	f[1] = 0xc3;
 	seal(f, sizeof(f) - 1);
 	CHECK(!unifying_media_report(&l, checked(f, sizeof(f) - 1), &r));
-	CHECK_EQ(l.media_usage, 0);
+	CHECK(!l.media_down);
 }
 
 static void test_the_led_frame_carries_the_led_bits(void)
@@ -2304,9 +2304,9 @@ static void test_diverted_brightness_keys_type_the_brightness_usages(void)
 	for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
 		hidpp(f, 0x08, 0x00, 0x00, steps[i].cid, 0x00);
 		session_feed(&s, f, sizeof(f), 100 + i, &out);
-		CHECK_EQ(out.reports, 1);
-		CHECK_EQ(out.report[0].tag, REPORT_CONSUMER);
-		CHECK_EQ(out.report[0].consumer, steps[i].usage);
+		CHECK_EQ(out.reports, 0);
+		CHECK(out.diverted);
+		CHECK_EQ(out.diverted_usage, steps[i].usage);
 	}
 }
 
@@ -2535,7 +2535,7 @@ static void test_a_wake_sends_the_divert_once(void)
 	CHECK_EQ(tick.hidpp_len, 0);
 }
 
-static void test_releasing_a_brightness_key_leaves_a_held_media_key_down(void)
+static void test_a_brightness_key_is_given_apart_from_a_held_media_key(void)
 {
 	struct unifying_session s;
 	struct unifying_frame_out out;
@@ -2544,15 +2544,28 @@ static void test_releasing_a_brightness_key_leaves_a_held_media_key_down(void)
 	session_diverted(&s);
 	session_feed(&s, media_volume_up, sizeof(media_volume_up), 100, &out);
 	CHECK_EQ(out.report[0].consumer, 0x00e9);
+	CHECK(!out.diverted);
 	hidpp(f, 0x08, 0x00, 0x00, 0xc7, 0x00);
 	session_feed(&s, f, sizeof(f), 110, &out);
-	CHECK_EQ(out.report[0].consumer, HIDPP_BRIGHTNESS_DOWN);
-	hidpp(f, 0x08, 0x00, 0x00, 0x00, 0x00);
-	session_feed(&s, f, sizeof(f), 120, &out);
-	CHECK_EQ(out.reports, 1);
-	CHECK_EQ(out.report[0].consumer, 0x00e9);
-	session_feed(&s, media_release, sizeof(media_release), 130, &out);
+	CHECK_EQ(out.reports, 0);
+	CHECK_EQ(out.diverted_usage, HIDPP_BRIGHTNESS_DOWN);
+	session_feed(&s, media_release, sizeof(media_release), 120, &out);
 	CHECK_EQ(out.report[0].consumer, 0);
+	CHECK(!out.diverted);
+}
+
+static void test_a_repeated_diverted_event_is_given_again(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	session_diverted(&s);
+	hidpp(f, 0x08, 0x00, 0x00, 0xc7, 0x00);
+	session_feed(&s, f, sizeof(f), 100, &out);
+	session_feed(&s, f, sizeof(f), 110, &out);
+	CHECK(out.diverted);
+	CHECK_EQ(out.diverted_usage, HIDPP_BRIGHTNESS_DOWN);
 }
 
 static void test_a_held_brightness_key_is_released_by_the_silence(void)
@@ -4085,7 +4098,8 @@ int main(void)
 	RUN(test_a_request_the_sleeping_keyboard_never_takes_is_not_sent_again);
 	RUN(test_a_dropped_request_is_sent_again_without_counting_a_try);
 	RUN(test_a_wake_sends_the_divert_once);
-	RUN(test_releasing_a_brightness_key_leaves_a_held_media_key_down);
+	RUN(test_a_brightness_key_is_given_apart_from_a_held_media_key);
+	RUN(test_a_repeated_diverted_event_is_given_again);
 	RUN(test_a_session_releases_a_held_key_once_after_twice_the_keep_alive);
 	RUN(test_a_session_releases_a_held_key_on_a_connect_frame_only);
 	RUN(test_the_first_frame_is_first_contact_counted_from_the_start);

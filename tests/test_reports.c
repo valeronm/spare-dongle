@@ -132,13 +132,6 @@ static void test_a_usage_outside_the_descriptor_is_sent_as_released(void)
 	}
 }
 
-static void test_a_usage_outside_the_descriptor_gives_way_to_the_other_source(void)
-{
-	CHECK_EQ(reports_consumer(REPORT_CONSUMER_MAX + 1, 0x006f).consumer, 0x006f);
-	CHECK_EQ(reports_consumer(REPORT_CONSUMER_MAX, 0x006f).consumer, REPORT_CONSUMER_MAX);
-	CHECK_EQ(reports_consumer(0, 0x006f).consumer, 0x006f);
-}
-
 static void test_while_not_live_only_the_current_state_survives(void)
 {
 	struct report_entry out;
@@ -991,8 +984,57 @@ static void test_a_media_key_released_on_one_device_gives_way_to_another_held(vo
 	CHECK_EQ(u.usage, 0);
 }
 
+static unsigned diverted_from(uint8_t slot, uint16_t usage)
+{
+	return reports_update_diverted(&r, slot, usage, REPORT_UNSTAMPED);
+}
+
+static void test_a_diverted_button_let_go_leaves_the_same_devices_media_key_down(void)
+{
+	struct report_usb u;
+
+	before();
+	consumer_from(0, 0x00e9);
+	diverted_from(0, 0x0070);
+	CHECK(last_on(REPORT_IFACE_EXTRA, &u));
+	CHECK_EQ(u.usage, 0x0070);
+	diverted_from(0, 0);
+	CHECK(last_on(REPORT_IFACE_EXTRA, &u));
+	CHECK_EQ(u.usage, 0x00e9);
+	consumer_from(0, 0);
+	CHECK(last_on(REPORT_IFACE_EXTRA, &u));
+	CHECK_EQ(u.usage, 0);
+}
+
+static void test_a_diverted_usage_outside_the_descriptor_gives_way_to_a_held_media_key(void)
+{
+	struct report_usb u;
+
+	before();
+	consumer_from(0, 0x006f);
+	drain();
+	CHECK_EQ(diverted_from(0, REPORT_CONSUMER_MAX + 1), 0);
+	CHECK(!last_on(REPORT_IFACE_EXTRA, &u));
+}
+
+static void test_releasing_a_device_lets_go_of_its_diverted_button(void)
+{
+	struct report_usb u;
+
+	before();
+	diverted_from(1, 0x0070);
+	drain();
+	reports_release_device(&r, 1);
+	CHECK(last_on(REPORT_IFACE_EXTRA, &u));
+	CHECK_EQ(u.usage, 0);
+	CHECK(!reports_any_held(&r));
+}
+
 int main(void)
 {
+	RUN(test_a_diverted_button_let_go_leaves_the_same_devices_media_key_down);
+	RUN(test_a_diverted_usage_outside_the_descriptor_gives_way_to_a_held_media_key);
+	RUN(test_releasing_a_device_lets_go_of_its_diverted_button);
 	RUN(test_a_modifier_held_on_one_keyboard_applies_to_keys_typed_on_another);
 	RUN(test_a_keyboard_letting_go_keeps_what_another_holds);
 	RUN(test_a_key_held_on_two_keyboards_stays_down_until_both_let_go);
@@ -1020,7 +1062,6 @@ int main(void)
 	RUN(test_quick_tap_keeps_press_and_release_in_order);
 	RUN(test_media_report_carries_its_usage);
 	RUN(test_a_usage_outside_the_descriptor_is_sent_as_released);
-	RUN(test_a_usage_outside_the_descriptor_gives_way_to_the_other_source);
 	RUN(test_while_not_live_only_the_current_state_survives);
 	RUN(test_release_all_lets_go_of_a_held_key);
 	RUN(test_release_all_lets_go_of_held_media_and_system_keys);

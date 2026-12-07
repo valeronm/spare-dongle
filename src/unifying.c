@@ -27,14 +27,14 @@ static bool is_connect_frame(const struct unifying_frame *f, uint8_t device_octe
 
 static bool any_held(const struct unifying_link *l)
 {
-	return l->keyboard_down || l->media_usage != 0 || l->divert_usage != 0;
+	return l->keyboard_down || l->media_down || l->divert_down;
 }
 
 static void forget_held(struct unifying_link *l)
 {
 	l->keyboard_down = false;
-	l->media_usage = 0;
-	l->divert_usage = 0;
+	l->media_down = false;
+	l->divert_down = false;
 }
 
 bool unifying_link_reconnect(struct unifying_link *l, uint8_t device_octet,
@@ -173,8 +173,9 @@ bool unifying_media_report(struct unifying_link *l, const struct unifying_frame 
 		return false;
 	}
 	usage = f->bytes[2] | f->bytes[3] << 8;
-	l->media_usage = reports_consumer(usage, 0).consumer;
-	*out = reports_consumer(l->media_usage, l->divert_usage);
+	*out = (struct report){.tag = REPORT_CONSUMER, .consumer = usage};
+	out->consumer = report_usage_declared(out) ? usage : 0;
+	l->media_down = out->consumer != 0;
 	return true;
 }
 
@@ -205,28 +206,27 @@ static size_t hidpp_request_frame(struct hidchan *c, uint8_t device_index, uint6
 	return hidchan_next(c, device_index, now_ms, &m) ? hidpp_frame(&m, out) : 0;
 }
 
-static bool hidpp_rx_frame(struct unifying_session *s, struct unifying_link *l,
-			   const struct unifying_frame *f, struct unifying_host_msg *for_host,
-			   struct report *out)
+static void hidpp_rx_frame(struct unifying_session *s, struct unifying_link *l,
+			   const struct unifying_frame *f, struct unifying_frame_out *out)
 {
 	struct hidpp_msg m;
 	struct hidchan_rx rx;
 
 	if (!is_hidpp(f)) {
-		return false;
+		return;
 	}
 	hidpp_msg_read(&f->bytes[2], f->len - HIDPP_FRAME_OVERHEAD, f->len == UNIFYING_FRAME_MAX,
 		       &m);
 	hidchan_rx(&s->chan, &s->battery, &m, &rx);
 	if (rx.for_host) {
-		*for_host = (struct unifying_host_msg){receiver_number_of(s->active), rx.host};
+		out->for_host = (struct unifying_host_msg){receiver_number_of(s->active), rx.host};
 	}
-	if (!rx.diverted || rx.usage == l->divert_usage) {
-		return false;
+	if (!rx.diverted) {
+		return;
 	}
-	l->divert_usage = rx.usage;
-	*out = reports_consumer(rx.usage, l->media_usage);
-	return true;
+	l->divert_down = rx.usage != 0;
+	out->diverted = true;
+	out->diverted_usage = rx.usage;
 }
 
 void unifying_led_want(struct unifying_led *led, uint8_t leds)
@@ -497,8 +497,8 @@ static bool place_frame(struct unifying_session *s, uint8_t place, const struct 
 		take_over(s, place, out);
 	}
 	mark_heard(s, rssi, now_ms, out);
-	if (n == 0 && hidpp_rx_frame(s, l, f, &out->for_host, &typed[0])) {
-		n = 1;
+	if (n == 0) {
+		hidpp_rx_frame(s, l, f, out);
 	}
 	out->reports = n;
 	memcpy(out->report, typed, n * sizeof(typed[0]));

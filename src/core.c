@@ -152,16 +152,14 @@ static void unlock_reports(unsigned iface_mask)
 	}
 }
 
-bool core_submit(uint8_t slot, const struct report *r, const uint32_t *received_us)
+static struct report_stamp stamp_of(uint8_t slot, const uint32_t *received_us)
 {
-	const struct report_stamp stamp =
-		received_us ? (struct report_stamp){.slot = slot, .received_us = *received_us}
-			    : REPORT_UNSTAMPED;
-	unsigned changed;
+	return received_us ? (struct report_stamp){.slot = slot, .received_us = *received_us}
+			   : REPORT_UNSTAMPED;
+}
 
-	lock_reports();
-	changed = reports_update(&reports, slot, r, stamp);
-	unlock_reports(changed);
+static bool submitted(uint8_t slot, unsigned changed)
+{
 	if (changed) {
 		last_input_ms[slot] = k_uptime_get();
 	}
@@ -169,6 +167,26 @@ bool core_submit(uint8_t slot, const struct report *r, const uint32_t *received_
 		usb_wakeup();
 	}
 	return changed != 0;
+}
+
+bool core_submit(uint8_t slot, const struct report *r, const uint32_t *received_us)
+{
+	unsigned changed;
+
+	lock_reports();
+	changed = reports_update(&reports, slot, r, stamp_of(slot, received_us));
+	unlock_reports(changed);
+	return submitted(slot, changed);
+}
+
+bool core_submit_diverted(uint8_t slot, uint16_t usage, const uint32_t *received_us)
+{
+	unsigned changed;
+
+	lock_reports();
+	changed = reports_update_diverted(&reports, slot, usage, stamp_of(slot, received_us));
+	unlock_reports(changed);
+	return submitted(slot, changed);
 }
 
 void core_release_keys(void)

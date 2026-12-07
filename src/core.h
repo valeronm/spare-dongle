@@ -90,6 +90,8 @@ void core_count_dropped(void);
  * received_us is when the packet carrying the report arrived, from clock_now_us, and NULL for a
  * report the dongle makes up. */
 bool core_submit(uint8_t slot, const struct report *r, const uint32_t *received_us);
+/* core_submit for the consumer usage of the slot's diverted controls. */
+bool core_submit_diverted(uint8_t slot, uint16_t usage, const uint32_t *received_us);
 void core_release_keys(void);
 /* Releases what the slot's device holds without waking the host or counting as input. */
 void core_release_device(uint8_t slot);

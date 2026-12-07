@@ -238,6 +238,9 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 	for (size_t i = 0; i < out->reports; i++) {
 		core_submit(0, &out->report[i], &item->received_us);
 	}
+	if (out->diverted) {
+		core_submit_diverted(0, out->diverted_usage, &item->received_us);
+	}
 	log_hidpp_event(&out->hidpp_event);
 	if (out->for_host.number != 0) {
 		core_hidpp_to_host(out->for_host.number, &out->for_host.m);
