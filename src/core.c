@@ -312,7 +312,7 @@ void core_log_pairing_opened(void)
 			 offsetof(struct diag_detail, BT_CONNECTED.addr))
 BUILD_ASSERT(SAME_ADDR(BT_PAIRED) && SAME_ADDR(BT_BOND_LOST) && SAME_ADDR(BT_FORGOTTEN) &&
 	     SAME_ADDR(BT_NOT_FORGOTTEN) && SAME_ADDR(BT_PASSKEY_AWAITED) &&
-	     SAME_ADDR(KEYBOARD_FORGOTTEN) && SAME_ADDR(UNIFYING_ACTIVE));
+	     SAME_ADDR(KEYBOARD_FORGOTTEN));
 BUILD_ASSERT(DIAG_ADDR_LEN == 1 + DIAG_EVENT_ADDR_LEN);
 
 void core_log_address(uint8_t slot, enum device_kind kind, struct diag_detail d,

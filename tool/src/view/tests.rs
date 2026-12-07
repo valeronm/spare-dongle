@@ -1052,19 +1052,19 @@ fn the_devices_the_events_name_are_fetched_only_with_new_events() {
 fn the_events_list_names_a_stored_unifying_keyboard() {
     let mut app = dongle_listing_devices(Protocol::Unifying, |_| {});
     refreshed_with_events(&mut app, Protocol::Unifying, 1);
-    let active = Event {
+    let forgotten = Event {
         time_ms: 0,
-        detail: Ok(Detail::UnifyingActive {
+        detail: Ok(Detail::KeyboardForgotten {
             addr: [0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb],
         }),
         slot: Some(0),
         kind: Some(DeviceKind::Keyboard),
         noise: None,
     };
-    history(&mut app).events = vec![(0, active)];
+    history(&mut app).events = vec![(0, forgotten)];
     let text = drawn_at(&mut app, 80, 30).join("\n");
     assert!(
-        text.contains("active keyboard MX Keys, address eb"),
+        text.contains("keyboard forgotten, MX Keys, address eb"),
         "{text}"
     );
 }

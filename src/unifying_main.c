@@ -225,13 +225,6 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 		on_paired(out->paired_place);
 		report_found(out->paired_place);
 	}
-	if (out->active_identified) {
-		uint8_t addr[DIAG_ADDR_LEN];
-
-		unifying_list_address(&session.pairing, session.active, addr);
-		core_log_address(0, DEVICE_KIND_KEYBOARD,
-				 (struct diag_detail){.tag = DIAG_DETAIL_UNIFYING_ACTIVE}, addr);
-	}
 	if (out->release_all) {
 		core_release_keys();
 	}

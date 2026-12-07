@@ -1017,7 +1017,6 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
             format!("keyboard forgotten, {}", device(&addr))
         }
         Ok(Detail::KeyboardForgotten { .. }) => "keyboard forgotten".into(),
-        Ok(Detail::UnifyingActive { addr }) => format!("active keyboard {}", device(&addr)),
         Ok(Detail::BtConnected { addr }) => format!("{kind} {} connected", device(&addr)),
         Ok(Detail::BtDisconnected {
             reason,
@@ -1915,12 +1914,8 @@ mod tests {
         }];
         let at = |kind| event(kind, 0x0a, 0xb3, 0, 0xd5bc_b88a);
         assert_eq!(
-            describe_event(&at(EventType::UnifyingActive), &s, &stored),
-            "active keyboard MX Keys, address 0a"
-        );
-        assert_eq!(
-            describe_event(&at(EventType::UnifyingActive), &s, &[]),
-            "active keyboard serial b8bcd5b3, address 0a"
+            describe_event(&at(EventType::KeyboardForgotten), &s, &stored),
+            "keyboard forgotten, MX Keys, address 0a"
         );
         assert_eq!(
             describe_event(&at(EventType::KeyboardForgotten), &s, &[]),

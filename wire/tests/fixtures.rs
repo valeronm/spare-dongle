@@ -151,11 +151,11 @@ fn a_protocol_answers_only_its_commands() {
 fn minutes() -> [Minute; 2] {
     [
         Minute {
-            packets: [7, 300, 0, 0],
+            packets: [7, 300, 0, 0, 0, 0],
             usb_retries: 1,
-            gaps: [9, 3, 0, 0],
-            link_losses: [9, 0, 0, 0],
-            latency_max: [25, 4087, 0, 0],
+            gaps: [9, 3, 0, 0, 0, 0],
+            link_losses: [9, 0, 0, 0, 0, 0],
+            latency_max: [25, 4087, 0, 0, 0, 0],
             rssi: [
                 Rssi {
                     min: -1,
@@ -169,6 +169,8 @@ fn minutes() -> [Minute; 2] {
                 },
                 Rssi::default(),
                 Rssi::default(),
+                Rssi::default(),
+                Rssi::default(),
             ],
             noise: NoiseRecord {
                 peak: -41,
@@ -178,7 +180,7 @@ fn minutes() -> [Minute; 2] {
             ..Minute::default()
         },
         Minute {
-            link_losses: [0, 1, 0, 0],
+            link_losses: [0, 1, 0, 0, 0, 0],
             ..Minute::default()
         },
     ]
@@ -485,7 +487,6 @@ fn every_detail() -> Vec<Detail> {
         },
         Detail::BtPasskeyAwaited { addr },
         Detail::KeyboardForgotten { addr },
-        Detail::UnifyingActive { addr },
         Detail::BtNotForgotten { addr },
     ]
 }

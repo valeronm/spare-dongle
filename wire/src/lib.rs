@@ -19,7 +19,7 @@ pub const MINUTES_PER_PAGE: usize = 40;
 pub const EVENTS_PER_PAGE: usize = 31;
 pub const NAME_MAX: usize = 24;
 /// The most slots any protocol has; a slot is a numbered place for one device.
-pub const SLOTS: usize = 4;
+pub const SLOTS: usize = 6;
 pub const NO_SLOT: u8 = u8::MAX;
 /// The kind of an event about no device, or a device of neither kind.
 pub const NO_KIND: u8 = 2;
@@ -322,8 +322,8 @@ pub enum EventType {
     WheelSet,
     BtPasskeyAwaited,
     KeyboardForgotten,
-    UnifyingActive,
-    BtNotForgotten,
+    /// 0x1c is unassigned.
+    BtNotForgotten = 0x1d,
 }
 
 codes!(EventType {
@@ -354,7 +354,6 @@ codes!(EventType {
     WheelSet,
     BtPasskeyAwaited,
     KeyboardForgotten,
-    UnifyingActive,
     BtNotForgotten,
 });
 
@@ -769,10 +768,6 @@ pub enum Detail {
     KeyboardForgotten {
         addr: [u8; EVENT_ADDR_LEN],
     },
-    /// The active Unifying keyboard was heard for the first time or took over from another.
-    UnifyingActive {
-        addr: [u8; EVENT_ADDR_LEN],
-    },
     /// Deleting a Bluetooth device's pairing failed, so it stays stored.
     BtNotForgotten {
         addr: [u8; EVENT_ADDR_LEN],
@@ -833,7 +828,6 @@ impl Detail {
             D::WheelSet { .. } => T::WheelSet,
             D::BtPasskeyAwaited { .. } => T::BtPasskeyAwaited,
             D::KeyboardForgotten { .. } => T::KeyboardForgotten,
-            D::UnifyingActive { .. } => T::UnifyingActive,
             D::BtNotForgotten { .. } => T::BtNotForgotten,
         }
     }
@@ -848,7 +842,6 @@ impl Detail {
             | D::BtForgotten { addr, .. }
             | D::BtPasskeyAwaited { addr }
             | D::KeyboardForgotten { addr }
-            | D::UnifyingActive { addr }
             | D::BtNotForgotten { addr } => Some(addr),
             _ => None,
         }
@@ -911,7 +904,6 @@ impl Detail {
             | D::BtBondLost { addr }
             | D::BtPasskeyAwaited { addr }
             | D::KeyboardForgotten { addr }
-            | D::UnifyingActive { addr }
             | D::BtNotForgotten { addr } => {
                 let (a, b, value) = pack_addr(&addr);
                 (a, b, 0, value)
@@ -1041,9 +1033,6 @@ impl Detail {
                 addr: unpack_addr(e),
             },
             T::KeyboardForgotten => D::KeyboardForgotten {
-                addr: unpack_addr(e),
-            },
-            T::UnifyingActive => D::UnifyingActive {
                 addr: unpack_addr(e),
             },
             T::BtNotForgotten => D::BtNotForgotten {

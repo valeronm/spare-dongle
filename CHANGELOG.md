@@ -8,7 +8,8 @@
 - `status`, `devices` and the live view no longer show a connected Bluetooth device as standby, and
   `devices` marks the keyboard and mouse used last as `used last` instead of `active` and the other
   connected ones as `connected`.
-- The events no longer list a switch from one Bluetooth device to another.
+- The events no longer list a switch from one Bluetooth device to another or the Unifying keyboard
+  that became active.
 - The diagnostic protocol is now 8, so the 0.9.0 tool and earlier can only `flash` new firmware.
 
 ## [0.9.0] - 2026-12-02
