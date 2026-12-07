@@ -80,14 +80,22 @@ struct report_queue {
 	uint8_t count;
 };
 
+/* What one device holds; motion is sent once and not held. */
+struct report_held {
+	uint8_t keys[REPORT_KEYS_LEN];
+	uint16_t buttons;
+	uint16_t consumer;
+	/* The consumer usage of its diverted controls, apart from its own reports. */
+	uint16_t diverted;
+	uint16_t system;
+};
+
 struct reports {
 	struct report_queue queues[REPORT_IFACES];
 	/* What the host was last sent of each kind, all devices together. */
 	struct report current[REPORT_KINDS];
 	/* What each device holds, by the slot that sent it. */
-	struct report held[DEVICE_SLOTS][REPORT_KINDS];
-	/* The consumer usage of each slot's diverted controls, apart from its own reports. */
-	struct report diverted[DEVICE_SLOTS];
+	struct report_held held[DEVICE_SLOTS];
 	/* The last boot and NKRO reports; a held key keeps its place in them until released. */
 	struct report_usb boot, nkro;
 	bool live;

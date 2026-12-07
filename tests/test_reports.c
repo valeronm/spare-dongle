@@ -1017,6 +1017,21 @@ static void test_a_diverted_usage_outside_the_descriptor_gives_way_to_a_held_med
 	CHECK(!last_on(REPORT_IFACE_EXTRA, &u));
 }
 
+static void test_releasing_a_device_holding_two_usages_sends_only_the_release(void)
+{
+	struct report_entry out;
+
+	before();
+	diverted_from(1, 0x0070);
+	consumer_from(1, 0x00e9);
+	drain();
+	reports_release_device(&r, 1);
+	CHECK(reports_peek(&r, REPORT_IFACE_EXTRA, &out));
+	CHECK_EQ(out.report.usage, 0);
+	reports_pop(&r, REPORT_IFACE_EXTRA);
+	CHECK(!reports_peek(&r, REPORT_IFACE_EXTRA, &out));
+}
+
 static void test_releasing_a_device_lets_go_of_its_diverted_button(void)
 {
 	struct report_usb u;
@@ -1035,6 +1050,7 @@ int main(void)
 	RUN(test_a_diverted_button_let_go_leaves_the_same_devices_media_key_down);
 	RUN(test_a_diverted_usage_outside_the_descriptor_gives_way_to_a_held_media_key);
 	RUN(test_releasing_a_device_lets_go_of_its_diverted_button);
+	RUN(test_releasing_a_device_holding_two_usages_sends_only_the_release);
 	RUN(test_a_modifier_held_on_one_keyboard_applies_to_keys_typed_on_another);
 	RUN(test_a_keyboard_letting_go_keeps_what_another_holds);
 	RUN(test_a_key_held_on_two_keyboards_stays_down_until_both_let_go);

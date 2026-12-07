@@ -4,25 +4,12 @@
 #define MODIFIERS_BYTE (REPORT_MODIFIER_FIRST / 8)
 #define BOOT_FIRST_SLOT 2
 
-static void clear_diverted(struct reports *r)
-{
-	for (int slot = 0; slot < DEVICE_SLOTS; slot++) {
-		r->diverted[slot] = (struct report){.tag = REPORT_CONSUMER};
-	}
-}
-
 void reports_init(struct reports *r)
 {
 	memset(r, 0, sizeof(*r));
 	for (int kind = 0; kind < REPORT_KINDS; kind++) {
 		r->current[kind].tag = kind;
 	}
-	for (int slot = 0; slot < DEVICE_SLOTS; slot++) {
-		for (int kind = 0; kind < REPORT_KINDS; kind++) {
-			r->held[slot][kind].tag = kind;
-		}
-	}
-	clear_diverted(r);
 	r->boot.kind = REPORT_USB_BOOT;
 	r->nkro.kind = REPORT_USB_NKRO;
 }
@@ -264,47 +251,59 @@ static struct report keys_held_anywhere(const struct reports *r)
 
 	for (int slot = 0; slot < DEVICE_SLOTS; slot++) {
 		for (size_t i = 0; i < sizeof(all.keyboard); i++) {
-			all.keyboard[i] |= r->held[slot][REPORT_KEYBOARD].keyboard[i];
+			all.keyboard[i] |= r->held[slot].keys[i];
 		}
 	}
 	return all;
 }
 
-static uint16_t buttons_held_anywhere(const struct reports *r)
+static struct report buttons_held_anywhere(const struct reports *r)
 {
-	uint16_t buttons = 0;
+	struct report all = {.tag = REPORT_MOUSE};
 
 	for (int slot = 0; slot < DEVICE_SLOTS; slot++) {
-		buttons |= r->held[slot][REPORT_MOUSE].mouse.buttons;
+		all.mouse.buttons |= r->held[slot].buttons;
 	}
-	return buttons;
+	return all;
 }
 
-static void prefer(const struct report **best, const struct report *h, uint16_t shown)
+static struct report usage_report(report_Tag kind, uint16_t usage)
 {
-	if (usage_of(h) != 0 && (*best == NULL || usage_of(h) == shown)) {
-		*best = h;
+	if (kind == REPORT_CONSUMER) {
+		return (struct report){.tag = REPORT_CONSUMER, .consumer = usage};
+	}
+	return (struct report){.tag = REPORT_SYSTEM, .system = usage};
+}
+
+static void prefer(uint16_t *best, uint16_t usage, uint16_t shown)
+{
+	if (usage != 0 && (*best == 0 || usage == shown)) {
+		*best = usage;
 	}
 }
 
 /* A report holds one usage: the one just pressed, or else the one shown while a source still holds
  * it, or else any source's. */
-static struct report usage_shown(const struct reports *r, const struct report *held)
+static struct report usage_shown(const struct reports *r, report_Tag kind, uint16_t pressed)
 {
-	const struct report *best = NULL;
 	uint16_t shown;
+	uint16_t best = 0;
 
-	if (usage_of(held) != 0) {
-		return *held;
+	if (pressed != 0) {
+		return usage_report(kind, pressed);
 	}
-	shown = usage_of(&r->current[held->tag]);
+	shown = usage_of(&r->current[kind]);
 	for (int slot = 0; slot < DEVICE_SLOTS; slot++) {
-		prefer(&best, &r->held[slot][held->tag], shown);
-		if (held->tag == REPORT_CONSUMER) {
-			prefer(&best, &r->diverted[slot], shown);
+		const struct report_held *h = &r->held[slot];
+
+		if (kind == REPORT_CONSUMER) {
+			prefer(&best, h->consumer, shown);
+			prefer(&best, h->diverted, shown);
+		} else {
+			prefer(&best, h->system, shown);
 		}
 	}
-	return best ? *best : *held;
+	return usage_report(kind, best);
 }
 
 static unsigned send(struct reports *r, const struct report *merged, struct report_stamp stamp)
@@ -318,34 +317,49 @@ static unsigned send(struct reports *r, const struct report *merged, struct repo
 	return queue(r, &out, stamp);
 }
 
-static unsigned update_usage(struct reports *r, struct report *held, const struct report *next,
-			     struct report_stamp stamp)
+static unsigned send_held(struct reports *r, report_Tag kind, struct report_stamp stamp)
 {
 	struct report merged;
 
-	*held = report_usage_declared(next) ? *next : (struct report){.tag = next->tag};
-	merged = usage_shown(r, held);
+	switch (kind) {
+	case REPORT_KEYBOARD:
+		merged = keys_held_anywhere(r);
+		return update_keys(r, &merged, stamp);
+	case REPORT_MOUSE:
+		merged = buttons_held_anywhere(r);
+		break;
+	default:
+		merged = usage_shown(r, kind, 0);
+		break;
+	}
+	return send(r, &merged, stamp);
+}
+
+static unsigned update_usage(struct reports *r, uint16_t *held, report_Tag kind, uint16_t usage,
+			     struct report_stamp stamp)
+{
+	struct report next = usage_report(kind, usage);
+	struct report merged;
+
+	*held = report_usage_declared(&next) ? usage : 0;
+	merged = usage_shown(r, kind, *held);
 	return send(r, &merged, stamp);
 }
 
 unsigned reports_update(struct reports *r, uint8_t slot, const struct report *next,
 			struct report_stamp stamp)
 {
-	struct report *held = &r->held[slot][next->tag];
+	struct report_held *h = &r->held[slot];
 	struct report merged;
 	struct report_usb out;
 
 	switch (next->tag) {
 	case REPORT_KEYBOARD:
-		*held = *next;
-		merged = keys_held_anywhere(r);
-		return update_keys(r, &merged, stamp);
+		memcpy(h->keys, next->keyboard, sizeof(h->keys));
+		return send_held(r, REPORT_KEYBOARD, stamp);
 	case REPORT_MOUSE:
-		/* A mouse's held state is its buttons; its motion is sent once. */
-		*held = (struct report){.tag = REPORT_MOUSE,
-					.mouse = {.buttons = next->mouse.buttons}};
-		merged = (struct report){.tag = REPORT_MOUSE,
-					 .mouse = {.buttons = buttons_held_anywhere(r)}};
+		h->buttons = next->mouse.buttons;
+		merged = buttons_held_anywhere(r);
 		if (same_state(&r->current[REPORT_MOUSE], &merged) && !has_motion(next)) {
 			return 0;
 		}
@@ -353,47 +367,39 @@ unsigned reports_update(struct reports *r, uint8_t slot, const struct report *ne
 		out = to_usb(next);
 		out.mouse.buttons = merged.mouse.buttons;
 		return queue(r, &out, stamp);
+	case REPORT_CONSUMER:
+		return update_usage(r, &h->consumer, REPORT_CONSUMER, next->consumer, stamp);
 	default:
-		return update_usage(r, held, next, stamp);
+		return update_usage(r, &h->system, REPORT_SYSTEM, next->system, stamp);
 	}
 }
 
 unsigned reports_update_diverted(struct reports *r, uint8_t slot, uint16_t usage,
 				 struct report_stamp stamp)
 {
-	const struct report next = {.tag = REPORT_CONSUMER, .consumer = usage};
-
-	return update_usage(r, &r->diverted[slot], &next, stamp);
+	return update_usage(r, &r->held[slot].diverted, REPORT_CONSUMER, usage, stamp);
 }
 
-static unsigned release_kind(struct reports *r, uint8_t slot, report_Tag kind)
-{
-	const struct report released = {.tag = kind};
-
-	return reports_update(r, slot, &released, REPORT_UNSTAMPED);
-}
-
-unsigned reports_release_device(struct reports *r, uint8_t slot)
+static unsigned send_all_held(struct reports *r)
 {
 	unsigned changed = 0;
 
 	for (int kind = 0; kind < REPORT_KINDS; kind++) {
-		changed |= release_kind(r, slot, kind);
+		changed |= send_held(r, kind, REPORT_UNSTAMPED);
 	}
-	changed |= reports_update_diverted(r, slot, 0, REPORT_UNSTAMPED);
 	return changed;
 }
 
-/* Only slot 0 releases a report per kind, every other source being emptied first. */
+unsigned reports_release_device(struct reports *r, uint8_t slot)
+{
+	r->held[slot] = (struct report_held){0};
+	return send_all_held(r);
+}
+
 void reports_release_all(struct reports *r)
 {
-	clear_diverted(r);
-	for (int kind = 0; kind < REPORT_KINDS; kind++) {
-		for (int slot = 1; slot < DEVICE_SLOTS; slot++) {
-			r->held[slot][kind] = (struct report){.tag = kind};
-		}
-		release_kind(r, 0, kind);
-	}
+	memset(r->held, 0, sizeof(r->held));
+	send_all_held(r);
 }
 
 bool reports_any_held(const struct reports *r)

@@ -162,9 +162,9 @@ static bool submitted(uint8_t slot, unsigned changed)
 {
 	if (changed) {
 		last_input_ms[slot] = k_uptime_get();
-	}
-	if (changed && usb_suspended()) {
-		usb_wakeup();
+		if (usb_suspended()) {
+			usb_wakeup();
+		}
 	}
 	return changed != 0;
 }
