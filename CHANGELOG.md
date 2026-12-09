@@ -15,6 +15,8 @@
   connected ones as `connected`.
 - The events no longer list a switch from one Bluetooth device to another or the Unifying keyboard
   that became active.
+- `spare-dongle flash` also writes firmware to a board with Nordic's USB DFU bootloader, and
+  refuses firmware built for a different bootloader than the board has.
 - The diagnostic protocol is now 8, for six devices instead of four, so the 0.9.0 tool and earlier
   can only `flash` new firmware.
 

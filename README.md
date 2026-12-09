@@ -51,8 +51,8 @@ boards ship with it under a factory program, which [`spare-dongle flash`](#flash
 replaces.
 
 Only the Pro Micro has been tested. A nice!nano or another clone with the same bootloader should
-work. Other nRF52840 boards need their own Zephyr board target, and `spare-dongle flash`
-and the udev rule recognize only this bootloader.
+work. Other nRF52840 boards need their own Zephyr board target. Besides this bootloader,
+`spare-dongle flash` and the udev rule recognize Nordic's USB DFU bootloader from the nRF5 SDK.
 
 The dongle is a standard USB keyboard and mouse, so it needs no driver; it has been used on Linux,
 macOS and Windows.

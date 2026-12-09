@@ -1,6 +1,7 @@
-# 239a:00b3 is the Adafruit bootloader, 239a:8029 the factory program new boards ship with,
-# 2fe3:4e44 the dongle firmware.
+# 239a:00b3 is the Adafruit bootloader, 1915:521f Nordic's USB DFU bootloader, 239a:8029 the
+# factory program new boards ship with, 2fe3:4e44 the dongle firmware.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="239a", ATTRS{idProduct}=="00b3", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1915", ATTRS{idProduct}=="521f", TAG+="uaccess"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="239a", ATTRS{idProduct}=="8029", TAG+="uaccess"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="2fe3", ATTRS{idProduct}=="4e44", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="2fe3", ATTRS{idProduct}=="4e44", TAG+="uaccess"

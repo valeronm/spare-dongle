@@ -1,7 +1,9 @@
-use std::io::{ErrorKind, Read, Write};
-use std::time::{Duration, Instant};
+use std::io::{Read, Write};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+
+use crate::slip;
 
 const START: u32 = 3;
 const INIT: u32 = 1;
@@ -9,10 +11,6 @@ const DATA: u32 = 4;
 const STOP: u32 = 5;
 const MODE_APPLICATION: u32 = 4;
 const DATA_SIZE: usize = 512;
-const SLIP_END: u8 = 0xC0;
-const SLIP_ESC: u8 = 0xDB;
-const SLIP_ESC_END: u8 = 0xDC;
-const SLIP_ESC_ESC: u8 = 0xDD;
 const HCI_PACKET_TYPE: u8 = 14;
 const DATA_INTEGRITY_CHECK: u8 = 1 << 6;
 const RELIABLE_PACKET: u8 = 1 << 7;
@@ -57,16 +55,7 @@ fn frame(seq: Seq, payload: &[u8]) -> Vec<u8> {
     packet.extend_from_slice(payload);
     let crc = crc16(&packet);
     packet.extend_from_slice(&crc.to_le_bytes());
-    let mut out = vec![SLIP_END];
-    for b in packet {
-        match b {
-            SLIP_END => out.extend([SLIP_ESC, SLIP_ESC_END]),
-            SLIP_ESC => out.extend([SLIP_ESC, SLIP_ESC_ESC]),
-            b => out.push(b),
-        }
-    }
-    out.push(SLIP_END);
-    out
+    [vec![slip::END], slip::encode(&packet)].concat()
 }
 
 fn init_header(image: &[u8]) -> Vec<u8> {
@@ -112,38 +101,10 @@ fn erase_time(len: usize) -> Duration {
 }
 
 fn read_ack<P: Read>(port: &mut P) -> Result<u8> {
-    let deadline = Instant::now() + ACK_TIMEOUT;
-    let mut frame = Vec::new();
-    let mut open = false;
-    let mut byte = [0u8; 1];
-    loop {
-        if Instant::now() > deadline {
-            bail!("the bootloader did not answer within {ACK_TIMEOUT:?}");
-        }
-        match port.read(&mut byte) {
-            Ok(0) => {}
-            Ok(_) if byte[0] == SLIP_END => {
-                if !frame.is_empty() {
-                    break;
-                }
-                open = true;
-            }
-            Ok(_) if open => frame.push(byte[0]),
-            Ok(_) => {}
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
-                ) => {}
-            Err(e) => return Err(e).context("reading from the bootloader"),
-        }
-    }
-    let first = match frame.as_slice() {
-        [SLIP_ESC, SLIP_ESC_END, ..] => SLIP_END,
-        [SLIP_ESC, SLIP_ESC_ESC, ..] => SLIP_ESC,
-        [b, ..] => *b,
-        [] => bail!("the bootloader sent an empty acknowledgment"),
-    };
+    let frame = slip::read_frame(port, ACK_TIMEOUT, true)?;
+    let first = frame
+        .first()
+        .context("the bootloader sent an empty acknowledgment")?;
     Ok((first >> 3) & 7)
 }
 
@@ -269,7 +230,7 @@ pub(crate) mod tests {
             self.sent.extend_from_slice(buf);
             if let Some(ack) = (self.ack)(buf[1] & 7) {
                 if self.leading_delimiter {
-                    self.replies.push_back(SLIP_END);
+                    self.replies.push_back(slip::END);
                 }
                 self.replies.extend(frame(Seq((ack + 7) % 8), &[]));
             }

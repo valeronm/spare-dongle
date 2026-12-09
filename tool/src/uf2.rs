@@ -1,4 +1,6 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+
+use crate::board::Loader;
 
 const BLOCK: usize = 512;
 const PAYLOAD_MAX: usize = 476;
@@ -7,17 +9,21 @@ const MAGIC_START1: u32 = 0x9E5D_5157;
 const MAGIC_END: u32 = 0x0AB1_6F30;
 const FLAG_FAMILY_ID: u32 = 0x2000;
 const NRF52840_FAMILY: u32 = 0xADA5_2840;
-/// The bootloader puts the application right after S140 6.x, which ends here.
-const APP_START: u32 = 0x26000;
+/// The image a `.uf2` file holds, checked to be one gap-free nRF52840 range starting where
+/// `loader` puts an application. The last block's padding stays in the image, since UF2 does not
+/// mark it.
+#[derive(Debug)]
+pub struct Image {
+    pub loader: Loader,
+    pub bytes: Vec<u8>,
+}
 
-/// The image a `.uf2` file holds, checked to be one gap-free nRF52840 range starting at
-/// `APP_START`. The last block's padding stays in the image, since UF2 does not mark it.
-pub fn image(file: &[u8]) -> Result<Vec<u8>> {
+pub fn image(file: &[u8]) -> Result<Image> {
     ensure!(
         !file.is_empty() && file.len().is_multiple_of(BLOCK),
         "not a UF2 file: its size is not a whole number of 512-byte blocks"
     );
-    let mut image = Vec::new();
+    let mut blocks = Vec::new();
     for (i, block) in file.as_chunks::<BLOCK>().0.iter().enumerate() {
         let word = |at: usize| u32::from_le_bytes(block[at..at + 4].try_into().unwrap());
         ensure!(
@@ -34,16 +40,33 @@ pub fn image(file: &[u8]) -> Result<Vec<u8>> {
             "the firmware is not for the nRF52840 (block {i} has family {:#x})",
             word(28)
         );
-        let expected = APP_START + image.len() as u32;
+        blocks.push((addr, &block[32..32 + size]));
+    }
+    let start = blocks[0].0;
+    let loader = Loader::from_app_start(start).with_context(|| {
+        let starts: Vec<_> = Loader::ALL
+            .iter()
+            .map(|l| format!("{:#x} for {}", l.app_start(), l.name()))
+            .collect();
+        format!(
+            "the firmware starts at {start:#x}, where no supported bootloader puts it ({})",
+            starts.join(", ")
+        )
+    })?;
+    let mut image = Vec::new();
+    for (i, (addr, payload)) in blocks.into_iter().enumerate() {
+        let expected = start + image.len() as u32;
         ensure!(
             addr == expected,
-            "the firmware does not fit this bootloader: block {i} is at {addr:#x}, expected {expected:#x} \
-             (the application starts at {APP_START:#x})"
+            "the firmware is not one piece: block {i} is at {addr:#x}, expected {expected:#x}"
         );
-        image.extend_from_slice(&block[32..32 + size]);
+        image.extend_from_slice(payload);
     }
     ensure!(!image.is_empty(), "the UF2 file holds no firmware");
-    Ok(image)
+    Ok(Image {
+        loader,
+        bytes: image,
+    })
 }
 
 #[cfg(test)]
@@ -70,13 +93,31 @@ mod tests {
         b
     }
 
+    const APP_START: u32 = 0x26000;
+
     #[test]
     fn consecutive_blocks_join_into_one_image() {
         let mut file = block(APP_START, &[1; 256], NRF52840_FAMILY);
         file.extend(block(APP_START + 256, &[2; 256], NRF52840_FAMILY));
         let image = image(&file).unwrap();
-        assert_eq!(image.len(), 512);
-        assert_eq!((image[0], image[511]), (1, 2));
+        assert_eq!(image.bytes.len(), 512);
+        assert_eq!((image.bytes[0], image.bytes[511]), (1, 2));
+    }
+
+    #[test]
+    fn the_start_address_names_the_bootloader() {
+        let adafruit = image(&block(0x26000, &[1; 256], NRF52840_FAMILY)).unwrap();
+        let nordic = image(&block(0x1000, &[1; 256], NRF52840_FAMILY)).unwrap();
+        assert_eq!(adafruit.loader, Loader::Adafruit);
+        assert_eq!(nordic.loader, Loader::Nordic);
+    }
+
+    #[test]
+    fn a_gap_after_the_nordic_start_is_refused() {
+        let mut file = block(0x1000, &[1; 256], NRF52840_FAMILY);
+        file.extend(block(0x1200, &[2; 256], NRF52840_FAMILY));
+        let err = image(&file).unwrap_err();
+        assert!(err.to_string().contains("0x1100"), "{err}");
     }
 
     #[test]

@@ -8,12 +8,11 @@ use crate::protocol::Action;
 
 const ADAFRUIT: u16 = 0x239a;
 const BOOTLOADER: u16 = 0x00b3;
+const NORDIC: u16 = 0x1915;
+const NORDIC_BOOTLOADER: u16 = 0x521f;
 const FACTORY_PROGRAM: u16 = 0x8029;
 const POLL: Duration = Duration::from_millis(200);
 const BOOTLOADER_WAIT: Duration = Duration::from_secs(10);
-/// The bootloader stops answering if its drive is read during an upload, and the host scans
-/// the drive 1-2 s after the bootloader starts.
-const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -22,18 +21,60 @@ pub enum State {
     Factory,
 }
 
+/// The bootloader a board carries, which decides where firmware starts and how it is uploaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loader {
+    /// Adafruit's UF2 bootloader, over S140 6.x.
+    Adafruit,
+    /// The USB DFU bootloader of Nordic's nRF5 SDK, with no SoftDevice.
+    Nordic,
+}
+
+impl Loader {
+    pub const ALL: [Loader; 2] = [Loader::Adafruit, Loader::Nordic];
+
+    /// Right after S140 6.x for Adafruit's, right after the MBR for Nordic's.
+    pub fn app_start(self) -> u32 {
+        match self {
+            Loader::Adafruit => 0x26000,
+            Loader::Nordic => 0x1000,
+        }
+    }
+
+    pub fn from_app_start(start: u32) -> Option<Loader> {
+        Loader::ALL.into_iter().find(|l| l.app_start() == start)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Loader::Adafruit => "the Adafruit UF2 bootloader",
+            Loader::Nordic => "Nordic's USB DFU bootloader",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Dongle,
-    Bootloader(String),
+    Bootloader(Loader, String),
     Factory(String),
 }
 
 impl Kind {
+    /// The bootloader the board is known to carry; a running dongle shows it only once restarted
+    /// into it.
+    pub fn loader(&self) -> Option<Loader> {
+        match self {
+            Kind::Dongle => None,
+            Kind::Bootloader(loader, _) => Some(*loader),
+            Kind::Factory(_) => Some(Loader::Adafruit),
+        }
+    }
+
     pub fn state(&self) -> State {
         match self {
             Kind::Dongle => State::Dongle,
-            Kind::Bootloader(_) => State::Bootloader,
+            Kind::Bootloader(..) => State::Bootloader,
             Kind::Factory(_) => State::Factory,
         }
     }
@@ -53,10 +94,11 @@ pub struct Board {
     pub kind: Kind,
 }
 
-fn port_state(vid: u16, pid: u16) -> Option<State> {
+fn port_kind(vid: u16, pid: u16, port: String) -> Option<Kind> {
     match (vid, pid) {
-        (ADAFRUIT, BOOTLOADER) => Some(State::Bootloader),
-        (ADAFRUIT, FACTORY_PROGRAM) => Some(State::Factory),
+        (ADAFRUIT, BOOTLOADER) => Some(Kind::Bootloader(Loader::Adafruit, port)),
+        (NORDIC, NORDIC_BOOTLOADER) => Some(Kind::Bootloader(Loader::Nordic, port)),
+        (ADAFRUIT, FACTORY_PROGRAM) => Some(Kind::Factory(port)),
         _ => None,
     }
 }
@@ -78,10 +120,8 @@ pub fn find() -> Result<Vec<Found>> {
         if !usable_port(&p.port_name) {
             continue;
         }
-        let kind = match port_state(usb.vid, usb.pid) {
-            Some(State::Bootloader) => Kind::Bootloader(p.port_name),
-            Some(State::Factory) => Kind::Factory(p.port_name),
-            _ => continue,
+        let Some(kind) = port_kind(usb.vid, usb.pid, p.port_name) else {
+            continue;
         };
         found.push(Found {
             serial: usb.serial_number,
@@ -133,7 +173,7 @@ pub fn pick(found: Vec<Found>, serial: Option<&str>) -> Result<Board> {
 fn location(kind: &Kind) -> &str {
     match kind {
         Kind::Dongle => "the diagnostic interface",
-        Kind::Bootloader(port) | Kind::Factory(port) => port,
+        Kind::Bootloader(_, port) | Kind::Factory(port) => port,
     }
 }
 
@@ -156,11 +196,11 @@ pub fn wait_for(serial: &str, state: State, timeout: Duration) -> Result<Board> 
     }
 }
 
-/// Restarts `board` into its bootloader if it is not there yet, and returns the bootloader's
-/// serial port.
-pub fn into_bootloader(board: &Board) -> Result<String> {
-    let port = match &board.kind {
-        Kind::Bootloader(port) => port.clone(),
+/// Restarts `board` into its bootloader if it is not there yet, and returns the bootloader and
+/// its serial port.
+pub fn into_bootloader(board: &Board) -> Result<(Loader, String)> {
+    let (loader, port) = match &board.kind {
+        Kind::Bootloader(loader, port) => (*loader, port.clone()),
         Kind::Dongle => {
             device::open_unchecked(Some(&board.serial))?.action(Action::Bootloader)?;
             bootloader_port(
@@ -177,24 +217,22 @@ pub fn into_bootloader(board: &Board) -> Result<String> {
             )?
         }
     };
-    std::thread::sleep(BOOTLOADER_SETTLE);
-    Ok(port)
+    Ok((loader, port))
 }
 
 /// Waits for a board whose bootloader restarted on its own, and returns the bootloader's
 /// serial port.
 pub fn back_in_bootloader(serial: &str) -> Result<String> {
-    let port = bootloader_port(serial, "the board did not come back in its bootloader")?;
-    std::thread::sleep(BOOTLOADER_SETTLE);
+    let (_, port) = bootloader_port(serial, "the board did not come back in its bootloader")?;
     Ok(port)
 }
 
-fn bootloader_port(serial: &str, failure: &'static str) -> Result<String> {
+fn bootloader_port(serial: &str, failure: &'static str) -> Result<(Loader, String)> {
     match wait_for(serial, State::Bootloader, BOOTLOADER_WAIT)
         .context(failure)?
         .kind
     {
-        Kind::Bootloader(port) => Ok(port),
+        Kind::Bootloader(loader, port) => Ok((loader, port)),
         other => bail!(
             "the board {serial} appeared as {:?}, not in its bootloader",
             other.state()
@@ -206,7 +244,7 @@ fn bootloader_port(serial: &str, failure: &'static str) -> Result<String> {
 pub fn check_access(board: &Board) -> Result<()> {
     match &board.kind {
         Kind::Dongle => device::open_unchecked(Some(&board.serial)).map(drop),
-        Kind::Bootloader(port) | Kind::Factory(port) => wait_for_access(port),
+        Kind::Bootloader(_, port) | Kind::Factory(port) => wait_for_access(port),
     }
 }
 
@@ -230,18 +268,40 @@ mod tests {
     }
 
     #[test]
-    fn only_the_bootloader_and_the_factory_program_are_taken_from_serial_ports() {
-        assert_eq!(port_state(0x239a, 0x00b3), Some(State::Bootloader));
-        assert_eq!(port_state(0x239a, 0x8029), Some(State::Factory));
-        assert_eq!(port_state(0x239a, 0x0029), None);
-        assert_eq!(port_state(0x2fe3, 0x4e44), None);
+    fn only_the_bootloaders_and_the_factory_program_are_taken_from_serial_ports() {
+        let port = || "/dev/ttyACM0".to_string();
+        assert_eq!(
+            port_kind(0x239a, 0x00b3, port()),
+            Some(Kind::Bootloader(Loader::Adafruit, port()))
+        );
+        assert_eq!(
+            port_kind(0x1915, 0x521f, port()),
+            Some(Kind::Bootloader(Loader::Nordic, port()))
+        );
+        assert_eq!(
+            port_kind(0x239a, 0x8029, port()),
+            Some(Kind::Factory(port()))
+        );
+        assert_eq!(port_kind(0x239a, 0x0029, port()), None);
+        assert_eq!(port_kind(0x2fe3, 0x4e44, port()), None);
+    }
+
+    #[test]
+    fn a_board_in_a_bootloader_or_its_factory_program_names_its_bootloader() {
+        let port = || "/dev/ttyACM0".to_string();
+        assert_eq!(Kind::Dongle.loader(), None);
+        assert_eq!(
+            Kind::Bootloader(Loader::Nordic, port()).loader(),
+            Some(Loader::Nordic)
+        );
+        assert_eq!(Kind::Factory(port()).loader(), Some(Loader::Adafruit));
     }
 
     #[test]
     fn kind_reports_its_state() {
         assert_eq!(Kind::Dongle.state(), State::Dongle);
         assert_eq!(
-            Kind::Bootloader("/dev/ttyACM0".into()).state(),
+            Kind::Bootloader(Loader::Adafruit, "/dev/ttyACM0".into()).state(),
             State::Bootloader
         );
         assert_eq!(Kind::Factory("/dev/ttyACM0".into()).state(), State::Factory);
@@ -249,7 +309,10 @@ mod tests {
 
     #[test]
     fn one_board_is_picked() {
-        let f = found(Kind::Bootloader("/dev/ttyACM0".into()), Some("AB"));
+        let f = found(
+            Kind::Bootloader(Loader::Adafruit, "/dev/ttyACM0".into()),
+            Some("AB"),
+        );
         let b = pick(vec![f.clone()], None).unwrap();
         assert_eq!(b.serial, "AB");
         assert_eq!(b.kind, f.kind);
@@ -283,7 +346,10 @@ mod tests {
         let list = vec![
             found(Kind::Dongle, Some("AA")),
             found(Kind::Factory("/dev/ttyACM1".into()), Some("BB")),
-            found(Kind::Bootloader("/dev/ttyACM2".into()), None),
+            found(
+                Kind::Bootloader(Loader::Adafruit, "/dev/ttyACM2".into()),
+                None,
+            ),
         ];
         let err = pick(list.clone(), None).unwrap_err();
         assert!(

@@ -3,11 +3,11 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::Local;
 use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 
-use crate::board::{self, State};
+use crate::board::{self, Loader, State};
 use crate::device::{self, Device, Refused, Transport};
 use crate::format::{
     LinkHealth, action_question, battery, bootloader_and_softdevice, channel_description,
@@ -21,7 +21,7 @@ use crate::protocol::{
     PairingWindow, Protocol, Slot, SlotMinute, SlotStatus, Status, StoredDevice, Watch,
     shown_slots,
 };
-use crate::{dfu, format, uf2};
+use crate::{dfu, format, sdfu, uf2};
 
 /// Prints `s`'s link-wide lines and a section per shown slot, asking the dongle for the slots
 /// past `s`'s own.
@@ -725,6 +725,22 @@ pub fn action<T: Transport>(dev: &mut Device<T>, action: Action, yes: bool) -> R
 }
 
 const RETURN_WAIT: Duration = Duration::from_secs(10);
+/// The Adafruit bootloader stops answering if its drive is read during an upload, and the host
+/// scans the drive 1-2 s after the bootloader starts.
+const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
+
+fn check_fits(board: Loader, image: Loader) -> Result<()> {
+    ensure!(
+        board == image,
+        "this firmware is built for {} and starts at {:#x}; the board has {}, which puts \
+         firmware at {:#x}",
+        image.name(),
+        image.app_start(),
+        board.name(),
+        board.app_start()
+    );
+    Ok(())
+}
 
 /// Checks `file` before any board is touched, then restarts the board into its bootloader if
 /// needed, uploads, and waits for the firmware to report back.
@@ -734,6 +750,9 @@ pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
         uf2::image(&bytes).with_context(|| format!("{} is not usable firmware", file.display()))?;
     let board = board::pick(board::find()?, serial)?;
     board::check_access(&board)?;
+    if let Some(loader) = board.kind.loader() {
+        check_fits(loader, image.loader)?;
+    }
     let name = file.file_name().map_or_else(
         || file.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -744,22 +763,21 @@ pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
     )? {
         return Ok(());
     }
-    let port = board::into_bootloader(&board)?;
-    let uploaded = match upload(&port, &image) {
-        // A dongle's watchdog cannot be stopped and keeps counting in the bootloader, which
-        // does not feed it while it erases; after that restart no watchdog runs.
-        Err(e) if e.is::<dfu::LostWhileErasing>() => {
-            println!(
-                "the firmware's watchdog restarted the bootloader while it erased; uploading again"
-            );
-            upload(&board::back_in_bootloader(&board.serial)?, &image)
-        }
-        other => other,
-    };
-    uploaded.context(
-        "the upload broke off; the board stays in its bootloader until it is unplugged and \
-         plugged back in, then run flash again",
-    )?;
+    let (loader, port) = board::into_bootloader(&board)?;
+    check_fits(loader, image.loader)
+        .context("the board stays in its bootloader until firmware built for it is flashed")?;
+    let image = image.bytes;
+    match loader {
+        Loader::Adafruit => upload_adafruit(&board.serial, &port, &image).context(
+            "the upload broke off; the board stays in its bootloader until it is unplugged and \
+             plugged back in, then run flash again",
+        ),
+        Loader::Nordic => sdfu::upload(&mut open_bootloader(&port)?, &image, &mut show_progress())
+            .context(
+                "the upload broke off; the board stays in its bootloader, even across a replug, \
+             until flash runs again",
+            ),
+    }?;
     println!();
     board::wait_for(&board.serial, State::Dongle, RETURN_WAIT).context(
         "the board did not come back after flashing; if a replug doesn't bring it back, this \
@@ -772,24 +790,47 @@ pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn upload(port: &str, image: &[u8]) -> Result<()> {
+fn open_bootloader(port: &str) -> Result<Box<dyn serialport::SerialPort>> {
     let mut bootloader = board::open_port(port, 115_200)?;
     bootloader
         .write_data_terminal_ready(true)
         .context("raising DTR")?;
+    Ok(bootloader)
+}
+
+fn show_progress() -> impl FnMut(usize, usize) {
     let mut shown = None;
+    move |done, total| {
+        let percent = done * 100 / total;
+        if shown != Some(percent) {
+            shown = Some(percent);
+            print!("\ruploading {percent:3}%");
+            let _ = std::io::stdout().flush();
+        }
+    }
+}
+
+fn upload_adafruit(serial: &str, port: &str, image: &[u8]) -> Result<()> {
+    match upload(port, image) {
+        // A dongle's watchdog cannot be stopped and keeps counting in the bootloader, which does
+        // not feed it while it erases; after that restart no watchdog runs.
+        Err(e) if e.is::<dfu::LostWhileErasing>() => {
+            println!(
+                "the firmware's watchdog restarted the bootloader while it erased; uploading again"
+            );
+            upload(&board::back_in_bootloader(serial)?, image)
+        }
+        other => other,
+    }
+}
+
+fn upload(port: &str, image: &[u8]) -> Result<()> {
+    std::thread::sleep(BOOTLOADER_SETTLE);
     dfu::upload(
-        &mut bootloader,
+        &mut open_bootloader(port)?,
         image,
         &mut std::thread::sleep,
-        &mut |done, total| {
-            let percent = done * 100 / total;
-            if shown != Some(percent) {
-                shown = Some(percent);
-                print!("\ruploading {percent:3}%");
-                let _ = std::io::stdout().flush();
-            }
-        },
+        &mut show_progress(),
     )
 }
 
@@ -1445,6 +1486,17 @@ mod tests {
         let err = flash(&path, Some("no-such-board"), true).unwrap_err();
         std::fs::remove_file(&path).unwrap();
         assert!(format!("{err:#}").contains("UF2"), "{err:#}");
+    }
+
+    #[test]
+    fn firmware_for_another_bootloader_is_refused() {
+        let err = check_fits(Loader::Adafruit, Loader::Nordic)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Nordic"), "{err}");
+        assert!(err.contains("Adafruit"), "{err}");
+        assert!(check_fits(Loader::Nordic, Loader::Nordic).is_ok());
+        assert!(check_fits(Loader::Adafruit, Loader::Adafruit).is_ok());
     }
 
     #[test]

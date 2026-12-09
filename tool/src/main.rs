@@ -5,6 +5,8 @@ mod dfu;
 mod format;
 mod platform;
 mod protocol;
+mod sdfu;
+mod slip;
 mod uf2;
 mod view;
 
