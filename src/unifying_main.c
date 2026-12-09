@@ -229,25 +229,6 @@ static void apply_tick(const struct unifying_tick_out *out)
 	if (out->listen) {
 		listen(out->pipes);
 	}
-	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
-		if (out->release & 1u << place) {
-			core_release_device(place);
-		}
-	}
-	for (size_t i = 0; i < out->sends; i++) {
-		queue_send(&out->send[i]);
-	}
-	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
-		if (out->went_silent & 1u << place) {
-			core_log(place, DEVICE_KIND_KEYBOARD,
-				 (struct diag_detail){
-					 .tag = DIAG_DETAIL_LINK_LOST,
-					 .LINK_LOST = {.rssi = session.keyboards[place].rssi,
-						       .since_input_s = core_since_input_s(place),
-						       .gap_ms = out->silent_ms[place]}});
-		}
-		send_unanswered(&out->unanswered[place]);
-	}
 	if (out->attempt_expired) {
 		printk("pairing timed out\n");
 		core_log_dongle(
@@ -261,8 +242,40 @@ static void apply_tick(const struct unifying_tick_out *out)
 	if (out->set_channel) {
 		core_set_channel(out->channel);
 	}
+}
+
+static void apply_place(uint8_t place, const struct unifying_place_out *out)
+{
+	if (out->release) {
+		core_release_device(place);
+	}
+	if (out->send.len != 0) {
+		queue_send(&out->send);
+	}
+	if (out->went_silent) {
+		core_log(place, DEVICE_KIND_KEYBOARD,
+			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_LOST,
+					      .LINK_LOST = {.rssi = session.keyboards[place].rssi,
+							    .since_input_s = core_since_input_s(place),
+							    .gap_ms = out->silent_ms}});
+	}
+	send_unanswered(&out->unanswered);
+	log_hidpp_event(place, &out->hidpp_event);
+}
+
+static void tick(uint64_t now, bool leds_changed, uint8_t leds)
+{
+	struct unifying_tick_out out;
+
+	unifying_session_tick(&session, now, leds_changed, leds, &out);
+	apply_tick(&out);
 	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
-		log_hidpp_event(place, &out->hidpp_event[place]);
+		struct unifying_place_out place_out;
+
+		unifying_session_tick_place(&session, place, now,
+					    radio_frames_received(unifying_place_pipe(place)),
+					    &place_out);
+		apply_place(place, &place_out);
 	}
 }
 
@@ -542,10 +555,8 @@ FUNC_NORETURN void unifying_run(int store_err)
 
 	for (;;) {
 		struct unifying_frame_out frame_out;
-		struct unifying_tick_out tick_out;
 		struct diag_request req;
 		struct rx_item item;
-		uint32_t frames[UNIFYING_PLACES];
 		uint32_t dropped;
 		uint8_t leds;
 		bool changed;
@@ -566,9 +577,7 @@ FUNC_NORETURN void unifying_run(int store_err)
 		/* A move or a dropped reply queue in core_poll reaches the session with its own
 		 * time. */
 		now = (uint64_t)k_uptime_get();
-		frames_received(frames);
-		unifying_session_tick(&session, now, changed, leds, frames, &tick_out);
-		apply_tick(&tick_out);
+		tick(now, changed, leds);
 		while (core_take_request(&req)) {
 			serve_diag(&req, now);
 		}

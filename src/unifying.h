@@ -211,17 +211,6 @@ struct unifying_send {
 
 /* What the caller must do after a tick; zeroed by the call. */
 struct unifying_tick_out {
-	/* Bits by place. */
-	uint8_t went_silent;
-	uint8_t release;
-	/* Time since the place's last frame when its silence was noticed. */
-	uint32_t silent_ms[UNIFYING_PLACES];
-	size_t sends;
-	struct unifying_send send[UNIFYING_PLACES];
-	/* By place. */
-	struct hidpp_event hidpp_event[UNIFYING_PLACES];
-	/* By place: the host request a keyboard that went silent left unanswered. */
-	struct unifying_host_msg unanswered[UNIFYING_PLACES];
 	bool attempt_expired;
 	/* The handshake step an expired attempt had answered, 1 or 2. */
 	uint8_t expired_step;
@@ -230,6 +219,19 @@ struct unifying_tick_out {
 	uint8_t channel;
 	bool listen;
 	uint8_t pipes;
+};
+
+/* What the caller must do for one place after the tick; zeroed by the call. */
+struct unifying_place_out {
+	bool went_silent;
+	/* Time since the place's last frame when its silence was noticed. */
+	uint32_t silent_ms;
+	bool release;
+	/* Nothing to queue when send.len is 0. */
+	struct unifying_send send;
+	struct hidpp_event hidpp_event;
+	/* The host request the keyboard left unanswered when it went silent. */
+	struct unifying_host_msg unanswered;
 };
 
 struct unifying_forget_out {
@@ -260,10 +262,13 @@ bool unifying_session_frame(struct unifying_session *s, uint8_t pipe, const uint
 			    const uint8_t nonce[UNIFYING_NONCE_LEN], unifying_aes_fn aes,
 			    struct unifying_frame_out *out);
 
-/* frames[place] is radio_frames_received on the place's pipe. */
+/* The caller applies the result before ticking each place: listening on new pipes drops every
+ * queued frame. */
 void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool leds_changed,
-			   uint8_t host_leds, const uint32_t frames[UNIFYING_PLACES],
-			   struct unifying_tick_out *out);
+			   uint8_t host_leds, struct unifying_tick_out *out);
+/* frames_count is radio_frames_received on the place's pipe. */
+void unifying_session_tick_place(struct unifying_session *s, uint8_t place, uint64_t now_ms,
+				 uint32_t frames_count, struct unifying_place_out *out);
 
 /* Moves a paired session with pairing closed to channel, one of the pairing channels; the caller
  * retunes the radio. */
