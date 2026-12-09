@@ -28,6 +28,7 @@ static void test_status_matches_fixture(void)
 		.firmware_version = {1, 2, 3},
 		.boot = {.reset_cause = 1,
 			 .bootloader = {0, 6, 0},
+			 .loader = BOOTLOADER_ADAFRUIT,
 			 .softdevice_fwid = 0x00b6,
 			 .softdevice_id = 140,
 			 .softdevice_version = 6001001},
@@ -74,7 +75,7 @@ static void test_a_mouse_slot_status_matches_fixture(void)
 {
 	const struct diag_status s = {
 		.firmware_version = {1, 2, 3},
-		.boot = {.reset_cause = 1},
+		.boot = {.reset_cause = 1, .loader = BOOTLOADER_NORDIC},
 		.uptime_ms = 0x0102030405ull,
 		.usb_live = true,
 		.dropped = 2,

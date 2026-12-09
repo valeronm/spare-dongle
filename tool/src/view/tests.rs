@@ -1298,7 +1298,7 @@ fn i_shows_the_versions_and_the_reset_cause_until_any_key() {
         [
             "Info",
             "firmware 1.2.3",
-            "bootloader 0.6.0",
+            "bootloader Adafruit 0.6.0",
             "SoftDevice S140 6.1.1",
             "reset by pin",
             concat!("tool ", env!("CARGO_PKG_VERSION")),

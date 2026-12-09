@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::device::{self, dongles};
 use crate::platform::{usable_port, wait_for_access};
-use crate::protocol::Action;
+use crate::protocol::{Action, Loader, Status, VersionMismatch};
 
 const ADAFRUIT: u16 = 0x239a;
 const BOOTLOADER: u16 = 0x00b3;
@@ -21,35 +21,22 @@ pub enum State {
     Factory,
 }
 
-/// The bootloader a board carries, which decides where firmware starts and how it is uploaded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Loader {
-    /// Adafruit's UF2 bootloader, over S140 6.x.
-    Adafruit,
-    /// The USB DFU bootloader of Nordic's nRF5 SDK, with no SoftDevice.
-    Nordic,
+/// Right after S140 6.x for Adafruit's, right after the MBR for Nordic's.
+pub fn app_start(loader: Loader) -> u32 {
+    match loader {
+        Loader::Adafruit => 0x26000,
+        Loader::Nordic => 0x1000,
+    }
 }
 
-impl Loader {
-    pub const ALL: [Loader; 2] = [Loader::Adafruit, Loader::Nordic];
+pub fn loader_at(start: u32) -> Option<Loader> {
+    Loader::ALL.into_iter().find(|&l| app_start(l) == start)
+}
 
-    /// Right after S140 6.x for Adafruit's, right after the MBR for Nordic's.
-    pub fn app_start(self) -> u32 {
-        match self {
-            Loader::Adafruit => 0x26000,
-            Loader::Nordic => 0x1000,
-        }
-    }
-
-    pub fn from_app_start(start: u32) -> Option<Loader> {
-        Loader::ALL.into_iter().find(|l| l.app_start() == start)
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Loader::Adafruit => "the Adafruit UF2 bootloader",
-            Loader::Nordic => "Nordic's USB DFU bootloader",
-        }
+pub fn loader_name(loader: Loader) -> &'static str {
+    match loader {
+        Loader::Adafruit => "the Adafruit UF2 bootloader",
+        Loader::Nordic => "Nordic's USB DFU bootloader",
     }
 }
 
@@ -61,9 +48,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The bootloader the board is known to carry; a running dongle shows it only once restarted
-    /// into it.
-    pub fn loader(&self) -> Option<Loader> {
+    /// The bootloader the board's USB identity shows.
+    fn loader(&self) -> Option<Loader> {
         match self {
             Kind::Dongle => None,
             Kind::Bootloader(loader, _) => Some(*loader),
@@ -240,11 +226,24 @@ fn bootloader_port(serial: &str, failure: &'static str) -> Result<(Loader, Strin
     }
 }
 
-/// Fails when `board` can't be opened, without restarting it.
-pub fn check_access(board: &Board) -> Result<()> {
+/// A running dongle whose status does not read, as in another diagnostic protocol, gives `None`
+/// and is checked only once it is in its bootloader: `flash` is the way out of any firmware.
+pub fn carried_loader(board: &Board) -> Result<Option<Loader>> {
     match &board.kind {
-        Kind::Dongle => device::open_unchecked(Some(&board.serial)).map(drop),
-        Kind::Bootloader(_, port) | Kind::Factory(port) => wait_for_access(port),
+        Kind::Dongle => Ok(reported_loader(
+            device::open_unchecked(Some(&board.serial))?.read_status(),
+        )),
+        Kind::Bootloader(_, port) | Kind::Factory(port) => {
+            wait_for_access(port)?;
+            Ok(board.kind.loader())
+        }
+    }
+}
+
+fn reported_loader(status: Result<Result<Status, VersionMismatch>>) -> Option<Loader> {
+    match status {
+        Ok(Ok(status)) => Some(status.bootloader.loader()),
+        _ => None,
     }
 }
 
@@ -259,6 +258,8 @@ pub fn open_port(path: &str, baud: u32) -> Result<Box<dyn serialport::SerialPort
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::tests::dongle_answering;
+    use crate::protocol::tests::{edited, fixture, status_in_protocol};
 
     fn found(kind: Kind, serial: Option<&str>) -> Found {
         Found {
@@ -284,6 +285,15 @@ mod tests {
         );
         assert_eq!(port_kind(0x239a, 0x0029, port()), None);
         assert_eq!(port_kind(0x2fe3, 0x4e44, port()), None);
+    }
+
+    #[test]
+    fn a_running_dongle_reports_its_bootloader_unless_its_status_does_not_read() {
+        let read = |status| reported_loader(dongle_answering(status).read_status());
+        assert_eq!(read(fixture("status-slot1.hex")), Some(Loader::Nordic));
+        assert_eq!(read(fixture("status.hex")), Some(Loader::Adafruit));
+        assert_eq!(read(status_in_protocol(7)), None);
+        assert_eq!(read(edited("status.hex", |s| s.protocol = 99)), None);
     }
 
     #[test]

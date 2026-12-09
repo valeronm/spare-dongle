@@ -1,11 +1,14 @@
+#include <string.h>
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/reboot.h>
 #include <hal/nrf_nvmc.h>
 #include <hal/nrf_power.h>
+#include <hal/nrf_timer.h>
 #include <hal/nrf_wdt.h>
 #include "boot.h"
 #include "bootcount.h"
+#include "bootinfo.h"
 
 #if defined(CONFIG_BOARD_HAS_NRF5_BOOTLOADER)
 
@@ -72,6 +75,14 @@ static int start_healthy_timer(void)
 
 SYS_INIT(start_healthy_timer, APPLICATION, 0);
 
+void boot_read(struct bootinfo *out, uint32_t reset_cause)
+{
+	/* Nordic's bootloader leaves no version behind, and no SoftDevice sits below the firmware. */
+	memset(out, 0, sizeof(*out));
+	out->reset_cause = reset_cause;
+	out->loader = BOOTLOADER_NORDIC;
+}
+
 void boot_restart(void)
 {
 	keep(BOOTCOUNT_CLEARED);
@@ -98,6 +109,28 @@ void boot_to_bootloader(void)
 
 /* The Adafruit nRF52 bootloader stays in UF2 and serial DFU mode when it finds this value. */
 #define BOOTLOADER_DFU_MAGIC 0x57
+
+/* The SoftDevice sits above the 4 kB MBR and keeps its information structure 0x2000 into itself. */
+#define SD_INFO_ADDRESS 0x3000
+
+static uint32_t bootloader_version_register;
+
+/* TIMER2's CC[0] holds the bootloader's version only until a driver or radio stack reuses the
+ * timer, and PRE_KERNEL_1 runs before any of them start. */
+static int capture_bootloader_version(void)
+{
+	bootloader_version_register = nrf_timer_cc_get(NRF_TIMER2, NRF_TIMER_CC_CHANNEL0);
+	return 0;
+}
+
+SYS_INIT(capture_bootloader_version, PRE_KERNEL_1, 0);
+
+void boot_read(struct bootinfo *out, uint32_t reset_cause)
+{
+	bootinfo_read(out, reset_cause, bootloader_version_register,
+		      (const uint8_t *)SD_INFO_ADDRESS);
+	out->loader = BOOTLOADER_ADAFRUIT;
+}
 
 void boot_restart(void)
 {

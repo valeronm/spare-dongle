@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::Local;
 use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 
-use crate::board::{self, Loader, State};
+use crate::board::{self, State};
 use crate::device::{self, Device, Refused, Transport};
 use crate::format::{
     LinkHealth, action_question, battery, bootloader_and_softdevice, channel_description,
@@ -17,9 +17,9 @@ use crate::format::{
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
-    Action, Counter, Detail, DeviceKind, ErrorCode, Link, Minute, NOISE_BUCKETS, NoiseChannel,
-    PairingWindow, Protocol, Slot, SlotMinute, SlotStatus, Status, StoredDevice, Watch,
-    shown_slots,
+    Action, Counter, Detail, DeviceKind, ErrorCode, Link, Loader, Minute, NOISE_BUCKETS,
+    NoiseChannel, PairingWindow, Protocol, Slot, SlotMinute, SlotStatus, Status, StoredDevice,
+    Watch, shown_slots,
 };
 use crate::{dfu, format, sdfu, uf2};
 
@@ -729,15 +729,15 @@ const RETURN_WAIT: Duration = Duration::from_secs(10);
 /// scans the drive 1-2 s after the bootloader starts.
 const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
 
-fn check_fits(board: Loader, image: Loader) -> Result<()> {
+fn check_fits(carried: Loader, image: Loader) -> Result<()> {
     ensure!(
-        board == image,
+        carried == image,
         "this firmware is built for {} and starts at {:#x}; the board has {}, which puts \
          firmware at {:#x}",
-        image.name(),
-        image.app_start(),
-        board.name(),
-        board.app_start()
+        board::loader_name(image),
+        board::app_start(image),
+        board::loader_name(carried),
+        board::app_start(carried)
     );
     Ok(())
 }
@@ -749,8 +749,7 @@ pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
     let image =
         uf2::image(&bytes).with_context(|| format!("{} is not usable firmware", file.display()))?;
     let board = board::pick(board::find()?, serial)?;
-    board::check_access(&board)?;
-    if let Some(loader) = board.kind.loader() {
+    if let Some(loader) = board::carried_loader(&board)? {
         check_fits(loader, image.loader)?;
     }
     let name = file.file_name().map_or_else(
@@ -1030,7 +1029,7 @@ mod tests {
         assert_eq!(
             status_lines(&s, &[keyboard, s.device.clone()]),
             [
-                "firmware  1.2.3, bootloader unknown, no SoftDevice",
+                "firmware  1.2.3, bootloader Nordic USB DFU, no SoftDevice",
                 "protocol  Bluetooth",
                 "link      connected",
                 "pairing   closed",
@@ -1558,7 +1557,7 @@ mod tests {
         assert_eq!(
             lines(&s),
             [
-                "firmware  1.2.3, bootloader 0.6.0, SoftDevice S140 6.1.1",
+                "firmware  1.2.3, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1",
                 "protocol  NuPhy",
                 "link      connected on channel 26 (paired 26 30 34)",
                 "pairing   open, offers channels 62 52 44, set by hand",
@@ -1593,7 +1592,7 @@ mod tests {
         assert_eq!(
             lines(&s),
             [
-                "firmware  1.2.3, bootloader 0.6.0, SoftDevice S140 6.1.1",
+                "firmware  1.2.3, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1",
                 "protocol  Unifying",
                 "link      connected on channel 62",
                 "pairing   open",

@@ -17,6 +17,8 @@
   that became active.
 - `spare-dongle flash` also writes firmware to a board with Nordic's USB DFU bootloader, and
   refuses firmware built for a different bootloader than the board has.
+- `status` and the live view name the dongle's bootloader, Adafruit or Nordic USB DFU, beside its
+  version.
 - The firmware builds for the HOLYIOT nRF52840 USB stick, and returns the stick to its bootloader
   after failing to start three times in a row.
 - The diagnostic protocol is now 8, for six devices instead of four, so the 0.9.0 tool and earlier

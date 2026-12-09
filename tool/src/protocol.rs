@@ -1,9 +1,9 @@
 use anyhow::Result;
 pub use diagwire::{
     ADDR_LEN, AskedParams, BUCKETS as NOISE_BUCKETS, BUSY_DBM, CHUNK, Command, Detail, DeviceKind,
-    Divert, EVENT_ADDR_LEN, ErrorCode, Forgotten, Moved, NoiseChannel, NoiseRecord as Noise, Part,
-    Phy, Protocol, REPORT_LEN, Reader, Rssi, STRONG_DBM, Up, Wheel, bucket_floor, channels_arg,
-    parse_part, request,
+    Divert, EVENT_ADDR_LEN, ErrorCode, Forgotten, Loader, Moved, NoiseChannel,
+    NoiseRecord as Noise, Part, Phy, Protocol, REPORT_LEN, Reader, Rssi, STRONG_DBM, Up, Wheel,
+    bucket_floor, channels_arg, parse_part, request,
 };
 use diagwire::{
     Charging, HEARD_BOLT, NAME_MAX, NO_BATTERY, NO_RSSI, NO_SLOT, NUPHY_FIXED_CHANNELS,
@@ -344,6 +344,23 @@ impl Link {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bootloader {
+    /// `None` when it left no version for the firmware.
+    Adafruit(Option<[u8; 3]>),
+    /// It leaves no version behind.
+    Nordic,
+}
+
+impl Bootloader {
+    pub fn loader(self) -> Loader {
+        match self {
+            Bootloader::Adafruit(_) => Loader::Adafruit,
+            Bootloader::Nordic => Loader::Nordic,
+        }
+    }
+}
+
 /// The SoftDevice the bootloader keeps in flash below the firmware.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SoftDevice {
@@ -379,8 +396,7 @@ fn softdevice(fwid: u16, id: u32, version: u32) -> SoftDevice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub firmware_version: [u8; 3],
-    /// `None` when no bootloader left its version for the firmware.
-    pub bootloader_version: Option<[u8; 3]>,
+    pub bootloader: Bootloader,
     pub softdevice: SoftDevice,
     pub uptime_ms: u64,
     pub reset_cause: u32,
@@ -550,7 +566,12 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
     let name = read_name(&w.name);
     Ok(Ok(Status {
         firmware_version: w.firmware_version,
-        bootloader_version: Some(w.boot.bootloader).filter(|v| *v != [0; 3]),
+        bootloader: match Loader::from_code(w.boot.loader).ok_or_else(|| unknown("bootloader"))? {
+            Loader::Adafruit => {
+                Bootloader::Adafruit(Some(w.boot.bootloader).filter(|v| *v != [0; 3]))
+            }
+            Loader::Nordic => Bootloader::Nordic,
+        },
         softdevice: softdevice(
             w.boot.softdevice_fwid,
             w.boot.softdevice_id,
@@ -1276,7 +1297,7 @@ pub(crate) mod tests {
             decoded(&fixture("status.hex")),
             Some(Status {
                 firmware_version: [1, 2, 3],
-                bootloader_version: Some([0, 6, 0]),
+                bootloader: Bootloader::Adafruit(Some([0, 6, 0])),
                 softdevice: SoftDevice::Named {
                     id: 140,
                     version: Some([6, 1, 1]),
@@ -1375,12 +1396,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_status_with_an_unknown_bootloader_is_refused() {
+        assert_eq!(decoded(&edited("status.hex", |s| s.boot.loader = 9)), None);
+    }
+
+    #[test]
     fn a_mouse_slot_status_decodes_with_the_slot_table() {
         assert_eq!(
             decoded(&fixture("status-slot1.hex")),
             Some(Status {
                 firmware_version: [1, 2, 3],
-                bootloader_version: None,
+                bootloader: Bootloader::Nordic,
                 softdevice: SoftDevice::Absent,
                 uptime_ms: 0x01_0203_0405,
                 reset_cause: 1,

@@ -4,9 +4,9 @@ use chrono::{DateTime, Duration, Local};
 use crate::board::State;
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
-    Action, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, ChargeState, Detail, DeviceKind,
-    Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice, Latency, Link, LinkParams, Moved, Noise,
-    Pairing, Phy, Protocol, STRONG_DBM, Slot, SoftDevice, Status, StoredDevice, Up,
+    Action, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState, Detail,
+    DeviceKind, Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice, Latency, Link, LinkParams,
+    Moved, Noise, Pairing, Phy, Protocol, STRONG_DBM, Slot, SoftDevice, Status, StoredDevice, Up,
     VersionMismatch, Watch, Wheel, bucket_floor,
 };
 
@@ -780,7 +780,11 @@ pub fn version<T: std::fmt::Display>([major, minor, patch]: [T; 3]) -> String {
 
 /// The bootloader's version and the SoftDevice's, each with its name.
 pub fn bootloader_and_softdevice(s: &Status) -> [String; 2] {
-    let bootloader = s.bootloader_version.map_or("unknown".into(), version);
+    let bootloader = match s.bootloader {
+        Bootloader::Adafruit(Some(v)) => format!("Adafruit {}", version(v)),
+        Bootloader::Adafruit(None) => "Adafruit".into(),
+        Bootloader::Nordic => "Nordic USB DFU".into(),
+    };
     let softdevice = match s.softdevice {
         SoftDevice::Absent => "no SoftDevice".into(),
         SoftDevice::Unnamed { fwid } => format!("SoftDevice FWID {fwid:#06x}"),
@@ -1216,7 +1220,7 @@ mod tests {
     }
     use crate::protocol::{
         DeviceKind, read_status,
-        tests::{fixture, status_in_protocol, status_of, unpaired},
+        tests::{edited, fixture, status_in_protocol, status_of, unpaired},
     };
     use chrono::TimeZone;
     use diagwire::EventType;
@@ -2256,18 +2260,39 @@ mod tests {
     fn the_bootloader_and_softdevice_are_named() {
         assert_eq!(
             bootloader_and_softdevice(&nuphy()),
-            ["bootloader 0.6.0", "SoftDevice S140 6.1.1"]
+            ["bootloader Adafruit 0.6.0", "SoftDevice S140 6.1.1"]
         );
     }
 
     #[test]
-    fn a_missing_bootloader_or_softdevice_is_named_as_such() {
+    fn nordics_bootloader_is_named_without_a_version() {
         let mut s = nuphy();
-        s.bootloader_version = None;
+        s.bootloader = Bootloader::Nordic;
         s.softdevice = SoftDevice::Absent;
         assert_eq!(
             bootloader_and_softdevice(&s),
-            ["bootloader unknown", "no SoftDevice"]
+            ["bootloader Nordic USB DFU", "no SoftDevice"]
+        );
+    }
+
+    #[test]
+    fn bytes_in_a_nordic_status_version_are_not_shown_as_one() {
+        let payload = edited("status-slot1.hex", |s| s.boot.bootloader = [1, 2, 3]);
+        let status = read_status(&payload).unwrap().unwrap();
+        assert_eq!(
+            bootloader_and_softdevice(&status)[0],
+            "bootloader Nordic USB DFU"
+        );
+    }
+
+    #[test]
+    fn a_missing_version_or_softdevice_is_named_as_such() {
+        let mut s = nuphy();
+        s.bootloader = Bootloader::Adafruit(None);
+        s.softdevice = SoftDevice::Absent;
+        assert_eq!(
+            bootloader_and_softdevice(&s),
+            ["bootloader Adafruit", "no SoftDevice"]
         );
         s.softdevice = SoftDevice::Unnamed { fwid: 0x00b6 };
         assert_eq!(bootloader_and_softdevice(&s)[1], "SoftDevice FWID 0x00b6");

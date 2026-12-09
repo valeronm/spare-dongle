@@ -455,6 +455,18 @@ pub struct Request {
     pub data: [u8; REQUEST_DATA_LEN],
 }
 
+/// The bootloader the firmware was built to run under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Loader {
+    /// Adafruit's UF2 bootloader, over S140 6.x.
+    Adafruit,
+    /// The USB DFU bootloader of Nordic's nRF5 SDK, with no SoftDevice.
+    Nordic,
+}
+
+codes!(Loader { Adafruit, Nordic });
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct Bootinfo {
@@ -462,6 +474,8 @@ pub struct Bootinfo {
     pub reset_cause: u32,
     /// All zero when no bootloader left its version.
     pub bootloader: [u8; 3],
+    /// A `Loader`.
+    pub loader: u8,
     /// 0 when no SoftDevice is in flash.
     pub softdevice_fwid: u16,
     /// 0 when the SoftDevice's information structure is too short to hold it.
@@ -1324,6 +1338,7 @@ impl Status {
         w.u8(VERSION);
         w.bytes(&self.firmware_version);
         w.bytes(&self.boot.bootloader);
+        w.u8(self.boot.loader);
         w.u16(self.boot.softdevice_fwid);
         w.u32(self.boot.softdevice_id);
         w.u32(self.boot.softdevice_version);
@@ -1390,6 +1405,7 @@ impl Status {
         r.u8()?;
         let firmware_version = r.bytes()?;
         let bootloader = r.bytes()?;
+        let loader = r.u8()?;
         let (softdevice_fwid, softdevice_id, softdevice_version) = (r.u16()?, r.u32()?, r.u32()?);
         let uptime_ms = r.u64()?;
         let reset_cause = r.u32()?;
@@ -1444,6 +1460,7 @@ impl Status {
             boot: Bootinfo {
                 reset_cause,
                 bootloader,
+                loader,
                 softdevice_fwid,
                 softdevice_id,
                 softdevice_version,

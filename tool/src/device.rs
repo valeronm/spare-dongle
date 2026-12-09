@@ -427,11 +427,12 @@ pub(crate) mod tests {
         dev.action(Action::Clear).unwrap();
     }
 
+    pub(crate) fn dongle_answering(status: Vec<u8>) -> Device<Fake> {
+        Device::new(Fake::new(move |req| parts(req[0], req[1], &status)), 0)
+    }
+
     fn dongle_in_protocol(version: u8) -> Device<Fake> {
-        Device::new(
-            Fake::new(move |req| parts(req[0], req[1], &status_in_protocol(version))),
-            0,
-        )
+        dongle_answering(status_in_protocol(version))
     }
 
     #[test]

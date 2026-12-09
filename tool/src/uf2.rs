@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 
-use crate::board::Loader;
+use crate::board;
+use crate::protocol::Loader;
 
 const BLOCK: usize = 512;
 const PAYLOAD_MAX: usize = 476;
@@ -43,10 +44,10 @@ pub fn image(file: &[u8]) -> Result<Image> {
         blocks.push((addr, &block[32..32 + size]));
     }
     let start = blocks[0].0;
-    let loader = Loader::from_app_start(start).with_context(|| {
+    let loader = board::loader_at(start).with_context(|| {
         let starts: Vec<_> = Loader::ALL
             .iter()
-            .map(|l| format!("{:#x} for {}", l.app_start(), l.name()))
+            .map(|&l| format!("{:#x} for {}", board::app_start(l), board::loader_name(l)))
             .collect();
         format!(
             "the firmware starts at {start:#x}, where no supported bootloader puts it ({})",
