@@ -132,6 +132,68 @@ fn forced_channels_go_in_the_low_bytes_of_the_arg() {
     assert_eq!(channels_from_arg(0), None);
 }
 
+const STICK: &[u8] = b"holyiot_nrf52840_usb";
+
+#[test]
+fn a_board_reply_gives_the_name_in_any_format() {
+    let mut later = fixture("frozen/board.hex");
+    later[0] = 2;
+    later.extend([0xaa, 0xbb]);
+    assert_eq!(decode_board(&later), Ok(STICK));
+    let mut padded = fixture("frozen/board.hex");
+    padded.resize(2 * CHUNK, 0);
+    assert_eq!(decode_board(&padded), Ok(STICK));
+    let cut = fixture("frozen/board.hex");
+    assert_eq!(decode_board(&cut[..cut.len() - 1]), Err(Short));
+    assert_eq!(decode_board(&[]), Err(Short));
+}
+
+#[test]
+fn a_board_of_any_release_is_reached_as_the_frozen_fixtures_hold() {
+    const SEQ: u8 = 5;
+    let sent = |command, data: &[u8], name: &str| {
+        let want = fixture(name);
+        assert_eq!(request(command, SEQ, 0, data)[..want.len()], want, "{name}");
+    };
+    sent(Command::Status, &[0], "frozen/status-request.hex");
+    sent(Command::Bootloader, &[], "frozen/bootloader-request.hex");
+    sent(Command::Board, &[], "frozen/board-request.hex");
+    let asked = parse_request(&request(Command::Board, SEQ, 0, &[])).unwrap();
+
+    let header = fixture("frozen/board-part.hex");
+    let board = fixture("frozen/board.hex");
+    let mut encoded = [0; PAYLOAD_MAX];
+    let n = encode_board(&mut encoded, STICK);
+    assert_eq!(encoded[..n], board);
+    let mut report = [0xaa; REPORT_LEN];
+    part(&mut report, &asked, &board, 0);
+    assert_eq!(report[..header.len()], header);
+    let mut frozen = [0; REPORT_LEN];
+    frozen[..header.len()].copy_from_slice(&header);
+    frozen[header.len()..header.len() + board.len()].copy_from_slice(&board);
+    let Some(Part::Data { chunk, .. }) = parse_part(&frozen) else {
+        panic!("the frozen board reply reads as no data part");
+    };
+    assert_eq!(decode_board(chunk), Ok(STICK));
+
+    let refusal = fixture("frozen/unknown-command.hex");
+    error_report(&mut report, &asked, ErrorCode::UnknownCommand as u8, 0);
+    assert_eq!(report[..refusal.len()], refusal);
+    frozen = [0; REPORT_LEN];
+    frozen[..refusal.len()].copy_from_slice(&refusal);
+    assert_eq!(
+        parse_part(&frozen),
+        Some(Part::Error {
+            command: Command::Board as u8,
+            seq: SEQ,
+            code: ErrorCode::UnknownCommand as u8,
+            detail: 0
+        })
+    );
+
+    assert_eq!(fixture("status.hex")[0], VERSION);
+}
+
 #[test]
 fn a_protocol_answers_only_its_commands() {
     use Protocol::*;

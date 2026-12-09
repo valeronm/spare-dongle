@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use crate::protocol::{
     Action, CHUNK, Command, ErrorCode, Event, HeardDevice, Minute, NoiseChannel, Part, Protocol,
     REPORT_LEN, Reader, SlotStatus, Status, StoredDevice, VersionMismatch, Watch, channels_arg,
-    decode_events, decode_minutes, decode_noise, decode_watch, is_reply_to, parse_part,
+    decode_events, decode_minutes, decode_noise, decode_watch, is_reply_to, parse_part, read_board,
     read_devices, read_heard, read_protocol, read_status, request, shown_slots,
 };
 use crate::protocol::{ErrorText as _, ProtocolInfo as _};
@@ -239,6 +239,10 @@ impl<T: Transport> Device<T> {
         Ok((running, r.u8()? != 0))
     }
 
+    pub fn board(&mut self) -> Result<String> {
+        read_board(&self.call(Command::Board, 0, TIMEOUT)?)
+    }
+
     pub fn devices(&mut self) -> Result<Vec<StoredDevice>> {
         read_devices(&self.call(Command::Devices, 0, TIMEOUT)?)
     }
@@ -429,6 +433,13 @@ pub(crate) mod tests {
 
     pub(crate) fn dongle_answering(status: Vec<u8>) -> Device<Fake> {
         Device::new(Fake::new(move |req| parts(req[0], req[1], &status)), 0)
+    }
+
+    pub(crate) fn dongle_refusing(code: ErrorCode) -> Device<Fake> {
+        Device::new(
+            Fake::new(move |req| vec![error_part(req[0], req[1], code as u8)]),
+            0,
+        )
     }
 
     fn dongle_in_protocol(version: u8) -> Device<Fake> {

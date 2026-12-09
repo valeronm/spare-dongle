@@ -2,9 +2,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::device::{self, dongles};
+use crate::device::{self, Refused, dongles};
 use crate::platform::{usable_port, wait_for_access};
-use crate::protocol::{Action, Loader, Status, VersionMismatch};
+use crate::protocol::{Action, ErrorCode, Loader, Status, VersionMismatch};
 
 const ADAFRUIT: u16 = 0x239a;
 const BOOTLOADER: u16 = 0x00b3;
@@ -247,6 +247,37 @@ fn reported_loader(status: Result<Result<Status, VersionMismatch>>) -> Option<Lo
     }
 }
 
+const PRO_MICRO: &str = "promicro_nrf52840";
+
+/// Each bootloader comes on one board.
+fn loader_board(loader: Loader) -> &'static str {
+    match loader {
+        Loader::Adafruit => PRO_MICRO,
+        Loader::Nordic => "holyiot_nrf52840_usb",
+    }
+}
+
+/// The board the release names a firmware image for.
+pub fn name(board: &Board) -> Result<String> {
+    match board.kind.loader() {
+        Some(loader) => Ok(loader_board(loader).to_string()),
+        None => reported_name(device::open_unchecked(Some(&board.serial))?.board()),
+    }
+}
+
+/// Firmware from before the command ran only on the Pro Micro.
+fn reported_name(reply: Result<String>) -> Result<String> {
+    match reply {
+        Err(e)
+            if e.downcast_ref::<Refused>()
+                .is_some_and(|r| r.code == Ok(ErrorCode::UnknownCommand)) =>
+        {
+            Ok(PRO_MICRO.to_string())
+        }
+        reply => reply,
+    }
+}
+
 pub fn open_port(path: &str, baud: u32) -> Result<Box<dyn serialport::SerialPort>> {
     wait_for_access(path)?;
     serialport::new(path, baud)
@@ -258,7 +289,7 @@ pub fn open_port(path: &str, baud: u32) -> Result<Box<dyn serialport::SerialPort
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::tests::dongle_answering;
+    use crate::device::tests::{dongle_answering, dongle_refusing};
     use crate::protocol::tests::{edited, fixture, status_in_protocol};
 
     fn found(kind: Kind, serial: Option<&str>) -> Found {
@@ -285,6 +316,59 @@ mod tests {
         );
         assert_eq!(port_kind(0x239a, 0x0029, port()), None);
         assert_eq!(port_kind(0x2fe3, 0x4e44, port()), None);
+    }
+
+    fn refusing(code: ErrorCode) -> Result<String> {
+        reported_name(dongle_refusing(code).board())
+    }
+
+    #[test]
+    fn a_running_dongle_names_its_board_and_one_without_the_command_is_a_pro_micro() {
+        assert_eq!(
+            reported_name(dongle_answering(fixture("frozen/board.hex")).board()).unwrap(),
+            "holyiot_nrf52840_usb"
+        );
+        assert_eq!(
+            refusing(ErrorCode::UnknownCommand).unwrap(),
+            "promicro_nrf52840"
+        );
+        assert!(refusing(ErrorCode::Store).is_err());
+    }
+
+    #[test]
+    fn each_bootloaders_board_is_named_as_its_build_names_it() {
+        let default = include_str!("../../mise.toml")
+            .lines()
+            .find_map(|l| l.strip_prefix("BOARD = \""))
+            .unwrap();
+        assert_eq!(
+            default.split('/').next(),
+            Some(loader_board(Loader::Adafruit))
+        );
+        let stick = include_str!("../../boards/holyiot/holyiot_nrf52840_usb/board.yml");
+        let name = format!("\n  name: {}\n", loader_board(Loader::Nordic));
+        assert!(stick.contains(&name), "{stick}");
+    }
+
+    #[test]
+    fn a_board_without_its_firmware_running_is_named_by_its_bootloader() {
+        let named = |kind| {
+            name(&Board {
+                serial: "S".into(),
+                kind,
+            })
+            .unwrap()
+        };
+        let port = || "/dev/ttyACM0".to_string();
+        assert_eq!(
+            named(Kind::Bootloader(Loader::Nordic, port())),
+            "holyiot_nrf52840_usb"
+        );
+        assert_eq!(
+            named(Kind::Bootloader(Loader::Adafruit, port())),
+            "promicro_nrf52840"
+        );
+        assert_eq!(named(Kind::Factory(port())), "promicro_nrf52840");
     }
 
     #[test]

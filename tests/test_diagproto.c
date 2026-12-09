@@ -232,6 +232,17 @@ static void test_heard_devices_match_fixture(void)
 	CHECK_MEM(got, want, want_len);
 }
 
+static void test_board_matches_fixture(void)
+{
+	static const uint8_t name[] = "holyiot_nrf52840_usb";
+	uint8_t got[DIAG_PAYLOAD_MAX];
+	uint8_t want[DIAG_PAYLOAD_MAX];
+	size_t want_len = load_fixture("frozen/board.hex", want, sizeof(want));
+
+	CHECK_EQ(diag_encode_board(got, sizeof(got), name, sizeof(name) - 1), want_len);
+	CHECK_MEM(got, want, want_len);
+}
+
 static void test_devices_match_fixture(void)
 {
 	struct btlist list = {.count = 2};
@@ -290,6 +301,7 @@ int main(void)
 	RUN(test_a_paused_watch_past_its_hold_reports_none_left);
 	RUN(test_a_watch_without_a_threshold_counts_nothing);
 	RUN(test_a_full_watch_fits_the_payload_buffer);
+	RUN(test_board_matches_fixture);
 	RUN(test_devices_match_fixture);
 	RUN(test_heard_devices_match_fixture);
 	RUN(test_a_device_ready_in_no_slot_is_sent_with_none);

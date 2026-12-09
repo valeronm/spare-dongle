@@ -382,6 +382,11 @@ pub fn move_link<T: Transport>(dev: &mut Device<T>, s: &Status, channel: u8) -> 
     Ok(format::moved(from, channel))
 }
 
+pub fn board(serial: Option<&str>) -> Result<()> {
+    println!("{}", board::name(&board::pick(board::find()?, serial)?)?);
+    Ok(())
+}
+
 pub fn protocol(serial: Option<&str>, set: Option<Protocol>) -> Result<()> {
     let (mut dev, before) = device::open(serial)?;
     let Some(want) = set else {

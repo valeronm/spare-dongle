@@ -17,6 +17,8 @@
 #define USB_RETRY_MS 2
 #define SCAN_PERIOD_MS 250
 
+static const uint8_t board_name[] = CONFIG_BOARD;
+BUILD_ASSERT(sizeof(board_name) - 1 <= DIAG_BOARD_NAME_MAX);
 static const uint8_t core_firmware_version[3] = {FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR,
 						 FIRMWARE_VERSION_PATCH};
 
@@ -1103,6 +1105,12 @@ bool core_take_request(struct diag_request *out)
 			break;
 		case DIAG_COMMAND_PROTOCOL:
 			serve_protocol(out);
+			break;
+		case DIAG_COMMAND_BOARD:
+			diag_reply(out, payload,
+				   diag_encode_board(payload, DIAG_PAYLOAD_MAX, board_name,
+						     sizeof(board_name) - 1),
+				   DIAG_AFTER_NONE);
 			break;
 		case DIAG_COMMAND_REBOOT:
 			diag_reply(out, NULL, 0, DIAG_AFTER_REBOOT);

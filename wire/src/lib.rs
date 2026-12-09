@@ -7,6 +7,11 @@
 #![no_std]
 
 /// Bumped only when a layout that a release has shipped, or what a value in it means, changes.
+///
+/// What a tool needs to reach a board of any release never changes, and the fixtures in
+/// `tool/fixtures/frozen` hold it: the request, data part and error part headers, the numbers of
+/// `Status`, `Bootloader` and `Board`, the code of `UnknownCommand`, this version as a status's
+/// first byte, and `Board`'s format 1 reply.
 pub const VERSION: u8 = 8;
 pub const REPORT_LEN: usize = 64;
 pub const HEADER_LEN: usize = 4;
@@ -141,6 +146,8 @@ pub enum Command {
     PairWith,
     /// Erases every stored record once the reply is sent, then reboots.
     Reset,
+    /// The board the firmware was built for, in the reply `encode_board` writes.
+    Board,
 }
 
 codes!(Command {
@@ -161,6 +168,7 @@ codes!(Command {
     Heard,
     PairWith,
     Reset,
+    Board,
 });
 
 impl Command {
@@ -1273,6 +1281,12 @@ impl<'a> Reader<'a> {
         Ok(self.bytes::<1>()?[0])
     }
 
+    fn take(&mut self, n: usize) -> Result<&'a [u8], Short> {
+        let (head, rest) = self.rest.split_at_checked(n).ok_or(Short)?;
+        self.rest = rest;
+        Ok(head)
+    }
+
     fn i8(&mut self) -> Result<i8, Short> {
         Ok(self.u8()? as i8)
     }
@@ -1681,6 +1695,27 @@ pub fn encode_devices(out: &mut [u8], devices: &[Device]) -> usize {
         w.bytes(&d.name);
     }
     w.at
+}
+
+const BOARD_FORMAT: u8 = 1;
+/// The longest name the length byte holds.
+pub const BOARD_NAME_MAX: usize = u8::MAX as usize;
+
+/// A later format only appends fields, so any tool reads the name from any firmware.
+pub fn encode_board(out: &mut [u8], name: &[u8]) -> usize {
+    let mut w = Writer { buf: out, at: 0 };
+    w.u8(BOARD_FORMAT);
+    w.u8(name.len() as u8);
+    w.bytes(name);
+    w.at
+}
+
+/// The board name of a `Board` reply in any format.
+pub fn decode_board(payload: &[u8]) -> Result<&[u8], Short> {
+    let mut r = Reader::new(payload);
+    r.u8()?;
+    let len = r.u8()?;
+    r.take(len.into())
 }
 
 pub fn encode_heard(out: &mut [u8], heard: &[Heard]) -> usize {

@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 pub use diagwire::{
     ADDR_LEN, AskedParams, BUCKETS as NOISE_BUCKETS, BUSY_DBM, CHUNK, Command, Detail, DeviceKind,
     Divert, EVENT_ADDR_LEN, ErrorCode, Forgotten, Loader, Moved, NoiseChannel,
@@ -8,7 +8,7 @@ pub use diagwire::{
 use diagwire::{
     Charging, HEARD_BOLT, NAME_MAX, NO_BATTERY, NO_RSSI, NO_SLOT, NUPHY_FIXED_CHANNELS,
     PAIRING_BOLT, PAIRING_KNOWN, PAIRING_PASSKEY, PAIRING_SECURE, SLOTS, UNIFYING_CHANNELS,
-    VERSION, WatchChannel, Window,
+    VERSION, WatchChannel, Window, decode_board,
 };
 
 /// A status reply in a diagnostic protocol other than [`VERSION`].
@@ -155,6 +155,19 @@ impl Action {
             Action::Reset => Command::Reset,
         }
     }
+}
+
+/// The installer puts the name in a download's URL and file name.
+pub(crate) fn read_board(payload: &[u8]) -> Result<String> {
+    let name = decode_board(payload)?;
+    let zephyr = |&b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+    if name.is_empty() || !name.iter().all(zephyr) {
+        bail!(
+            "the dongle reports a board name Zephyr would not give: {}",
+            name.escape_ascii()
+        );
+    }
+    Ok(name.iter().map(|&b| char::from(b)).collect())
 }
 
 pub(crate) fn read_protocol(code: u8) -> Result<Protocol> {
@@ -903,6 +916,22 @@ pub fn decode_events(payload: &[u8]) -> Result<(u32, Vec<Event>)> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_board_name_holds_only_the_characters_zephyr_names_boards_with() {
+        let reply = |name: &[u8]| {
+            let mut out = [0; diagwire::PAYLOAD_MAX];
+            let n = diagwire::encode_board(&mut out, name);
+            out[..n].to_vec()
+        };
+        assert_eq!(
+            read_board(&reply(b"holyiot_nrf52840_usb")).unwrap(),
+            "holyiot_nrf52840_usb"
+        );
+        for name in [&b"../x"[..], b"Pro", b"a b", b"a\n", b"", b"\xff"] {
+            assert!(read_board(&reply(name)).is_err(), "{name:?}");
+        }
+    }
 
     fn fixture_text(name: &str) -> String {
         let path = format!("{}/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));

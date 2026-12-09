@@ -38,6 +38,8 @@
   encoding against them, so a frame change starts in a fixture.
 - A wire change bumps `VERSION` in `wire/src/lib.rs` once per release, and the version byte in
   `status.hex` holds it.
+- The fixtures in `tool/fixtures/frozen` are never edited: the installer and `flash` reach boards
+  of every release through what they hold, as `VERSION` lists.
 - C sets the tag of a `struct diag_detail`, a `struct report` or a `struct nuphy_msg` only to a
   generated `DIAG_DETAIL_*`, `REPORT_*` or `NUPHY_MSG_*` value: Rust reads any other tag as
   undefined behavior, and no check stands between them.

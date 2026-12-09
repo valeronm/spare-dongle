@@ -225,6 +225,18 @@ pub unsafe extern "C" fn diag_encode_devices(
 }
 
 /// # Safety
+/// `buf` is valid for writes of `cap` bytes and `name` for `len` reads.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn diag_encode_board(
+    buf: *mut u8,
+    cap: usize,
+    name: *const u8,
+    len: usize,
+) -> usize {
+    unsafe { diagwire::encode_board(out(buf, cap), items(name, len)) }
+}
+
+/// # Safety
 /// `buf` is valid for writes of `cap` bytes and `heard` for `n` reads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn diag_encode_heard(
