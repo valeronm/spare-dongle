@@ -87,6 +87,22 @@ static void test_a_short_info_block_gives_only_the_fwid(void)
 	CHECK_EQ(b.softdevice_version, 0);
 }
 
+static void test_the_nordic_serial_matches_the_sticks_bootloader(void)
+{
+	char serial[BOOTINFO_NORDIC_SERIAL_LEN] = {0};
+
+	bootinfo_nordic_serial(serial, 0xf0fcd32c, 0x1e29);
+	CHECK_MEM(serial, "DE29F0FCD32C", BOOTINFO_NORDIC_SERIAL_LEN);
+}
+
+static void test_the_nordic_serial_marks_a_static_address_and_pads(void)
+{
+	char serial[BOOTINFO_NORDIC_SERIAL_LEN] = {0};
+
+	bootinfo_nordic_serial(serial, 0x0000000a, 0xffff0000);
+	CHECK_MEM(serial, "C0000000000A", BOOTINFO_NORDIC_SERIAL_LEN);
+}
+
 int main(void)
 {
 	RUN(test_the_register_gives_the_bootloader_version);
@@ -95,5 +111,7 @@ int main(void)
 	RUN(test_the_info_block_gives_the_softdevice);
 	RUN(test_flash_without_the_magic_has_no_softdevice);
 	RUN(test_a_short_info_block_gives_only_the_fwid);
+	RUN(test_the_nordic_serial_matches_the_sticks_bootloader);
+	RUN(test_the_nordic_serial_marks_a_static_address_and_pads);
 	return TEST_EXIT();
 }

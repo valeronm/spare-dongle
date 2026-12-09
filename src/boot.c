@@ -2,6 +2,8 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/reboot.h>
+#include <zephyr/usb/usbd.h>
+#include <hal/nrf_ficr.h>
 #include <hal/nrf_nvmc.h>
 #include <hal/nrf_power.h>
 #include <hal/nrf_timer.h>
@@ -75,6 +77,22 @@ static int start_healthy_timer(void)
 
 SYS_INIT(start_healthy_timer, APPLICATION, 0);
 
+static char serial[BOOTINFO_NORDIC_SERIAL_LEN];
+
+static struct usbd_desc_node serial_descriptor = {
+	.str = {.utype = USBD_DUT_STRING_SERIAL_NUMBER, .ascii7 = true},
+	.ptr = serial,
+	.bLength = 2 + 2 * BOOTINFO_NORDIC_SERIAL_LEN,
+	.bDescriptorType = USB_DESC_STRING,
+};
+
+struct usbd_desc_node *boot_serial_descriptor(void)
+{
+	bootinfo_nordic_serial(serial, nrf_ficr_deviceaddr_get(NRF_FICR, 0),
+			       nrf_ficr_deviceaddr_get(NRF_FICR, 1));
+	return &serial_descriptor;
+}
+
 void boot_read(struct bootinfo *out, uint32_t reset_cause)
 {
 	/* Nordic's bootloader leaves no version behind, and no SoftDevice sits below the firmware. */
@@ -124,6 +142,14 @@ static int capture_bootloader_version(void)
 }
 
 SYS_INIT(capture_bootloader_version, PRE_KERNEL_1, 0);
+
+/* The Adafruit bootloader shows the same serial as Zephyr makes from the device ID. */
+USBD_DESC_SERIAL_NUMBER_DEFINE(serial_descriptor);
+
+struct usbd_desc_node *boot_serial_descriptor(void)
+{
+	return &serial_descriptor;
+}
 
 void boot_read(struct bootinfo *out, uint32_t reset_cause)
 {

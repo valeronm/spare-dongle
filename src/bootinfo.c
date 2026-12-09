@@ -13,6 +13,19 @@ static uint32_t le32(const uint8_t *p)
 	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+void bootinfo_nordic_serial(char out[BOOTINFO_NORDIC_SERIAL_LEN], uint32_t deviceaddr0,
+			    uint32_t deviceaddr1)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	/* A static random address has its two top bits set. */
+	uint64_t addr = (uint64_t)((deviceaddr1 & 0xffffu) | 0xc000u) << 32 | deviceaddr0;
+
+	for (int i = BOOTINFO_NORDIC_SERIAL_LEN - 1; i >= 0; i--) {
+		out[i] = hex[addr & 0xfu];
+		addr >>= 4;
+	}
+}
+
 void bootinfo_read(struct bootinfo *out, uint32_t reset_cause, uint32_t version_register,
 		   const uint8_t sd_info[BOOTINFO_SD_INFO_LEN])
 {
