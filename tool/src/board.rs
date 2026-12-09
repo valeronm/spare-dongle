@@ -346,8 +346,10 @@ mod tests {
             Some(loader_board(Loader::Adafruit))
         );
         let stick = include_str!("../../boards/holyiot/holyiot_nrf52840_usb/board.yml");
-        let name = format!("\n  name: {}\n", loader_board(Loader::Nordic));
-        assert!(stick.contains(&name), "{stick}");
+        assert_eq!(
+            stick.lines().find_map(|l| l.strip_prefix("  name: ")),
+            Some(loader_board(Loader::Nordic))
+        );
     }
 
     #[test]
