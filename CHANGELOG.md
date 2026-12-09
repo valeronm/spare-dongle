@@ -2,12 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- A release has firmware for the HOLYIOT nRF52840 USB dongle, which returns to its bootloader after
+  failing to start three times in a row.
 - Several Unifying keyboards can type at once, each holding its own keys, instead of the last one
   used taking over.
+- `spare-dongle flash` also writes firmware to a board with Nordic's USB DFU bootloader, and
+  refuses firmware built for a different bootloader than the board has.
+- `spare-dongle board` prints the name of the plugged-in board that its firmware image is named
+  after, whether it runs SpareDongle, its bootloader or its factory program.
+- `status` and the live view name the dongle's bootloader, Adafruit or Nordic USB DFU, beside its
+  version.
+
+### Changed
+
+- The diagnostic protocol is now 8, for six devices instead of four, so the 0.9.0 tool and earlier
+  can only `flash` new firmware.
+- The installer downloads the firmware for the plugged-in board, and none when no board is
+  plugged in.
 - In Unifying mode the events, `status` and `history` show each keyboard's own name, details and
   minutes, and `history` reads a keyboard while it sleeps.
-- A Unifying keyboard paired after the last one was forgotten shows the PC's Caps Lock state.
-- A paired Bluetooth device that wakes up connects without the few-second delay it sometimes had.
 - In Bluetooth mode keys and buttons held on one device stay held while another device of the same
   kind is used, so Shift held on one keyboard applies to the keys typed on another.
 - `status`, `devices` and the live view no longer show a connected Bluetooth device as standby, and
@@ -15,54 +30,68 @@
   connected ones as `connected`.
 - The events no longer list a switch from one Bluetooth device to another or the Unifying keyboard
   that became active.
-- `spare-dongle flash` also writes firmware to a board with Nordic's USB DFU bootloader, and
-  refuses firmware built for a different bootloader than the board has.
-- `status` and the live view name the dongle's bootloader, Adafruit or Nordic USB DFU, beside its
-  version.
-- A release has firmware for the HOLYIOT nRF52840 USB stick, which returns the stick to its
-  bootloader after failing to start three times in a row.
-- The installer downloads the firmware for the plugged-in board, and none when no board is
-  plugged in.
-- `spare-dongle board` prints the name of the plugged-in board that its firmware image is named
-  after, whether it runs SpareDongle, its bootloader or its factory program.
-- The diagnostic protocol is now 8, for six devices instead of four, so the 0.9.0 tool and earlier
-  can only `flash` new firmware.
+
+### Fixed
+
+- A Unifying keyboard paired after the last one was forgotten shows the PC's Caps Lock state.
+- A paired Bluetooth device that wakes up connects without the few-second delay it sometimes had.
 
 ## [0.9.0] - 2026-12-02
 
-- A noise map no longer pauses typing or releases held keys, and neither does a NuPhy keyboard
-  pairing.
-- `spare-dongle noise` and the live view's `n` take a noise map without asking first.
-- A NuPhy dongle with no keyboard waits on the pairing channel only, so a keyboard pairs without
-  waiting for the dongle to come back to that channel.
-- A Logitech mouse no longer scrolls at the wrong speed until it reconnects when the PC's wheel
-  setting changes while the mouse connects.
-- A patched Solaar shows a Bluetooth device online as soon as it connects, without waiting for the
-  dongle to finish reading the device.
+### Added
+
 - In Unifying mode the dongle passes HID++ between the PC and the keyboard typing, as in Bluetooth
   mode, so a program that speaks it can read and change the keyboard's settings, as Solaar does once
   patched to know the dongle.
-- In Unifying mode a few lost frames from a busy keyboard no longer show as a silence in the events.
 - Solaar, once patched to know the dongle, can unpair a device in Bluetooth and Unifying mode,
   which the dongle then forgets.
 - Solaar, once patched to know the dongle, can pair a device in Bluetooth mode and a keyboard in
   Unifying mode.
 - The live view shows each device's longest report latency per minute under its signal chart.
 
+### Changed
+
+- `spare-dongle noise` and the live view's `n` take a noise map without asking first.
+- A NuPhy dongle with no keyboard waits on the pairing channel only, so a keyboard pairs without
+  waiting for the dongle to come back to that channel.
+- A patched Solaar shows a Bluetooth device online as soon as it connects, without waiting for the
+  dongle to finish reading the device.
+
+### Fixed
+
+- A noise map no longer pauses typing or releases held keys, and neither does a NuPhy keyboard
+  pairing.
+- A Logitech mouse no longer scrolls at the wrong speed until it reconnects when the PC's wheel
+  setting changes while the mouse connects.
+- In Unifying mode a few lost frames from a busy keyboard no longer show as a silence in the events.
+
 ## [0.8.0] - 2026-11-30
 
-- The dongle no longer restarts a few seconds after a Bluetooth device pairs.
+### Added
+
+- The live view sets the terminal's title to SpareDongle, the protocol and the link's state.
+- In Bluetooth mode up to four stored devices stay connected at once and each one's input reaches
+  the PC, while keys and buttons stay held only for the keyboard and the mouse used last.
+- `status` shows each connected Bluetooth device's connection interval, latency, timeout and radio
+  PHY, and what the device asked for, and the live view shows the interval and PHY on its link row.
+- `history <n>` shows one device's packets, signal and longest latency in every minute, by its
+  number in `devices`, so a late report has a time to set against the events. In Bluetooth mode
+  `history` alone shows the counters and noise the devices share, where it listed every device on
+  one line.
+- In Bluetooth mode Solaar, once patched to know the dongle with a patch not yet published, lists up
+  to six paired Logitech devices, connected or not, and configures the connected ones, while pairing
+  and forgetting stay in the tool.
+- Any program running as the user can now change a connected Logitech device's settings through the
+  dongle, including what its keys send, as through a Logitech receiver, except a keyboard's screen
+  brightness keys, whose setting in Solaar has no effect.
+- The events record a Logitech mouse's wheel resolution set by another program, such as Solaar.
+
+### Changed
+
 - A new dongle, or one after `spare-dongle reset`, runs Bluetooth instead of NuPhy, as does one
   updated from a release before 0.7.0 without ever running `spare-dongle protocol`.
 - The live view marks a device's link with a symbol before its state, open pairing with `◉` and a
   keyboard's box with `⌨`.
-- The live view sets the terminal's title to SpareDongle, the protocol and the link's state.
-- The live view no longer shows when a device's last packet arrived, which `status` still shows,
-  so two devices' boxes fit side by side in a narrower terminal.
-- In Bluetooth mode a keyboard that reconnects on its own while the PC sleeps no longer wakes it;
-  a key press or mouse movement does.
-- In Bluetooth mode up to four stored devices stay connected at once and each one's input reaches
-  the PC, while keys and buttons stay held only for the keyboard and the mouse used last.
 - `status`, `devices` and the live view mark a connected device other than the keyboard or mouse
   used last as standby, the live view dimmed, and the events list each switch from one device to
   another.
@@ -71,41 +100,45 @@
   step them through the other keyboards and mice in place of `o`, each box's title giving its place
   among the devices of its kind.
 - The live view opens the channels with `c` instead of `m`, and clears with `x` instead of `c`.
-- A Bluetooth mouse keeps its full report rate beside a keyboard or mouse that asks for no
-  connection interval, such as the Air75 V2, where it moved in jerks.
 - A stored Bluetooth device reconnects within a few seconds of advertising, instead of up to a
   minute later.
-- `status` shows each connected Bluetooth device's connection interval, latency, timeout and radio
-  PHY, and what the device asked for, and the live view shows the interval and PHY on its link row.
-- `history <n>` shows one device's packets, signal and longest latency in every minute, by its
-  number in `devices`, so a late report has a time to set against the events. In Bluetooth mode
-  `history` alone shows the counters and noise the devices share, where it listed every device on
-  one line.
-- A Bluetooth mouse whose report flags disagree with its report types, such as the Mi Silent Mouse,
-  connects instead of dropping its link after every setup.
-- In Bluetooth mode Solaar, once patched to know the dongle with a patch not yet published, lists up
-  to six paired Logitech devices, connected or not, and configures the connected ones, while pairing
-  and forgetting stay in the tool.
 - Without that patch, Solaar shows the dongle, in every mode, as an unrecognized device, "Unknown
   device 4E44", with nothing to configure.
-- Any program running as the user can now change a connected Logitech device's settings through the
-  dongle, including what its keys send, as through a Logitech receiver, except a keyboard's screen
-  brightness keys, whose setting in Solaar has no effect.
-- The events record a Logitech mouse's wheel resolution set by another program, such as Solaar.
+- The diagnostic protocol is now 7, so the 0.7.0 tool and earlier can only `flash` new firmware.
+
+### Removed
+
+- The live view no longer shows when a device's last packet arrived, which `status` still shows,
+  so two devices' boxes fit side by side in a narrower terminal.
+
+### Fixed
+
+- The dongle no longer restarts a few seconds after a Bluetooth device pairs.
+- In Bluetooth mode a keyboard that reconnects on its own while the PC sleeps no longer wakes it;
+  a key press or mouse movement does.
+- A Bluetooth mouse keeps its full report rate beside a keyboard or mouse that asks for no
+  connection interval, such as the Air75 V2, where it moved in jerks.
+- A Bluetooth mouse whose report flags disagree with its report types, such as the Mi Silent Mouse,
+  connects instead of dropping its link after every setup.
 - A Bluetooth device paired again under a new address replaces its earlier pairing, which the
   dongle forgets instead of listing the device twice.
 - The events name the right kind of device it forgot, where a keyboard no longer connected could
   read as a mouse.
-- The diagnostic protocol is now 7, so the 0.7.0 tool and earlier can only `flash` new firmware.
 
 ## [0.7.0] - 2026-11-26
 
-- Bluetooth keyboards and mice send their input more often, a mouse as often as it does on a Logi
-  Bolt receiver.
+### Added
+
 - A Logi Bolt mouse pairs with a passkey, entered as left and right clicks that the tool shows, as on
   a Logi Bolt receiver, and `devices`, `status` and the live view mark it Bolt after its name.
 - While a Logi Bolt mouse enters its passkey, `pair` counts the clicks made and the live view
   highlights the next click.
+- `spare-dongle reset` erases every device, bond and setting the dongle stores and reboots it as new.
+
+### Changed
+
+- Bluetooth keyboards and mice send their input more often, a mouse as often as it does on a Logi
+  Bolt receiver.
 - In Bluetooth mode `spare-dongle pair` and the live view's `a` list the devices heard in pairing
   mode and pair only the one picked by its number, and pairing stays open for 60 seconds or until
   that device refuses.
@@ -114,8 +147,6 @@
   seconds even on a dongle with nothing paired.
 - In NuPhy and Unifying mode a failed pairing closes pairing, as in Bluetooth mode, instead of
   leaving it open for the rest of its 30 seconds.
-- `spare-dongle pair --no-passkey` and the live view's choice between a passkey and none are gone:
-  every device is offered a passkey, and a keyboard that cannot take one pairs without it.
 - `status` and the live view name the link's state with the same words in every mode: "not
   connected" for a paired device not heard, where NuPhy said "searching", Unifying "silent" and
   Bluetooth "nothing connected", and "not paired", with no channel, for a dongle with nothing
@@ -130,67 +161,80 @@
   where Bluetooth mode said "Bluetooth failed to start".
 - The live view shows no signal for a device not connected, and `status` and the live view show
   none for a dongle with nothing paired, where `status` also leaves out the device's counters.
+- The diagnostic protocol is now 6, so the 0.6.1 tool can only `flash` new firmware.
+
+### Removed
+
+- `spare-dongle pair --no-passkey` and the live view's choice between a passkey and none are gone:
+  every device is offered a passkey, and a keyboard that cannot take one pairs without it.
+
+### Fixed
+
 - A device's packets, gaps, link losses and latency start over from zero when it pairs, instead of
   carrying on from the device paired before it.
 - The live view ignores pasted text, which it used to take as key presses.
 - A button already held when a Bluetooth mouse connects, such as both buttons closing a Logi Bolt
   passkey, does nothing until it is released.
 - Bluetooth input no longer pauses while the dongle saves its device list or forgets a device.
-- `spare-dongle reset` erases every device, bond and setting the dongle stores and reboots it as new.
-- The diagnostic protocol is now 6, so the 0.6.1 tool can only `flash` new firmware.
 
 ## [0.6.1] - 2026-11-26
+
+### Added
 
 - The tool runs on Windows, and each release has a Windows build.
 
 ## [0.6.0] - 2026-11-25
 
+### Added
+
 - In Bluetooth mode the dongle disconnects its devices when the PC sleeps, so they sleep too, and a
   device that reconnects wakes the PC.
-- In NuPhy mode the dongle repeats its notice that the PC suspended, so the keyboard still sleeps
-  with the PC when one notice is lost.
 - In Unifying mode the dongle stores up to six keyboards instead of one, and pairing another no
   longer replaces the stored one.
 - In Unifying mode a stored keyboard takes over when a key is pressed on it.
+- In Unifying mode `pair` is refused while six keyboards are stored.
+- In Unifying mode `devices`, `forget` and the events show each keyboard's address.
+- In NuPhy and Unifying mode `status` and the live view show the keyboard's security: no
+  protection, or weak at any time.
+
+### Changed
+
 - In Unifying mode `forget` removes one keyboard and leaves the others, and the forgotten keyboard
   sees its link drop.
-- In Unifying mode `pair` is refused while six keyboards are stored.
 - In Unifying mode a stored keyboard keeps typing normally while pairing is open, and `move` works
   then too.
-- In Unifying mode `devices`, `forget` and the events show each keyboard's address.
 - A Unifying keyboard paired with an earlier version has to be paired again.
 - The event for a link's first connection no longer gives the time since boot.
-- `protocol` no longer reports that the dongle did not come back when it switches a dongle that
-  has just started.
-- In Bluetooth mode the LED blinks fast while pairing is open even with a device connected, as in
-  the other modes.
-- In Bluetooth mode the LED shows a radio that failed to start even while the PC sleeps, as in the
-  other modes.
 - In Unifying mode the LED is solid only while a keyboard is heard, and shows the short flash for
   a stored keyboard that is asleep, out of range or paired elsewhere.
 - In Unifying mode the LED keeps blinking fast until a pairing in progress ends, even after the
   30 seconds pairing stays open.
-- In NuPhy mode a keyboard paired onto channel 50 stays paired when the dongle restarts.
 - In NuPhy mode pairing may give the keyboard channels 26, 50 and 80.
 - In NuPhy mode `channels` accepts 50 and 80.
 - The live view asks its questions, shows how to pair and the passkey while pairing is open, and
   shows a failure or a lost dongle, in a box over the view instead of on the bottom line.
 - The live view highlights each key in its footer and its boxes, and shows the protocol in the
   dongle box's title in its own color: NuPhy teal, Unifying orange, Bluetooth blue.
-- In NuPhy and Unifying mode `status` and the live view show the keyboard's security: no
-  protection, or weak at any time.
 - The live view shows the firmware version in the dongle box's title, and the `i` key opens a box
   with the bootloader and SoftDevice versions, the last reset cause and the tool's version, in
   place of the firmware row.
 
+### Fixed
+
+- In NuPhy mode the dongle repeats its notice that the PC suspended, so the keyboard still sleeps
+  with the PC when one notice is lost.
+- `protocol` no longer reports that the dongle did not come back when it switches a dongle that
+  has just started.
+- In Bluetooth mode the LED blinks fast while pairing is open even with a device connected, as in
+  the other modes.
+- In Bluetooth mode the LED shows a radio that failed to start even while the PC sleeps, as in the
+  other modes.
+- In NuPhy mode a keyboard paired onto channel 50 stays paired when the dongle restarts.
+
 ## [0.5.0] - 2026-11-21
 
-- In Bluetooth mode the `noise` command no longer lets go of held keys.
-- In Unifying mode a media key let go during a noise survey no longer comes back as held after a
-  brightness key.
-- In NuPhy mode the PC receives every held key in the keyboard's Windows mode, not only six.
-- In Bluetooth mode the PC receives every held key, where a seventh key used to make it drop them
-  all.
+### Added
+
 - In NuPhy mode the mouse reports a keyboard sends reach the PC.
 - In Unifying and Bluetooth mode a Logitech keyboard's screen brightness keys, such as the MX
   Keys's F1 and F2, work without Logitech's software.
@@ -198,52 +242,72 @@
   mouse's wheel resolution, or what stopped it.
 - In Bluetooth mode a Logitech mouse's wheel scrolls in high resolution where the PC turns it on,
   as Linux and Windows do, and in notches elsewhere.
-- In Bluetooth mode the history and the live view's chart show the radio noise again.
+- The events record each time a keyboard waits for the passkey.
+- In NuPhy mode the dongle remembers the paired keyboard's ID and name across restarts for
+  `status` and `devices`.
+- `spare-dongle forget` and the live view's `d` also list and remove the NuPhy or Unifying
+  keyboard, and the events record it.
+- The tool shows a device's battery level and whether it is charging, as far as the device
+  reports them, in `status` and in the title of the live view's device box.
+- The installer offers to install the udev rule with sudo, and to flash the release's firmware onto
+  a plugged-in dongle or board.
+
+### Changed
+
+- In NuPhy mode the PC receives every held key in the keyboard's Windows mode, not only six.
 - In Bluetooth mode the tool shows the passkey once the keyboard has connected and waits for it,
   naming the keyboard where it advertises a name, and `pair` waits until pairing closes and says
   whether the keyboard paired.
 - In Bluetooth mode a failed passkey pairing closes pairing, and opening it again gives a new
   passkey.
-- The events record each time a keyboard waits for the passkey.
 - In the live view, the protocol to switch to is chosen with `n` for NuPhy, `u` for Unifying and
   `b` for Bluetooth, and Bluetooth pairing with `p` for a passkey and `n` for none, instead of `1`
   and `2`.
 - In NuPhy mode `devices` names the keyboard as `status` does, without "Dongle" at the end.
-- In NuPhy mode the dongle remembers the paired keyboard's ID and name across restarts for
-  `status` and `devices`.
 - In NuPhy mode a dongle with no keyboard paired ignores keyboards until one pairs, so a keyboard
   paired before this update has to pair again once with Fn+4.
-- `spare-dongle forget` and the live view's `d` also list and remove the NuPhy or Unifying
-  keyboard, and the events record it.
 - The tool shows a legacy Bluetooth pairing in red even when a passkey was typed.
-- The tool shows a device's battery level and whether it is charging, as far as the device
-  reports them, in `status` and in the title of the live view's device box.
 - A connected device's latency reads "no report yet" until its first report reaches the PC.
-- The dongle no longer counts channel changes, so the live view's chart, `status`, `history` and the
-  console's counters line show none; each channel move is in the events.
-- The installer offers to install the udev rule with sudo, and to flash the release's firmware onto
-  a plugged-in dongle or board.
 - On Linux, `flash` reports a missing udev rule before it asks to flash, not after.
 - The diagnostic protocol is now 5, so the 0.4.0 tool can only `flash` new firmware.
 
+### Removed
+
+- The dongle no longer counts channel changes, so the live view's chart, `status`, `history` and the
+  console's counters line show none; each channel move is in the events.
+
+### Fixed
+
+- In Bluetooth mode the `noise` command no longer lets go of held keys.
+- In Unifying mode a media key let go during a noise survey no longer comes back as held after a
+  brightness key.
+- In Bluetooth mode the PC receives every held key, where a seventh key used to make it drop them
+  all.
+- In Bluetooth mode the history and the live view's chart show the radio noise again.
+
 ## [0.4.0] - 2026-11-19
+
+### Added
 
 - In Bluetooth mode the dongle connects a mouse beside the keyboard, or either alone, and stores up
   to eight devices.
 - A mouse pairs in any pairing window without a passkey, and a device that pairs replaces the
   connected one of its kind.
+- Events name the device they are about, and record each Bluetooth device the dongle forgets.
+- The tool shows the bootloader's and the SoftDevice's versions.
+
+### Changed
+
 - The tool shows each device separately, with its own signal, latency and pairing security; the
   live view puts the device boxes side by side below the dongle's own, or steps through them with
   `o` in a narrow terminal.
 - In Bluetooth mode the live view leaves out the channel noise and busy readings, since Bluetooth
   hops across every channel, and its dropped count counts Bluetooth events lost to a full queue.
 - A link loss or disconnect gives the time since the last key to the second, up to 18 h.
-- Events name the device they are about, and record each Bluetooth device the dongle forgets.
 - The LED shows connected while a keyboard or a mouse is connected.
 - `spare-dongle keyboards` is now `spare-dongle devices`, and the live view's `k` is now `d`.
 - Bluetooth keyboards' reports reach the PC sooner.
 - A Bluetooth keyboard may need a key press to reconnect after the dongle restarts.
-- The tool shows the bootloader's and the SoftDevice's versions.
 - On Linux, a dongle the tool cannot access gets an error naming the udev rule and the commands
   that install it.
 - The installer's udev commands apply the rule to a board already plugged in, with no replug.
@@ -251,7 +315,8 @@
 
 ## [0.3.0] - 2026-11-18
 
-- The project is renamed SpareDongle, and its tool `spare-dongle`.
+### Added
+
 - A third protocol, Bluetooth LE, stores up to four keyboards and connects one at a time.
 - In Bluetooth mode `spare-dongle pair` prints a passkey to type on the keyboard.
 - `spare-dongle pair --no-passkey` pairs a keyboard without a passkey step, such as the Air75 V2.
@@ -260,15 +325,22 @@
 - The history records Bluetooth connects, disconnects, pairings and refused pairings.
 - In Bluetooth mode the live view's `k` lists and forgets keyboards.
 - The status and live view show a Bluetooth keyboard's name, signal and last packet.
-- Before the first packet the status shows no signal level instead of 0 dBm.
+
+### Changed
+
+- The project is renamed SpareDongle, and its tool `spare-dongle`.
 - The diagnostic protocol is now 3, so the 0.2.0 tool can only `flash` new firmware.
+
+### Fixed
+
+- Before the first packet the status shows no signal level instead of 0 dBm.
 
 ## [0.2.0] - 2026-11-16
 
+### Added
+
 - One firmware runs either the NuPhy Air75 V2 or a Logitech Unifying keyboard such as the MX Keys.
 - `open-dongle protocol` switches between the two and keeps each one's pairing.
-- A keyboard pairs only while pairing is open, after `open-dongle pair` or plugging the dongle in.
-- A NuPhy dongle without a link no longer accepts pairing at any time.
 - The history, events and noise map work in Unifying mode too.
 - In Unifying mode a silence is logged but not counted as a link loss, since an idle MX Keys sleeps.
 - In Unifying mode the live view and `open-dongle history` leave out losses and gaps.
@@ -281,11 +353,8 @@
 - `open-dongle move`, or `[` and `]` in the live view, moves the link by hand for testing.
 - A NuPhy dongle does not move while the PC is suspended.
 - A channel move waits until no key is held, so no key release is lost on the old channel.
-- A paired NuPhy dongle that loses its keyboard stays on its channel instead of checking pairing
-  channel 2.
 - Silence events record the minutes since the last key and whether the keyboard woke.
 - In the live view, `p` switches the protocol after asking and `a` opens pairing for 30 s.
-- The live view's status box gives the link, the keyboard's channels and the dongle a row each.
 - The history panel charts channel changes per minute.
 - `open-dongle status` and the live view name the paired keyboard in both modes.
 - An install script installs the latest release.
@@ -293,8 +362,16 @@
 - The tool names the errors the dongle reports.
 - The history and events record the noise on the link's channel, read between keyboard packets.
 - The live view charts that noise beside the signal.
-- The live view's signal chart is labeled in dBm and wall-clock time and fits a 24-row terminal.
 - The live view shows why it lost the dongle or why a reply failed.
+
+### Changed
+
+- A keyboard pairs only while pairing is open, after `open-dongle pair` or plugging the dongle in.
+- A NuPhy dongle without a link no longer accepts pairing at any time.
+- A paired NuPhy dongle that loses its keyboard stays on its channel instead of checking pairing
+  channel 2.
+- The live view's status box gives the link, the keyboard's channels and the dongle a row each.
+- The live view's signal chart is labeled in dBm and wall-clock time and fits a 24-row terminal.
 - The live view's noise map fits in 80 columns.
 - The diagnostic protocol is now 2, so the 0.1.0 tool can only `flash` new firmware.
 
@@ -302,9 +379,23 @@
 
 First release.
 
+### Added
+
 - The dongle receives the NuPhy Air75 V2's keyboard, media and system keys in 2.4G mode.
 - It runs on a Pro Micro nRF52840 and queues reports while USB is busy.
 - Pairing measures the radio noise and gives the keyboard the three quietest channels.
 - `open-dongle` shows a live view, status, a day of per-minute history, events and a noise map.
 - `open-dongle flash` writes firmware to a running dongle, a board in its bootloader, or a new
   board.
+
+[Unreleased]: https://github.com/valeronm/spare-dongle/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/valeronm/spare-dongle/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/valeronm/spare-dongle/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/valeronm/spare-dongle/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/valeronm/spare-dongle/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/valeronm/spare-dongle/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/valeronm/spare-dongle/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/valeronm/spare-dongle/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/valeronm/spare-dongle/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/valeronm/spare-dongle/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/valeronm/spare-dongle/releases/tag/v0.1.0

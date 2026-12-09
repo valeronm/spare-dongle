@@ -73,3 +73,9 @@
   bump names the tool versions it leaves behind.
 - Unreleased describes the state the next release ships: an entry a later change reverses or
   extends is rewritten, not followed by a second one.
+- A release's entries go under the headings of Keep a Changelog that have any, in its order:
+  Added, Changed, Deprecated, Removed, Fixed, Security.
+- Under each heading a change that breaks compatibility comes first, then the rest by how many
+  users notice it.
+- Each version heading has a link at the end of the file: a release to its diff from the release
+  before, Unreleased to its diff from the last release.
