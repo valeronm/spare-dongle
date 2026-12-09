@@ -1,10 +1,10 @@
 # SpareDongle
 
 An open USB receiver for wireless keyboards and mice, for when the original receiver is lost or not
-good enough, running on a [Pro Micro nRF52840](#hardware). It supports NuPhy 2.4G on NuPhy's QMK
-keyboards, Logitech Unifying keyboards and Bluetooth LE keyboards and mice, one at a time;
-[Protocols](#protocols) lists what each supports and how it compares. The keyboard keeps its own
-firmware.
+good enough, running on a [Pro Micro nRF52840 or a HOLYIOT nRF52840 USB dongle](#hardware). It
+supports NuPhy 2.4G on NuPhy's QMK keyboards, Logitech Unifying keyboards and Bluetooth LE keyboards
+and mice, one at a time; [Protocols](#protocols) lists what each supports and how it compares.
+The keyboard keeps its own firmware.
 
 Compared with NuPhy's own dongle it drops no valid keyboard report, and in NuPhy and Unifying
 mode it moves the link away from Wi-Fi noise. In Bluetooth mode it holds a keyboard and a mouse
@@ -42,26 +42,28 @@ keeps its own pairing, so switching back needs no new pairing.
 
 ## Hardware
 
-- A Pro Micro nRF52840, often sold as a nice!nano clone.
-- A USB-C cable to the PC.
-- Optionally, the [printed case](enclosure/README.md).
+- A [Pro Micro nRF52840](https://aliexpress.com/item/1005007010555229.html), about €5, often sold
+  as a nice!nano clone, with a USB-C cable to the PC and optionally the
+  [printed case](enclosure/README.md).
+- Or a [HOLYIOT nRF52840 USB dongle](https://aliexpress.com/item/1005004764864987.html), about
+  €11, which plugs straight into a USB-A port and is about the size of NuPhy's own dongle.
 
-No soldering is needed. The board needs the Adafruit UF2 bootloader on SoftDevice S140 6.x. New
-boards ship with it under a factory program, which [`spare-dongle flash`](#flashing-the-firmware)
-replaces.
+No soldering is needed. The Pro Micro ships with the Adafruit UF2 bootloader on SoftDevice S140 6.x,
+under a factory program that [`spare-dongle flash`](#flashing-the-firmware) replaces. A nice!nano
+or another clone with the same bootloader should work with the Pro Micro's image.
 
-Only the Pro Micro has been tested with the release images. A nice!nano or another clone with the
-same bootloader should work. The HOLYIOT nRF52840 USB stick runs firmware
-[built from source](#building-from-source) for its board, `holyiot_nrf52840_usb`. It carries
-Nordic's USB DFU bootloader from the nRF5 SDK, which `spare-dongle flash` and the udev rule
-recognize, and has no button to reach it, so the firmware returns to it after failing to start three
-times in a row. Other nRF52840 boards need their own Zephyr board target.
+The HOLYIOT dongle carries Nordic's USB DFU bootloader from the nRF5 SDK, which `spare-dongle flash`
+and the udev rule recognize, and has no button to reach it, so the firmware returns to it after
+failing to start three times in a row.
+
+Other nRF52840 boards need their own Zephyr board target.
 
 The dongle is a standard USB keyboard and mouse, so it needs no driver; it has been used on Linux,
 macOS and Windows.
 
 <p align="center">
   <img src="docs/images/dongle.jpg" width="400" alt="The Pro Micro nRF52840 in the printed case, with the lid beside it">
+  <img src="docs/images/holyiot-dongle.jpg" width="400" alt="The HOLYIOT nRF52840 USB dongle">
 </p>
 
 ## Installing the tool
@@ -95,21 +97,24 @@ sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty
 ## Flashing the firmware
 
 Running the [installer](#installing-the-tool) again installs the latest tool and offers to flash its
-firmware. Or download the `.uf2` from the
+firmware. Or download the board's `.uf2` from the
 [latest release](https://github.com/valeronm/spare-dongle/releases/latest) and run:
 
 ```
-spare-dongle flash spare-dongle-<version>-promicro_nrf52840.uf2
+spare-dongle flash spare-dongle-<version>-<board>.uf2
 ```
 
+`<board>` is `promicro_nrf52840` or `holyiot_nrf52840_usb`; `spare-dongle board` prints it for the
+plugged-in board.
+
 `spare-dongle flash` writes firmware to a running dongle, to a board in its bootloader, or to a new
-board still running its factory program, restarting it into the bootloader as needed. A board
+board still running its factory program, restarting it into the bootloader as needed. A Pro Micro
 `spare-dongle flash` does not find enters its bootloader when RST is shorted to GND twice quickly.
 Changes between releases are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Firmware updates
 
-The board's UF2 bootloader accepts any image, and a diagnostic command restarts the dongle into it
+The board's bootloader accepts any image, and a diagnostic command restarts the dongle into it
 over USB. Any program that can open the dongle's diagnostic interface, or anyone who plugs the
 dongle into their own computer, can replace its firmware, including with one that reads the stored
 Unifying link key or Bluetooth bond keys.
@@ -186,7 +191,7 @@ cargo install --locked --path tool
 
 `mise run build` first applies the fixes in `patches` to the SDK, those not already in it, and stops
 when one no longer applies. `mise run flash` flashes the image it wrote. Both take
-`--board holyiot_nrf52840_usb` for the HOLYIOT stick.
+`--board holyiot_nrf52840_usb` for the HOLYIOT dongle.
 
 ## Development
 

@@ -139,7 +139,7 @@ Event lines name a stored device and give a forgotten one's address.
 
 - `flash <file.uf2>` writes firmware to a running dongle, a board in its bootloader, or a new board
   still running its factory program.
-- `bootloader` restarts the dongle into its UF2 bootloader, and `reboot` restarts its firmware.
+- `bootloader` restarts the dongle into its bootloader, and `reboot` restarts its firmware.
 - `clear` zeroes the counters, history and events.
 - `reset` erases every device, Bluetooth bond and setting the dongle stores, its protocol included,
   and reboots it as a new dongle.
