@@ -1,0 +1,7 @@
+CONFIG_ARM_MPU=y
+CONFIG_HW_STACK_PROTECTION=y
+CONFIG_GPIO=y
+CONFIG_BUILD_OUTPUT_UF2=y
+CONFIG_USE_DT_CODE_PARTITION=y
+# Whether the 32 kHz crystal is fitted is unknown, and the RC oscillator needs nothing on the board.
+CONFIG_CLOCK_CONTROL_NRF_K32SRC_RC=y

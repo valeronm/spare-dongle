@@ -1,0 +1,85 @@
+/dts-v1/;
+#include <nordic/nrf52840_qiaa.dtsi>
+
+/ {
+	model = "HOLYIOT nRF52840 USB";
+	compatible = "holyiot,nrf52840-usb";
+
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &code_partition;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led0: led_0 {
+			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+			label = "LED";
+		};
+	};
+
+	aliases {
+		led0 = &led0;
+		watchdog0 = &wdt0;
+	};
+
+	/* Kept through a watchdog reset and the bootloader's start of the firmware, which uses
+	 * RAM below 0x20005a00. */
+	boot_count: memory@2003ff00 {
+		compatible = "zephyr,memory-region";
+		reg = <0x2003ff00 0x100>;
+		zephyr,memory-region = "BOOT_COUNT";
+	};
+};
+
+&sram0 {
+	reg = <0x20000000 0x3ff00>;
+};
+
+&uicr {
+	nfct-pins-as-gpios;
+	gpio-as-nreset;
+};
+
+&gpiote {
+	status = "okay";
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&gpio1 {
+	status = "okay";
+};
+
+zephyr_udc0: &usbd {
+	status = "okay";
+};
+
+#include <../boards/common/usb/cdc_acm_serial.dtsi>
+
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* The MBR sits below. */
+		code_partition: partition@1000 {
+			label = "code";
+			reg = <0x00001000 0x000d7000>;
+		};
+
+		/* The bootloader keeps 0xdd000-0xe0000 through an upload, and the pages below it
+		 * survive because it writes an application in place. */
+		storage_partition: partition@d8000 {
+			label = "storage";
+			reg = <0x000d8000 0x00008000>;
+		};
+
+		/* The bootloader at 0xe0000, then its settings and the MBR's in the last two pages. */
+	};
+};

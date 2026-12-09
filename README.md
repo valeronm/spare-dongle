@@ -50,9 +50,12 @@ No soldering is needed. The board needs the Adafruit UF2 bootloader on SoftDevic
 boards ship with it under a factory program, which [`spare-dongle flash`](#flashing-the-firmware)
 replaces.
 
-Only the Pro Micro has been tested. A nice!nano or another clone with the same bootloader should
-work. Other nRF52840 boards need their own Zephyr board target. Besides this bootloader,
-`spare-dongle flash` and the udev rule recognize Nordic's USB DFU bootloader from the nRF5 SDK.
+Only the Pro Micro has been tested with the release images. A nice!nano or another clone with the
+same bootloader should work. The HOLYIOT nRF52840 USB stick runs firmware
+[built from source](#building-from-source) for its board, `holyiot_nrf52840_usb`. It carries
+Nordic's USB DFU bootloader from the nRF5 SDK, which `spare-dongle flash` and the udev rule
+recognize, and has no button to reach it, so the firmware returns to it after failing to start three
+times in a row. Other nRF52840 boards need their own Zephyr board target.
 
 The dongle is a standard USB keyboard and mouse, so it needs no driver; it has been used on Linux,
 macOS and Windows.
@@ -182,7 +185,8 @@ cargo install --locked --path tool
 ```
 
 `mise run build` first applies the fixes in `patches` to the SDK, those not already in it, and stops
-when one no longer applies. `mise run flash` flashes the image it wrote.
+when one no longer applies. `mise run flash` flashes the image it wrote. Both take
+`--board holyiot_nrf52840_usb` for the HOLYIOT stick.
 
 ## Development
 

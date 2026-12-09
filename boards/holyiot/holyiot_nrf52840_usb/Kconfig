@@ -1,0 +1,10 @@
+if BOARD_HOLYIOT_NRF52840_USB
+
+config BOARD_HAS_NRF5_BOOTLOADER
+	bool
+	default y
+	help
+	  The board ships with Nordic's nRF5 SDK USB DFU bootloader, which starts the application
+	  after the MBR.
+
+endif # BOARD_HOLYIOT_NRF52840_USB

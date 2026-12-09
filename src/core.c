@@ -4,6 +4,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 #include "blink.h"
+#include "boot.h"
 #include "clock.h"
 #include "core.h"
 #include "diag.h"
@@ -15,8 +16,6 @@
 
 #define USB_RETRY_MS 2
 #define SCAN_PERIOD_MS 250
-
-#define WATCHDOG_TIMEOUT_MS 3000
 
 static const uint8_t core_firmware_version[3] = {FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR,
 						 FIRMWARE_VERSION_PATCH};

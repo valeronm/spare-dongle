@@ -31,7 +31,16 @@ west sdk install -t arm-zephyr-eabi -b "$NCS_ROOT"
 
 [tasks.build]
 description = "Build the firmware"
-run = 'tools/build-firmware.sh "$NCS_DIR" "$FIRMWARE_BUILD"'
+usage = 'flag "--board <board>" help="Zephyr board to build for in place of BOARD, into build/<board>"'
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -n "${usage_board:-}" ]; then
+	BOARD=$usage_board tools/build-firmware.sh "$NCS_DIR" "build/$usage_board"
+else
+	tools/build-firmware.sh "$NCS_DIR" "$FIRMWARE_BUILD"
+fi
+'''
 
 [tasks.test]
 description = "Run the firmware modules' tests on the host and the tool's tests"
@@ -55,10 +64,14 @@ run = [
 
 [tasks.flash]
 description = "Flash the built firmware without asking for confirmation"
-usage = 'arg "[serial]" help="USB serial of the board, when several are connected"'
+usage = '''
+arg "[serial]" help="USB serial of the board, when several are connected"
+flag "--board <board>" help="Flash the image build --board wrote for this board"
+'''
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+build=${usage_board:+build/$usage_board}
 cargo run --manifest-path tool/Cargo.toml -- ${usage_serial:+--serial "$usage_serial"} flash --yes \
-	"$FIRMWARE_BUILD/zephyr/zephyr.uf2"
+	"${build:-$FIRMWARE_BUILD}/zephyr/zephyr.uf2"
 '''

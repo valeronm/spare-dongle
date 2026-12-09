@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20.0)
 
+list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(spare_dongle)
 
@@ -19,7 +20,7 @@ target_sources(app PRIVATE
   src/link.c src/store.c src/diag.c src/history.c src/pairwin.c src/chanwatch.c
   src/ble.c src/bluetooth_main.c src/hidchan.c src/hidpp.c
   src/btpolicy.c src/btpair.c src/hostpair.c src/btlist.c src/btseen.c src/bootinfo.c src/blink.c
-  src/receiver.c src/rcvtable.c src/radiogap.c src/survey.c)
+  src/receiver.c src/rcvtable.c src/radiogap.c src/survey.c src/boot.c src/bootcount.c)
 
 include(ffi/diagwire.cmake)
 # CONFIG_FPU is off, so the firmware uses the soft-float ABI.

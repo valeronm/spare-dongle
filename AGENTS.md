@@ -7,15 +7,15 @@
   `src/hidmap.*`, `src/hidkeys.*`, `src/hidpp.*`, `src/hidpp_transport.h`, `src/hidchan.*`,
   `src/btpolicy.*`, `src/btpair.*`, `src/hostpair.*`, `src/receiver.*`, `src/btlist.*`,
   `src/rcvtable.*`, `src/btseen.*`, `src/bootinfo.*`, `src/blink.*`, `src/radiogap.*`,
-  `src/survey.*`, `src/chanmove.h` and `src/device.h` include only the C standard library, each
-  other and the header `ffi` generates.
+  `src/survey.*`, `src/bootcount.*`, `src/chanmove.h` and `src/device.h` include only the C
+  standard library, each other and the header `ffi` generates.
   Their tests build them with the host compiler, where no Zephyr, nrfx or ESB header exists.
 - The `hidmap`, `hidkeys` and `nuphy` crates read the report map, the input reports and the radio
   frames of any device in range, and a panic restarts the board, so they answer every input with a
   result; their Clippy lints refuse slice indexing and unchecked arithmetic.
 - Radio, USB, flash and the clock reach those modules only through `src/core.c`,
-  `src/nuphy_main.c`, `src/unifying_main.c`, `src/bluetooth_main.c`, `src/main.c`, `src/diag.c`
-  and `src/store.c`.
+  `src/nuphy_main.c`, `src/unifying_main.c`, `src/bluetooth_main.c`, `src/main.c`, `src/diag.c`,
+  `src/boot.c` and `src/store.c`.
 - `src/radio.c` is the only file that uses the ESB library, and `src/radio.h` must not change if
   it is replaced by a receiver that checks the NuPhy checksum before acknowledging.
 - `src/ble.c` is the only file that uses the Bluetooth stack, and one radio stack starts per boot:

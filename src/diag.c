@@ -1,5 +1,5 @@
 #include <zephyr/kernel.h>
-#include <zephyr/sys/reboot.h>
+#include "boot.h"
 #include "diag.h"
 #include "store.h"
 #include "usb.h"
@@ -69,11 +69,11 @@ static void diag_thread(void *a, void *b, void *c)
 		switch (p.after) {
 		case DIAG_AFTER_REBOOT:
 			store_flush();
-			sys_reboot(SYS_REBOOT_COLD);
+			boot_restart();
 			break;
 		case DIAG_AFTER_RESET:
 			store_erase();
-			sys_reboot(SYS_REBOOT_COLD);
+			boot_restart();
 			break;
 		case DIAG_AFTER_BOOTLOADER:
 			usb_reboot_to_bootloader();

@@ -1,0 +1,113 @@
+#include <zephyr/init.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/reboot.h>
+#include <hal/nrf_nvmc.h>
+#include <hal/nrf_power.h>
+#include <hal/nrf_wdt.h>
+#include "boot.h"
+#include "bootcount.h"
+
+#if defined(CONFIG_BOARD_HAS_NRF5_BOOTLOADER)
+
+/* Nordic's USB bootloader checks the firmware's CRC at every reset and waits for an upload when
+ * it fails, and it offers no other way in but its reset pin. It does not feed a watchdog left
+ * running, which would reset it mid-upload. A soft reset leaves the watchdog running and a
+ * watchdog reset stops it, so the firmware enters the bootloader through a watchdog reset. */
+
+#define HEALTHY_AFTER K_SECONDS(10)
+
+/* Part of the image, so clearing it breaks the checksum. */
+static const volatile uint32_t dfu_marker __attribute__((used, aligned(4))) = 0xffffffffu;
+
+/* A watchdog reset clears GPREGRET, so the count is kept in RAM the firmware does not use. */
+static volatile uint32_t *const boot_count =
+	(volatile uint32_t *)DT_REG_ADDR(DT_NODELABEL(boot_count));
+
+static void keep(uint32_t value)
+{
+	*boot_count = value;
+}
+
+/* With the driver's settings: running in sleep, paused under a debugger. */
+static void start_watchdog(void)
+{
+	if (nrf_wdt_started_check(NRF_WDT)) {
+		return;
+	}
+	NRF_WDT->CONFIG = (WDT_CONFIG_SLEEP_Run << WDT_CONFIG_SLEEP_Pos) |
+			  (WDT_CONFIG_HALT_Pause << WDT_CONFIG_HALT_Pos);
+	NRF_WDT->CRV = WATCHDOG_TIMEOUT_MS * 32768u / 1000u;
+	NRF_WDT->RREN = WDT_RREN_RR0_Msk;
+	NRF_WDT->TASKS_START = 1;
+}
+
+/* Before any driver starts, so a boot that hangs or crashes in one is still counted. */
+static int count_boot(void)
+{
+	struct bootcount b = bootcount_next(*boot_count);
+
+	start_watchdog();
+	if (b.give_up) {
+		boot_to_bootloader();
+	}
+	keep(b.kept);
+	return 0;
+}
+
+SYS_INIT(count_boot, EARLY, 0);
+
+static void healthy(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	keep(BOOTCOUNT_CLEARED);
+}
+
+static K_WORK_DELAYABLE_DEFINE(healthy_work, healthy);
+
+static int start_healthy_timer(void)
+{
+	k_work_schedule(&healthy_work, HEALTHY_AFTER);
+	return 0;
+}
+
+SYS_INIT(start_healthy_timer, APPLICATION, 0);
+
+void boot_restart(void)
+{
+	keep(BOOTCOUNT_CLEARED);
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
+void boot_to_bootloader(void)
+{
+	(void)irq_lock();
+	keep(BOOTCOUNT_CLEARED);
+	nrf_nvmc_mode_set(NRF_NVMC, NRF_NVMC_MODE_WRITE);
+	while (!nrf_nvmc_ready_check(NRF_NVMC)) {
+	}
+	*(volatile uint32_t *)&dfu_marker = 0;
+	while (!nrf_nvmc_ready_check(NRF_NVMC)) {
+	}
+	nrf_nvmc_mode_set(NRF_NVMC, NRF_NVMC_MODE_READONLY);
+	/* The watchdog count_boot started makes the reset. */
+	for (;;) {
+	}
+}
+
+#else
+
+/* The Adafruit nRF52 bootloader stays in UF2 and serial DFU mode when it finds this value. */
+#define BOOTLOADER_DFU_MAGIC 0x57
+
+void boot_restart(void)
+{
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
+void boot_to_bootloader(void)
+{
+	nrf_power_gpregret_set(NRF_POWER, 0, BOOTLOADER_DFU_MAGIC);
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
+#endif

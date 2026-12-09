@@ -3,18 +3,15 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
-#include <zephyr/sys/reboot.h>
 #include <zephyr/usb/class/usbd_hid.h>
 #include <zephyr/usb/usbd.h>
-#include <hal/nrf_power.h>
+#include "boot.h"
 #include "hidpp.h"
 #include "store.h"
 #include "usb.h"
 
 #define USB_VID 0x2fe3
 #define USB_PID 0x4e44
-/* The Adafruit nRF52 bootloader stays in UF2 and serial DFU mode when it finds this value. */
-#define BOOTLOADER_DFU_MAGIC 0x57
 #define ALL_IFACES_READY BIT_MASK(REPORT_IFACES)
 
 USBD_DEVICE_DEFINE(dongle_usbd, DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0)), USB_VID, USB_PID);
@@ -401,9 +398,8 @@ static const struct hid_device_ops hidpp_ops = {
 
 void usb_reboot_to_bootloader(void)
 {
-	nrf_power_gpregret_set(NRF_POWER, 0, BOOTLOADER_DFU_MAGIC);
 	store_flush();
-	sys_reboot(SYS_REBOOT_COLD);
+	boot_to_bootloader();
 }
 
 static void enter_bootloader_on_touch(const struct device *dev)
