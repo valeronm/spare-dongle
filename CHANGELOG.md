@@ -19,8 +19,10 @@
   refuses firmware built for a different bootloader than the board has.
 - `status` and the live view name the dongle's bootloader, Adafruit or Nordic USB DFU, beside its
   version.
-- The firmware builds for the HOLYIOT nRF52840 USB stick, and returns the stick to its bootloader
-  after failing to start three times in a row.
+- A release has firmware for the HOLYIOT nRF52840 USB stick, which returns the stick to its
+  bootloader after failing to start three times in a row.
+- The installer downloads the firmware for the plugged-in board, and none when no board is
+  plugged in.
 - `spare-dongle board` prints the name of the plugged-in board that its firmware image is named
   after, whether it runs SpareDongle, its bootloader or its factory program.
 - The diagnostic protocol is now 8, for six devices instead of four, so the 0.9.0 tool and earlier

@@ -336,15 +336,19 @@ mod tests {
     }
 
     #[test]
-    fn each_bootloaders_board_is_named_as_its_build_names_it() {
-        let default = include_str!("../../mise.toml")
+    fn each_bootloaders_board_is_released_and_named_as_its_build_names_it() {
+        let released = include_str!("../../.github/workflows/release.yml")
             .lines()
-            .find_map(|l| l.strip_prefix("BOARD = \""))
+            .find_map(|l| l.trim().strip_prefix("BOARDS: "))
             .unwrap();
-        assert_eq!(
-            default.split('/').next(),
-            Some(loader_board(Loader::Adafruit))
-        );
+        let mut released: Vec<_> = released
+            .split_whitespace()
+            .map(|b| b.split('/').next().unwrap())
+            .collect();
+        let mut named = Loader::ALL.map(loader_board);
+        released.sort();
+        named.sort();
+        assert_eq!(released, named);
         let stick = include_str!("../../boards/holyiot/holyiot_nrf52840_usb/board.yml");
         assert_eq!(
             stick.lines().find_map(|l| l.strip_prefix("  name: ")),
