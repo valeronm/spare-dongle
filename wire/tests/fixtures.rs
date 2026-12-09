@@ -132,17 +132,17 @@ fn forced_channels_go_in_the_low_bytes_of_the_arg() {
     assert_eq!(channels_from_arg(0), None);
 }
 
-const STICK: &[u8] = b"holyiot_nrf52840_usb";
+const HOLYIOT: &[u8] = b"holyiot_nrf52840_usb";
 
 #[test]
 fn a_board_reply_gives_the_name_in_any_format() {
     let mut later = fixture("frozen/board.hex");
     later[0] = 2;
     later.extend([0xaa, 0xbb]);
-    assert_eq!(decode_board(&later), Ok(STICK));
+    assert_eq!(decode_board(&later), Ok(HOLYIOT));
     let mut padded = fixture("frozen/board.hex");
     padded.resize(2 * CHUNK, 0);
-    assert_eq!(decode_board(&padded), Ok(STICK));
+    assert_eq!(decode_board(&padded), Ok(HOLYIOT));
     let cut = fixture("frozen/board.hex");
     assert_eq!(decode_board(&cut[..cut.len() - 1]), Err(Short));
     assert_eq!(decode_board(&[]), Err(Short));
@@ -163,7 +163,7 @@ fn a_board_of_any_release_is_reached_as_the_frozen_fixtures_hold() {
     let header = fixture("frozen/board-part.hex");
     let board = fixture("frozen/board.hex");
     let mut encoded = [0; PAYLOAD_MAX];
-    let n = encode_board(&mut encoded, STICK);
+    let n = encode_board(&mut encoded, HOLYIOT);
     assert_eq!(encoded[..n], board);
     let mut report = [0xaa; REPORT_LEN];
     part(&mut report, &asked, &board, 0);
@@ -174,7 +174,7 @@ fn a_board_of_any_release_is_reached_as_the_frozen_fixtures_hold() {
     let Some(Part::Data { chunk, .. }) = parse_part(&frozen) else {
         panic!("the frozen board reply reads as no data part");
     };
-    assert_eq!(decode_board(chunk), Ok(STICK));
+    assert_eq!(decode_board(chunk), Ok(HOLYIOT));
 
     let refusal = fixture("frozen/unknown-command.hex");
     error_report(&mut report, &asked, ErrorCode::UnknownCommand as u8, 0);

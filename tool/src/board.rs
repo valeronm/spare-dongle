@@ -349,9 +349,9 @@ mod tests {
         released.sort();
         named.sort();
         assert_eq!(released, named);
-        let stick = include_str!("../../boards/holyiot/holyiot_nrf52840_usb/board.yml");
+        let holyiot = include_str!("../../boards/holyiot/holyiot_nrf52840_usb/board.yml");
         assert_eq!(
-            stick.lines().find_map(|l| l.strip_prefix("  name: ")),
+            holyiot.lines().find_map(|l| l.strip_prefix("  name: ")),
             Some(loader_board(Loader::Nordic))
         );
     }
