@@ -11,6 +11,8 @@
 
 - The installer's output marks each step done or left to do, lists the boards in aligned columns
   and asks again after an answer it cannot use.
+- The tool's questions are bold with the file, serial, device, address and protocol they name in
+  color, and the live view's device list shows addresses in color.
 
 ## [0.12.0] - 2026-12-10
 

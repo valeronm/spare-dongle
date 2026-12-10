@@ -12,6 +12,7 @@ use crate::protocol::{
     BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, Pairing, Protocol,
     Rssi, Running, Slot, SlotMinute, SlotStatus,
 };
+use crate::style::BOLT_COLOR;
 use chrono::{DateTime, Local, TimeZone};
 use ratatui::{Terminal, backend::TestBackend};
 
@@ -617,7 +618,7 @@ fn the_devices_pane_lists_each_kind_and_forgets_the_device_at_the_pressed_number
         Color::Green
     );
     assert_eq!(cell_at(&terminal, mouse_row, "Bolt").fg, BOLT_COLOR);
-    assert_eq!(cell_at(&terminal, mouse_row, "C8:F2").fg, Color::Reset);
+    assert_eq!(cell_at(&terminal, mouse_row, "C8:F2").fg, Color::Magenta);
     press(&mut app, '2');
     assert_eq!(
         boxed(&mut app),
@@ -635,6 +636,25 @@ fn the_devices_pane_lists_each_kind_and_forgets_the_device_at_the_pressed_number
     session(&mut app).answer(prompt);
     assert_eq!(sent.get(), Some([1, 0x5a, 0x3c, 0x11, 0xe0, 0xf2, 0xc8]));
     assert_eq!(footer(&mut app), "forgotten");
+}
+
+#[test]
+fn the_forget_question_shows_the_device_in_bold_and_its_address_in_color() {
+    let mut app = bluetooth_dongle_forgetting_into(Default::default());
+    press(&mut app, 'd');
+    press(&mut app, '2');
+    let terminal = drawn(&mut app);
+    let row = screen(&terminal)
+        .iter()
+        .position(|r| r.contains("Forget MX Master 3S"))
+        .unwrap() as u16;
+    assert_eq!(
+        cell_at(&terminal, row, "Forget").modifier,
+        Modifier::empty()
+    );
+    assert_eq!(cell_at(&terminal, row, "Master").modifier, Modifier::BOLD);
+    assert_eq!(cell_at(&terminal, row, "C8:F2").fg, Color::Magenta);
+    assert_eq!(cell_at(&terminal, row, "(C8").fg, Color::Reset);
 }
 
 #[test]

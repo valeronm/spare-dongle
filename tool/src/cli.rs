@@ -10,10 +10,10 @@ use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 use crate::board::{self, State};
 use crate::device::{self, Device, Refused, Transport};
 use crate::format::{
-    LinkHealth, action_question, battery, board_and_firmware, channel_description, describe_event,
-    device_security, flash_question, flashed, hex, joined, last_packet, latency, link_health,
-    name_parts, noise_level, paired, pairing_offer, reset_by, state_name, status_label,
-    unifying_kind, uptime, usb_state, wall_clock,
+    LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
+    describe_event, device_security, flash_question, flashed, hex, joined, last_packet, latency,
+    link_health, name_parts, noise_level, paired, pairing_offer, reset_by, state_name,
+    status_label, unifying_kind, uptime, usb_state, wall_clock,
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
@@ -21,7 +21,8 @@ use crate::protocol::{
     NoiseChannel, PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, Status,
     StoredDevice, Watch, shown_slots,
 };
-use crate::{dfu, format, sdfu, uf2};
+use crate::{dfu, format, sdfu, style, uf2};
+use ratatui::style::Style;
 
 /// Prints `s`'s link-wide lines and a section per shown slot, asking the dongle for the slots
 /// past `s`'s own.
@@ -252,9 +253,9 @@ pub fn follow_pairing<T: Transport>(
     poll: Duration,
     out: &mut impl Write,
     terminal: bool,
+    color: bool,
     picks: &std::sync::mpsc::Receiver<String>,
 ) -> Result<()> {
-    use ratatui::crossterm::style::Stylize;
     let mut shown = None;
     // Rewritten in place, so it is ended before anything else is written.
     let mut progress: Option<String> = None;
@@ -270,14 +271,8 @@ pub fn follow_pairing<T: Transport>(
                     if progress.take().is_some() {
                         writeln!(out)?;
                     }
-                    let prompt = format::passkey_prompt(a).text(|entries| {
-                        if terminal {
-                            entries.bold().to_string()
-                        } else {
-                            entries.to_string()
-                        }
-                    });
-                    writeln!(out, "{prompt}")?;
+                    let prompt = format::passkey_prompt(a).parts();
+                    writeln!(out, "{}", style::styled(&prompt, Style::new(), color))?;
                     shown = Some(a.passkey);
                 }
                 if let Some(line) = format::passkey_progress(a).filter(|_| terminal)
@@ -615,11 +610,14 @@ pub fn channels<T: Transport>(dev: &mut Device<T>, channels: Option<[u8; 3]>) ->
 }
 
 /// Returns true when `yes` is set or the user answers y.
-pub fn confirm(question: &str, yes: bool) -> Result<bool> {
+pub fn confirm(question: &[(String, Tone)], yes: bool) -> Result<bool> {
     if yes {
         return Ok(true);
     }
-    print!("{question} [y/N] ");
+    print!(
+        "{} [y/N] ",
+        style::styled(question, style::BOLD, style::color_on_stdout())
+    );
     std::io::stdout().flush()?;
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;
@@ -727,7 +725,7 @@ fn tenths(part: u32, whole: u64) -> String {
 }
 
 pub fn action<T: Transport>(dev: &mut Device<T>, action: Action, yes: bool) -> Result<()> {
-    if confirm(action_question(action), yes)? {
+    if confirm(&action_question(action), yes)? {
         dev.action(action)?;
         let done = match action {
             Action::Reboot => "rebooting; the keyboard reconnects by itself",
@@ -1295,7 +1293,16 @@ mod tests {
             ],
         );
         let mut out = Vec::new();
-        follow_pairing(&mut dev, 600, Duration::ZERO, &mut out, false, &no_picks()).unwrap();
+        follow_pairing(
+            &mut dev,
+            600,
+            Duration::ZERO,
+            &mut out,
+            false,
+            false,
+            &no_picks(),
+        )
+        .unwrap();
         let out = String::from_utf8(out).unwrap();
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 2, "{out}");
@@ -1317,7 +1324,16 @@ mod tests {
         let (typed, picks) = std::sync::mpsc::channel();
         typed.send("1".to_string()).unwrap();
         let mut out = Vec::new();
-        follow_pairing(&mut dev, 600, Duration::ZERO, &mut out, false, &picks).unwrap();
+        follow_pairing(
+            &mut dev,
+            600,
+            Duration::ZERO,
+            &mut out,
+            false,
+            false,
+            &picks,
+        )
+        .unwrap();
         let out = String::from_utf8(out).unwrap();
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(
@@ -1340,7 +1356,16 @@ mod tests {
             Vec::new(),
         );
         let mut out = Vec::new();
-        follow_pairing(&mut dev, 600, Duration::ZERO, &mut out, false, &no_picks()).unwrap();
+        follow_pairing(
+            &mut dev,
+            600,
+            Duration::ZERO,
+            &mut out,
+            false,
+            false,
+            &no_picks(),
+        )
+        .unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "pairing closed with no device paired\n"
@@ -1355,7 +1380,16 @@ mod tests {
             Vec::new(),
         );
         let mut out = Vec::new();
-        follow_pairing(&mut dev, 600, Duration::ZERO, &mut out, true, &no_picks()).unwrap();
+        follow_pairing(
+            &mut dev,
+            600,
+            Duration::ZERO,
+            &mut out,
+            true,
+            true,
+            &no_picks(),
+        )
+        .unwrap();
         let out = String::from_utf8(out).unwrap();
         assert_eq!(out.matches("\r3 of 10 clicks").count(), 1, "{out:?}");
         assert!(
@@ -1375,7 +1409,16 @@ mod tests {
             Vec::new(),
         );
         let mut out = Vec::new();
-        follow_pairing(&mut dev, 600, Duration::ZERO, &mut out, false, &no_picks()).unwrap();
+        follow_pairing(
+            &mut dev,
+            600,
+            Duration::ZERO,
+            &mut out,
+            false,
+            false,
+            &no_picks(),
+        )
+        .unwrap();
         assert!(!String::from_utf8(out).unwrap().contains("clicks"));
     }
 
@@ -1386,7 +1429,16 @@ mod tests {
             Vec::new(),
         );
         let mut out = Vec::new();
-        follow_pairing(&mut dev, 600, Duration::ZERO, &mut out, true, &no_picks()).unwrap();
+        follow_pairing(
+            &mut dev,
+            600,
+            Duration::ZERO,
+            &mut out,
+            true,
+            true,
+            &no_picks(),
+        )
+        .unwrap();
         let first = String::from_utf8(out)
             .unwrap()
             .lines()

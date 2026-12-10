@@ -22,13 +22,14 @@ use modal::*;
 
 use crate::device::{self, Device, Lost, Transport};
 use crate::format::{
-    KEYBOARD_PAIRING, LinkHealth, device_at, heard_lines, pairing_how, pairing_picked,
+    KEYBOARD_PAIRING, LinkHealth, Tone, device_at, heard_lines, pairing_how, pairing_picked,
     passkey_prompt, sentence, slot_health,
 };
 use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, Protocol, ProtocolInfo as _,
     Running, Status, Step, StoredDevice, Watch, step_channel,
 };
+use crate::style::tone_style;
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
 
@@ -652,10 +653,10 @@ impl<T: Transport> Session<T> {
             PairingWindow::PasskeyAwaited(a) => {
                 let prompt = passkey_prompt(a);
                 let entered = usize::from(a.entered);
-                let next = BOLD.add_modifier(Modifier::REVERSED);
+                let next = tone_style(Tone::Passkey).add_modifier(Modifier::REVERSED);
                 let style = |i: usize| {
                     if !a.clicked || i > entered {
-                        BOLD
+                        tone_style(Tone::Passkey)
                     } else if i < entered {
                         Style::new().add_modifier(Modifier::DIM)
                     } else {
@@ -699,7 +700,7 @@ impl<T: Transport> Session<T> {
             Overlay::ChoosingProtocol => protocol_choice(self.protocol()),
             Overlay::Confirming(p) => Modal::question(
                 "Confirm",
-                &p.question(self.protocol()),
+                toned_paragraph(p.question(self.protocol())),
                 vec![("y".into(), "yes".into())],
             ),
             Overlay::Notice(m) => m.clone(),

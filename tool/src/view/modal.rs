@@ -10,9 +10,11 @@ use ratatui::{
 use super::TAB_HINT;
 use super::draw::{BOLD, padded};
 use crate::format::{
-    action_question, board_facts, firmware_facts, forget_question, reset_causes, switch_question,
+    Tone, action_question, board_facts, firmware_facts, forget_question, reset_causes,
+    switch_question,
 };
 use crate::protocol::{Action, Protocol, ProtocolInfo as _, Running, Status, StoredDevice};
+use crate::style::tone_style;
 
 #[derive(Clone)]
 pub(super) enum Prompt {
@@ -22,9 +24,9 @@ pub(super) enum Prompt {
 }
 
 impl Prompt {
-    pub(super) fn question(&self, running: Protocol) -> String {
+    pub(super) fn question(&self, running: Protocol) -> Vec<(String, Tone)> {
         match self {
-            Prompt::Action(action) => action_question(*action).to_string(),
+            Prompt::Action(action) => action_question(*action),
             Prompt::Switch(to) => switch_question(*to),
             Prompt::Forget(device) => forget_question(device, running),
         }
@@ -51,7 +53,7 @@ pub(super) fn chosen(running: Protocol, key: KeyCode) -> Option<Protocol> {
 pub(super) fn protocol_choice(running: Protocol) -> Modal {
     Modal::question(
         "Switch protocol",
-        "Switch to which protocol?",
+        paragraph("Switch to which protocol?"),
         other_protocols(running)
             .map(|p| (protocol_key(p).to_string(), p.name().to_string()))
             .collect(),
@@ -80,10 +82,14 @@ impl Modal {
         }
     }
 
-    pub(super) fn question(title: &'static str, body: &str, keys: Vec<(String, String)>) -> Self {
+    pub(super) fn question(
+        title: &'static str,
+        body: Vec<Line<'static>>,
+        keys: Vec<(String, String)>,
+    ) -> Self {
         Modal {
             title,
-            body: vec![paragraph(body)],
+            body: vec![body],
             keys,
             note: Some("any other key cancels"),
             color: HINT_COLOR,
@@ -181,11 +187,28 @@ pub(super) fn flow(
 
 /// A modal paragraph of plain text, wrapped at its words.
 pub(super) fn paragraph(text: &str) -> Vec<Line<'static>> {
-    words(text).into_iter().map(Line::from).collect()
+    toned_paragraph(vec![(text.to_string(), Tone::Plain)])
 }
 
 pub(super) fn words(text: &str) -> Vec<Span<'static>> {
     text.split(' ').map(|w| Span::raw(w.to_string())).collect()
+}
+
+pub(super) fn toned_paragraph(parts: Vec<(String, Tone)>) -> Vec<Line<'static>> {
+    let mut pieces = vec![Line::default()];
+    for (text, tone) in parts {
+        for (i, word) in text.split(' ').enumerate() {
+            if i > 0 {
+                pieces.push(Line::default());
+            }
+            if !word.is_empty()
+                && let Some(piece) = pieces.last_mut()
+            {
+                piece.push_span(Span::styled(word.to_string(), tone_style(tone)));
+            }
+        }
+    }
+    pieces
 }
 
 pub(super) fn info_modal(s: &Status, running: &Running, tab: bool) -> Modal {

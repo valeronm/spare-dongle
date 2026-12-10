@@ -7,6 +7,7 @@ mod platform;
 mod protocol;
 mod sdfu;
 mod slip;
+mod style;
 mod uf2;
 mod view;
 
@@ -167,14 +168,15 @@ fn main() -> Result<()> {
             println!("{}", format::pairing_open(s.protocol()));
             if s.protocol() == Protocol::Bluetooth {
                 let stdout = std::io::stdout();
-                let highlight = std::io::IsTerminal::is_terminal(&stdout);
+                let terminal = std::io::IsTerminal::is_terminal(&stdout);
                 let picks = cli::typed_lines();
                 cli::follow_pairing(
                     &mut dev,
                     s.events_total,
                     cli::PAIRING_POLL,
                     &mut stdout.lock(),
-                    highlight,
+                    terminal,
+                    style::color_on_stdout(),
                     &picks,
                 )?;
             }

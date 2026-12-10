@@ -21,9 +21,10 @@ use crate::format::{
     waits_for_passkey, watch_role, watch_summary,
 };
 use crate::protocol::{
-    BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, Pairing, PairingWindow,
-    Protocol, ProtocolInfo as _, Running, Slot, SlotStatus, Status, StoredDevice, Watch,
+    BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow, Protocol,
+    ProtocolInfo as _, Running, Slot, SlotStatus, Status, StoredDevice, Watch,
 };
+use crate::style::{protocol_color, tone_style};
 
 pub(super) const EVENT_ROWS: usize = 8;
 pub(super) const CHART_MIN_ROWS: u16 = 3;
@@ -212,14 +213,6 @@ pub(super) fn signal_color(dbm: i8) -> Color {
     }
 }
 
-pub(super) fn pairing_color(p: Pairing) -> Color {
-    match (p.secure, p.passkey) {
-        (true, true) => Color::Green,
-        (true, false) => Color::Yellow,
-        (false, _) => Color::Red,
-    }
-}
-
 pub(super) fn role_style(role: ChannelRole) -> Style {
     match role {
         ChannelRole::Current => Style::new().add_modifier(Modifier::REVERSED),
@@ -352,18 +345,7 @@ pub(super) fn role_color(role: ChannelRole) -> Color {
     }
 }
 
-pub(super) const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
-
-/// Logi Bolt's yellowish green.
-pub(super) const BOLT_COLOR: Color = Color::Indexed(148);
-
-pub(super) fn protocol_color(protocol: Protocol) -> Color {
-    match protocol {
-        Protocol::Nuphy => Color::Indexed(43),
-        Protocol::Unifying => Color::Indexed(208),
-        Protocol::Bluetooth => Color::Blue,
-    }
-}
+pub(super) use crate::style::BOLD;
 
 pub(super) fn terminal_title(status: Option<&Status>) -> String {
     match status {
@@ -409,12 +391,7 @@ pub(super) fn toned_line(parts: Vec<(String, Tone)>) -> Line<'static> {
 }
 
 pub(super) fn toned(text: String, tone: Tone) -> Span<'static> {
-    match tone {
-        Tone::Plain => Span::raw(text),
-        Tone::Pairing(p) => Span::styled(text, Style::new().fg(pairing_color(p))),
-        Tone::Weak => Span::styled(text, Style::new().fg(Color::Red)),
-        Tone::Bolt => Span::styled(text, Style::new().fg(BOLT_COLOR)),
-    }
+    Span::styled(text, tone_style(tone))
 }
 
 /// `place` is the panel's place among the devices of its kind and their count.

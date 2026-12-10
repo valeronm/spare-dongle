@@ -10,15 +10,19 @@ use crate::protocol::{
     StoredDevice, Up, VersionMismatch, Watch, Wheel, bucket_floor,
 };
 
-pub fn action_question(action: Action) -> &'static str {
-    match action {
+fn plain(text: impl Into<String>) -> (String, Tone) {
+    (text.into(), Tone::Plain)
+}
+
+pub fn action_question(action: Action) -> Vec<(String, Tone)> {
+    vec![plain(match action {
         Action::Reboot => "Reboot the dongle?",
         Action::Bootloader => "Reboot the dongle into its bootloader?",
         Action::Clear => "Clear the counters, history and events?",
         Action::Reset => {
             "Erase every device, bond and setting the dongle stores? The dongle reboots as new."
         }
-    }
+    })]
 }
 
 fn address(most_significant_first: impl Iterator<Item = u8>) -> String {
@@ -88,13 +92,19 @@ pub fn joined(parts: &[(String, Tone)]) -> String {
     parts.iter().map(|(text, _)| text.as_str()).collect()
 }
 
-/// What a piece of a line shows, for the live view to color.
+/// What a piece of a line shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Plain,
     Pairing(Pairing),
     Weak,
     Bolt,
+    File,
+    Serial,
+    Device,
+    Address,
+    Protocol(Protocol),
+    Passkey,
 }
 
 #[derive(Debug)]
@@ -135,7 +145,7 @@ impl std::fmt::Display for DeviceLine {
 /// Numbered lines of a kind, a name with its Bolt mark and a last column, the names padded so the
 /// last columns line up.
 fn numbered_lines<'a>(
-    rows: impl Iterator<Item = (DeviceKind, &'a str, bool, String)>,
+    rows: impl Iterator<Item = (DeviceKind, &'a str, bool, (String, Tone))>,
 ) -> Vec<Vec<(String, Tone)>> {
     let width = |text: &str| text.chars().count();
     let rows: Vec<_> = rows
@@ -152,10 +162,8 @@ fn numbered_lines<'a>(
         .map(|(i, (kind, name, w, last))| {
             let mut line = vec![(format!("{}  {:kinds$}  ", i + 1, kind.name()), Tone::Plain)];
             line.extend(name);
-            line.push((
-                format!("{:pad$}  {last}", "", pad = widest - w),
-                Tone::Plain,
-            ));
+            line.push((format!("{:pad$}  ", "", pad = widest - w), Tone::Plain));
+            line.push(last);
             line
         })
         .collect()
@@ -173,7 +181,12 @@ pub fn device_lines(list: &[StoredDevice], protocol: Protocol, slots: &[Slot]) -
     }
     let rows = list.iter().map(|d| {
         let bolt = d.pairing.is_some_and(|p| p.bolt);
-        (d.kind, device_name(d), bolt, device_address(d, protocol))
+        (
+            d.kind,
+            device_name(d),
+            bolt,
+            (device_address(d, protocol), Tone::Address),
+        )
     });
     numbered_lines(rows)
         .into_iter()
@@ -202,24 +215,27 @@ pub fn heard_lines(heard: &[HeardDevice]) -> Vec<Vec<(String, Tone)>> {
             h.kind,
             shown_name(h.name.as_deref()),
             h.bolt,
-            format!("{} dBm", h.signal),
+            (format!("{} dBm", h.signal), Tone::Plain),
         )
     }))
 }
 
-pub fn forget_question(d: &StoredDevice, protocol: Protocol) -> String {
-    format!(
-        "Forget {} ({})? It has to be paired again to be used.",
-        device_name(d),
-        device_address(d, protocol)
-    )
+pub fn forget_question(d: &StoredDevice, protocol: Protocol) -> Vec<(String, Tone)> {
+    vec![
+        plain("Forget "),
+        (device_name(d).to_string(), Tone::Device),
+        plain(" ("),
+        (device_address(d, protocol), Tone::Address),
+        plain(")? It has to be paired again to be used."),
+    ]
 }
 
-pub fn switch_question(to: Protocol) -> String {
-    format!(
-        "Switch to {}? The dongle reboots and history starts over.",
-        to.name()
-    )
+pub fn switch_question(to: Protocol) -> Vec<(String, Tone)> {
+    vec![
+        plain("Switch to "),
+        (to.name().to_string(), Tone::Protocol(to)),
+        plain("? The dongle reboots and history starts over."),
+    ]
 }
 
 pub fn pairing_open(protocol: Protocol) -> String {
@@ -292,15 +308,14 @@ pub struct PasskeyPrompt {
 }
 
 impl PasskeyPrompt {
-    /// The prompt as one line, the entries passed through `mark`.
-    pub fn text(&self, mark: impl Fn(&str) -> String) -> String {
+    /// The prompt as one line.
+    pub fn parts(&self) -> Vec<(String, Tone)> {
         let close = self.close.map(|c| format!(" {c}")).unwrap_or_default();
-        format!(
-            "{} {} {}{close}",
-            self.verb,
-            mark(&self.entries.join(" ")),
-            self.after
-        )
+        vec![
+            plain(format!("{} ", self.verb)),
+            (self.entries.join(" "), Tone::Passkey),
+            plain(format!(" {}{close}", self.after)),
+        ]
     }
 }
 
@@ -359,13 +374,19 @@ pub fn move_refused(s: &Status) -> String {
     )
 }
 
-pub fn flash_question(state: State, serial: &str, file: &str) -> String {
+pub fn flash_question(state: State, serial: &str, file: &str) -> Vec<(String, Tone)> {
     let state = match state {
         State::Dongle => format!("running {}", crate::PRODUCT),
         State::Bootloader => "in its bootloader".into(),
         State::Factory => "running its factory program".into(),
     };
-    format!("Flash {file} onto board {serial}, {state}?")
+    vec![
+        plain("Flash "),
+        (file.to_string(), Tone::File),
+        plain(" onto board "),
+        (serial.to_string(), Tone::Serial),
+        plain(format!(", {state}?")),
+    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1267,7 +1288,7 @@ mod tests {
     fn the_flash_question_names_the_file_the_board_and_its_state() {
         let q = flash_question(State::Factory, "55D8CCC8B3E3E5D1", "zephyr.uf2");
         assert_eq!(
-            q,
+            joined(&q),
             "Flash zephyr.uf2 onto board 55D8CCC8B3E3E5D1, running its factory program?"
         );
     }
@@ -1805,7 +1826,7 @@ mod tests {
             pairing: None,
         };
         assert_eq!(
-            forget_question(&k, Protocol::Bluetooth),
+            joined(&forget_question(&k, Protocol::Bluetooth)),
             "Forget MX Keys (EB:BB:49:A6:9A:D9)? It has to be paired again to be used."
         );
         let k = StoredDevice {
@@ -1813,7 +1834,7 @@ mod tests {
             ..k
         };
         assert_eq!(
-            forget_question(&k, Protocol::Unifying),
+            joined(&forget_question(&k, Protocol::Unifying)),
             "Forget MX Keys (serial b8bcd5b3, WPID 408a, address 07)? It has to be paired again to be used."
         );
         let k = StoredDevice {
@@ -1822,7 +1843,7 @@ mod tests {
             ..k
         };
         assert_eq!(
-            forget_question(&k, Protocol::Nuphy),
+            joined(&forget_question(&k, Protocol::Nuphy)),
             "Forget NuPhy Air75 V2 (ID 7015a329)? It has to be paired again to be used."
         );
     }
@@ -1848,7 +1869,7 @@ mod tests {
             entered: 0,
         };
         assert_eq!(
-            passkey_prompt(&a).text(str::to_string),
+            joined(&passkey_prompt(&a).parts()),
             "type 001234 on the keyboard and press Enter"
         );
         assert_eq!(passkey_entry(&a), "001234");
@@ -1863,7 +1884,7 @@ mod tests {
             entered: 0,
         };
         assert_eq!(
-            passkey_prompt(&a).text(str::to_string),
+            joined(&passkey_prompt(&a).parts()),
             "type 001234 on the MX Keys and press Enter"
         );
     }
@@ -1877,7 +1898,7 @@ mod tests {
             entered: 0,
         };
         assert_eq!(
-            passkey_prompt(&a).text(str::to_string),
+            joined(&passkey_prompt(&a).parts()),
             "click right, left, left, right, right, left, right, right, right, right \
              on the MX Master, then both buttons together"
         );
@@ -2448,7 +2469,7 @@ mod tests {
     #[test]
     fn the_switch_question_names_the_reboot_and_the_history() {
         assert_eq!(
-            switch_question(Protocol::Unifying),
+            joined(&switch_question(Protocol::Unifying)),
             "Switch to Unifying? The dongle reboots and history starts over."
         );
     }
