@@ -16,7 +16,7 @@ int main(void)
 
 	hwinfo_get_reset_cause(&reset_cause);
 	hwinfo_clear_reset_cause();
-	boot_read(&boot, reset_cause);
+	boot_read(&boot);
 	store_err = store_init();
 	if (store_err) {
 		printk("store init failed: %d\n", store_err);
@@ -31,7 +31,7 @@ int main(void)
 			printk("protocol save failed: %d\n", save_err);
 		}
 	}
-	core_start(active, &boot);
+	core_start(active, &boot, reset_cause);
 	if (active == PROTOCOL_BLUETOOTH) {
 		bluetooth_run(store_err);
 	}

@@ -93,11 +93,10 @@ struct usbd_desc_node *boot_serial_descriptor(void)
 	return &serial_descriptor;
 }
 
-void boot_read(struct bootinfo *out, uint32_t reset_cause)
+void boot_read(struct bootinfo *out)
 {
 	/* Nordic's bootloader leaves no version behind, and no SoftDevice sits below the firmware. */
 	memset(out, 0, sizeof(*out));
-	out->reset_cause = reset_cause;
 	out->loader = BOOTLOADER_NORDIC;
 }
 
@@ -151,9 +150,9 @@ struct usbd_desc_node *boot_serial_descriptor(void)
 	return &serial_descriptor;
 }
 
-void boot_read(struct bootinfo *out, uint32_t reset_cause)
+void boot_read(struct bootinfo *out)
 {
-	bootinfo_read(out, reset_cause, bootloader_version_register,
+	bootinfo_read(out, bootloader_version_register,
 		      (const uint8_t *)SD_INFO_ADDRESS);
 	out->loader = BOOTLOADER_ADAFRUIT;
 }

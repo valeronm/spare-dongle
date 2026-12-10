@@ -31,6 +31,19 @@ target_sources(app PRIVATE
   src/btpolicy.c src/btpair.c src/hostpair.c src/btlist.c src/btseen.c src/bootinfo.c src/blink.c
   src/receiver.c src/rcvtable.c src/radiogap.c src/survey.c src/boot.c src/bootcount.c)
 
+# Runs on every build because the dirty flag follows edits that leave .git untouched.
+set(build_commit ${CMAKE_CURRENT_BINARY_DIR}/build_commit/build_commit.h)
+add_custom_target(build_commit
+  COMMAND ${CMAKE_COMMAND} -Dsource=${CMAKE_CURRENT_SOURCE_DIR} -Dout=${build_commit}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_commit.cmake
+  BYPRODUCTS ${build_commit})
+add_dependencies(app build_commit)
+target_include_directories(app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/build_commit)
+
+# Zephyr links with --build-id=none; a later option wins.
+zephyr_ld_options(-Wl,--build-id=sha1)
+zephyr_linker_sources(RODATA src/build_id.ld)
+
 include(ffi/diagwire.cmake)
 # CONFIG_FPU is off, so the firmware uses the soft-float ABI.
 diagwire_build(thumbv7em-none-eabi)

@@ -11,7 +11,7 @@
 /// What a tool needs to reach a board of any release never changes, and the fixtures in
 /// `tool/fixtures/frozen` hold it: the request, data part and error part headers, the numbers of
 /// `Status`, `Bootloader` and `Board`, the code of `UnknownCommand`, this version as a status's
-/// first byte, and `Board`'s format 1 reply.
+/// first byte, and `Board`'s format 1 and 2 replies.
 pub const VERSION: u8 = 8;
 pub const REPORT_LEN: usize = 64;
 pub const HEADER_LEN: usize = 4;
@@ -478,8 +478,6 @@ codes!(Loader { Adafruit, Nordic });
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct Bootinfo {
-    /// The RESET_* bits of Zephyr's hwinfo.
-    pub reset_cause: u32,
     /// All zero when no bootloader left its version.
     pub bootloader: [u8; 3],
     /// A `Loader`.
@@ -557,6 +555,8 @@ pub struct Slot {
 pub struct Status {
     pub firmware_version: [u8; 3],
     pub boot: Bootinfo,
+    /// The RESET_* bits of Zephyr's hwinfo.
+    pub reset_cause: u32,
     pub uptime_ms: u64,
     pub radio_failed: bool,
     pub channel: u8,
@@ -1357,7 +1357,7 @@ impl Status {
         w.u32(self.boot.softdevice_id);
         w.u32(self.boot.softdevice_version);
         w.u64(self.uptime_ms);
-        w.u32(self.boot.reset_cause);
+        w.u32(self.reset_cause);
         w.u8(self.radio_failed.into());
         w.u8(self.channel);
         w.bytes(&self.own);
@@ -1471,8 +1471,8 @@ impl Status {
         };
         Ok(Self {
             firmware_version,
+            reset_cause,
             boot: Bootinfo {
-                reset_cause,
                 bootloader,
                 loader,
                 softdevice_fwid,
@@ -1697,25 +1697,90 @@ pub fn encode_devices(out: &mut [u8], devices: &[Device]) -> usize {
     w.at
 }
 
-const BOARD_FORMAT: u8 = 1;
+const BOARD_FORMAT: u8 = 2;
+const COMMIT_KNOWN: u8 = 1;
+const COMMIT_DIRTY: u8 = 2;
 /// The longest name the length byte holds.
 pub const BOARD_NAME_MAX: usize = u8::MAX as usize;
+pub const COMMIT_LEN: usize = 8;
+pub const BUILD_ID_LEN: usize = 8;
+
+/// What the board runs, as the firmware was built and as it found the board at boot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct Identity {
+    pub firmware_version: [u8; 3],
+    /// False for a build made outside a git checkout, whose commit is all zero.
+    pub commit_known: bool,
+    pub dirty: bool,
+    /// The first bytes of the commit's hash.
+    pub commit: [u8; COMMIT_LEN],
+    /// The first bytes of the linker's build ID, a hash of the whole ELF.
+    pub build_id: [u8; BUILD_ID_LEN],
+    /// The address the firmware is linked at.
+    pub image_start: u32,
+    pub boot: Bootinfo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Board<'a> {
+    pub name: &'a [u8],
+    /// None from firmware that replies in format 1.
+    pub identity: Option<Identity>,
+}
 
 /// A later format only appends fields, so any tool reads the name from any firmware.
-pub fn encode_board(out: &mut [u8], name: &[u8]) -> usize {
+pub fn encode_board(out: &mut [u8], name: &[u8], identity: &Identity) -> usize {
     let mut w = Writer { buf: out, at: 0 };
     w.u8(BOARD_FORMAT);
     w.u8(name.len() as u8);
     w.bytes(name);
+    w.bytes(&identity.firmware_version);
+    w.u8(if identity.commit_known {
+        COMMIT_KNOWN
+    } else {
+        0
+    } | if identity.dirty { COMMIT_DIRTY } else { 0 });
+    w.bytes(&identity.commit);
+    w.bytes(&identity.build_id);
+    w.u32(identity.image_start);
+    w.u8(identity.boot.loader);
+    w.bytes(&identity.boot.bootloader);
+    w.u16(identity.boot.softdevice_fwid);
+    w.u32(identity.boot.softdevice_id);
+    w.u32(identity.boot.softdevice_version);
     w.at
 }
 
-/// The board name of a `Board` reply in any format.
-pub fn decode_board(payload: &[u8]) -> Result<&[u8], Short> {
+pub fn decode_board(payload: &[u8]) -> Result<Board<'_>, Short> {
     let mut r = Reader::new(payload);
-    r.u8()?;
+    let format = r.u8()?;
     let len = r.u8()?;
-    r.take(len.into())
+    let name = r.take(len.into())?;
+    let identity = if format >= 2 {
+        let firmware_version = r.bytes()?;
+        let flags = r.u8()?;
+        let (commit, build_id, image_start) = (r.bytes()?, r.bytes()?, r.u32()?);
+        let (loader, bootloader) = (r.u8()?, r.bytes()?);
+        Some(Identity {
+            firmware_version,
+            commit_known: flags & COMMIT_KNOWN != 0,
+            dirty: flags & COMMIT_DIRTY != 0,
+            commit,
+            build_id,
+            image_start,
+            boot: Bootinfo {
+                bootloader,
+                loader,
+                softdevice_fwid: r.u16()?,
+                softdevice_id: r.u32()?,
+                softdevice_version: r.u32()?,
+            },
+        })
+    } else {
+        None
+    };
+    Ok(Board { name, identity })
 }
 
 pub fn encode_heard(out: &mut [u8], heard: &[Heard]) -> usize {

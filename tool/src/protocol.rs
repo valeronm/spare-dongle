@@ -157,9 +157,34 @@ impl Action {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardReply {
+    pub name: String,
+    /// `None` from firmware that replies with the name alone.
+    pub identity: Option<Identity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub firmware_version: [u8; 3],
+    /// `None` for a build made outside a git checkout.
+    pub commit: Option<Commit>,
+    pub build_id: [u8; diagwire::BUILD_ID_LEN],
+    pub image_start: u32,
+    pub bootloader: Bootloader,
+    pub softdevice: SoftDevice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub hash: [u8; diagwire::COMMIT_LEN],
+    /// Its tracked files differed from the commit.
+    pub dirty: bool,
+}
+
 /// The installer puts the name in a download's URL and file name.
-pub(crate) fn read_board(payload: &[u8]) -> Result<String> {
-    let name = decode_board(payload)?;
+pub(crate) fn read_board(payload: &[u8]) -> Result<BoardReply> {
+    let diagwire::Board { name, identity } = decode_board(payload)?;
     let zephyr = |&b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
     if name.is_empty() || !name.iter().all(zephyr) {
         bail!(
@@ -167,7 +192,35 @@ pub(crate) fn read_board(payload: &[u8]) -> Result<String> {
             name.escape_ascii()
         );
     }
-    Ok(name.iter().map(|&b| char::from(b)).collect())
+    Ok(BoardReply {
+        name: name.iter().map(|&b| char::from(b)).collect(),
+        identity: identity.map(read_identity).transpose()?,
+    })
+}
+
+fn read_identity(w: diagwire::Identity) -> Result<Identity> {
+    Ok(Identity {
+        firmware_version: w.firmware_version,
+        commit: w.commit_known.then_some(Commit {
+            hash: w.commit,
+            dirty: w.dirty,
+        }),
+        build_id: w.build_id,
+        image_start: w.image_start,
+        bootloader: bootloader(&w.boot)?,
+        softdevice: softdevice(&w.boot),
+    })
+}
+
+fn bootloader(boot: &diagwire::Bootinfo) -> Result<Bootloader> {
+    Ok(
+        match Loader::from_code(boot.loader).ok_or_else(|| unknown("bootloader"))? {
+            Loader::Adafruit => {
+                Bootloader::Adafruit(Some(boot.bootloader).filter(|v| *v != [0; 3]))
+            }
+            Loader::Nordic => Bootloader::Nordic,
+        },
+    )
 }
 
 pub(crate) fn read_protocol(code: u8) -> Result<Protocol> {
@@ -389,8 +442,9 @@ pub enum SoftDevice {
     },
 }
 
-fn softdevice(fwid: u16, id: u32, version: u32) -> SoftDevice {
-    match (fwid, id) {
+fn softdevice(boot: &diagwire::Bootinfo) -> SoftDevice {
+    let version = boot.softdevice_version;
+    match (boot.softdevice_fwid, boot.softdevice_id) {
         (0, _) => SoftDevice::Absent,
         (fwid, 0) => SoftDevice::Unnamed { fwid },
         (_, id) => SoftDevice::Named {
@@ -579,19 +633,10 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
     let name = read_name(&w.name);
     Ok(Ok(Status {
         firmware_version: w.firmware_version,
-        bootloader: match Loader::from_code(w.boot.loader).ok_or_else(|| unknown("bootloader"))? {
-            Loader::Adafruit => {
-                Bootloader::Adafruit(Some(w.boot.bootloader).filter(|v| *v != [0; 3]))
-            }
-            Loader::Nordic => Bootloader::Nordic,
-        },
-        softdevice: softdevice(
-            w.boot.softdevice_fwid,
-            w.boot.softdevice_id,
-            w.boot.softdevice_version,
-        ),
+        bootloader: bootloader(&w.boot)?,
+        softdevice: softdevice(&w.boot),
         uptime_ms: w.uptime_ms,
-        reset_cause: w.boot.reset_cause,
+        reset_cause: w.reset_cause,
         channel: w.channel,
         usb_live: w.usb_live,
         usb_suspended: w.usb_suspended,
@@ -921,16 +966,48 @@ pub(crate) mod tests {
     fn a_board_name_holds_only_the_characters_zephyr_names_boards_with() {
         let reply = |name: &[u8]| {
             let mut out = [0; diagwire::PAYLOAD_MAX];
-            let n = diagwire::encode_board(&mut out, name);
+            let n = diagwire::encode_board(&mut out, name, &diagwire::Identity::default());
             out[..n].to_vec()
         };
         assert_eq!(
-            read_board(&reply(b"holyiot_nrf52840_usb")).unwrap(),
+            read_board(&reply(b"holyiot_nrf52840_usb")).unwrap().name,
             "holyiot_nrf52840_usb"
         );
         for name in [&b"../x"[..], b"Pro", b"a b", b"a\n", b"", b"\xff"] {
             assert!(read_board(&reply(name)).is_err(), "{name:?}");
         }
+    }
+
+    #[test]
+    fn a_board_reply_gives_what_the_board_runs_from_format_2_on() {
+        assert_eq!(
+            read_board(&fixture("frozen/board-2.hex")).unwrap(),
+            BoardReply {
+                name: "promicro_nrf52840".into(),
+                identity: Some(Identity {
+                    firmware_version: [0, 12, 0],
+                    commit: Some(Commit {
+                        hash: [0x56, 0xea, 0x0a, 0x1f, 0x0c, 0xc1, 0x97, 0x42],
+                        dirty: true,
+                    }),
+                    build_id: [0x3b, 0x0b, 0xdc, 0xb9, 0x8d, 0x22, 0xe0, 0x21],
+                    image_start: 0x26000,
+                    bootloader: Bootloader::Adafruit(Some([0, 6, 0])),
+                    softdevice: SoftDevice::Named {
+                        id: 140,
+                        version: Some([6, 1, 1]),
+                    },
+                }),
+            }
+        );
+        let mut outside_git = fixture("frozen/board-2.hex");
+        outside_git[2 + 17 + 3] = 0;
+        let identity = read_board(&outside_git).unwrap().identity.unwrap();
+        assert_eq!(identity.commit, None);
+        assert_eq!(
+            read_board(&fixture("frozen/board.hex")).unwrap().identity,
+            None
+        );
     }
 
     fn fixture_text(name: &str) -> String {

@@ -26,11 +26,10 @@ void bootinfo_nordic_serial(char out[BOOTINFO_NORDIC_SERIAL_LEN], uint32_t devic
 	}
 }
 
-void bootinfo_read(struct bootinfo *out, uint32_t reset_cause, uint32_t version_register,
+void bootinfo_read(struct bootinfo *out, uint32_t version_register,
 		   const uint8_t sd_info[BOOTINFO_SD_INFO_LEN])
 {
 	memset(out, 0, sizeof(*out));
-	out->reset_cause = reset_cause;
 	/* The bootloader packs major, minor and patch into the low three bytes. */
 	if ((version_register >> 24) == 0) {
 		out->bootloader[0] = version_register >> 16;

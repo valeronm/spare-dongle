@@ -133,19 +133,61 @@ fn forced_channels_go_in_the_low_bytes_of_the_arg() {
 }
 
 const HOLYIOT: &[u8] = b"holyiot_nrf52840_usb";
+const PROMICRO: &[u8] = b"promicro_nrf52840";
+
+fn identity() -> Identity {
+    Identity {
+        firmware_version: [0, 12, 0],
+        commit_known: true,
+        dirty: true,
+        commit: [0x56, 0xea, 0x0a, 0x1f, 0x0c, 0xc1, 0x97, 0x42],
+        build_id: [0x3b, 0x0b, 0xdc, 0xb9, 0x8d, 0x22, 0xe0, 0x21],
+        image_start: 0x26000,
+        boot: Bootinfo {
+            bootloader: [0, 6, 0],
+            loader: Loader::Adafruit as u8,
+            softdevice_fwid: 0xb6,
+            softdevice_id: 0x8c,
+            softdevice_version: 6_001_001,
+        },
+    }
+}
 
 #[test]
-fn a_board_reply_gives_the_name_in_any_format() {
-    let mut later = fixture("frozen/board.hex");
-    later[0] = 2;
-    later.extend([0xaa, 0xbb]);
-    assert_eq!(decode_board(&later), Ok(HOLYIOT));
+fn a_board_reply_in_format_1_gives_the_name_alone() {
     let mut padded = fixture("frozen/board.hex");
     padded.resize(2 * CHUNK, 0);
-    assert_eq!(decode_board(&padded), Ok(HOLYIOT));
+    assert_eq!(
+        decode_board(&padded),
+        Ok(Board {
+            name: HOLYIOT,
+            identity: None
+        })
+    );
     let cut = fixture("frozen/board.hex");
     assert_eq!(decode_board(&cut[..cut.len() - 1]), Err(Short));
     assert_eq!(decode_board(&[]), Err(Short));
+}
+
+#[test]
+fn a_board_reply_in_format_2_or_later_gives_the_name_and_identity() {
+    let board = fixture("frozen/board-2.hex");
+    let mut encoded = [0; PAYLOAD_MAX];
+    let n = encode_board(&mut encoded, PROMICRO, &identity());
+    assert_eq!(encoded[..n], board);
+
+    let mut later = board.clone();
+    later[0] = 3;
+    later.extend([0xaa, 0xbb]);
+    later.resize(2 * CHUNK, 0);
+    assert_eq!(
+        decode_board(&later),
+        Ok(Board {
+            name: PROMICRO,
+            identity: Some(identity())
+        })
+    );
+    assert_eq!(decode_board(&board[..board.len() - 1]), Err(Short));
 }
 
 #[test]
@@ -162,9 +204,6 @@ fn a_board_of_any_release_is_reached_as_the_frozen_fixtures_hold() {
 
     let header = fixture("frozen/board-part.hex");
     let board = fixture("frozen/board.hex");
-    let mut encoded = [0; PAYLOAD_MAX];
-    let n = encode_board(&mut encoded, HOLYIOT);
-    assert_eq!(encoded[..n], board);
     let mut report = [0xaa; REPORT_LEN];
     part(&mut report, &asked, &board, 0);
     assert_eq!(report[..header.len()], header);
@@ -174,7 +213,7 @@ fn a_board_of_any_release_is_reached_as_the_frozen_fixtures_hold() {
     let Some(Part::Data { chunk, .. }) = parse_part(&frozen) else {
         panic!("the frozen board reply reads as no data part");
     };
-    assert_eq!(decode_board(chunk), Ok(HOLYIOT));
+    assert_eq!(decode_board(chunk).map(|b| b.name), Ok(HOLYIOT));
 
     let refusal = fixture("frozen/unknown-command.hex");
     error_report(&mut report, &asked, ErrorCode::UnknownCommand as u8, 0);

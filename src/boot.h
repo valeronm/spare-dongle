@@ -16,7 +16,7 @@ struct usbd_desc_node;
 struct usbd_desc_node *boot_serial_descriptor(void);
 
 /* What the bootloader left behind. */
-void boot_read(struct bootinfo *out, uint32_t reset_cause);
+void boot_read(struct bootinfo *out);
 
 /* Restarts the firmware on purpose, which the boot count does not hold against it. */
 FUNC_NORETURN void boot_restart(void);

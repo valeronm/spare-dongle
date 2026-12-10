@@ -5,6 +5,7 @@
 #include <zephyr/sys/printk.h>
 #include "blink.h"
 #include "boot.h"
+#include "build_commit.h"
 #include "clock.h"
 #include "core.h"
 #include "diag.h"
@@ -27,7 +28,8 @@ static K_MUTEX_DEFINE(reports_lock);
 static struct k_sem reports_ready[REPORT_IFACES];
 
 static enum protocol active;
-static struct bootinfo boot_info;
+static struct diag_identity identity;
+static uint32_t boot_reset_cause;
 static struct reports reports;
 static atomic_t host_leds;
 static atomic_t leds_changed;
@@ -260,7 +262,7 @@ void core_start_history(const struct core_loop *l)
 	history_init(&history, k_uptime_get(), &(struct history_totals){0});
 	log_event(DEVICE_NO_SLOT, DEVICE_NO_KIND,
 		  (struct diag_detail){.tag = DIAG_DETAIL_BOOT,
-				       .BOOT = {.reset_cause = boot_info.reset_cause}});
+				       .BOOT = {.reset_cause = boot_reset_cause}});
 }
 
 void core_count(enum core_counter c)
@@ -952,7 +954,11 @@ static void on_usb_leds(uint8_t leds)
 	atomic_set(&leds_changed, 1);
 }
 
-void core_start(enum protocol protocol, const struct bootinfo *boot)
+/* The linker's GNU build ID note: a header, then the hash. */
+extern const uint8_t build_id_note[];
+#define BUILD_ID_NOTE_HEADER 16
+
+void core_start(enum protocol protocol, const struct bootinfo *boot, uint32_t reset_cause)
 {
 	static const struct usb_callbacks usb_cb = {
 		.on_live = on_usb_live,
@@ -963,7 +969,16 @@ void core_start(enum protocol protocol, const struct bootinfo *boot)
 	int err;
 
 	active = protocol;
-	boot_info = *boot;
+	boot_reset_cause = reset_cause;
+	identity = (struct diag_identity){
+		.commit_known = BUILD_COMMIT_KNOWN,
+		.dirty = BUILD_COMMIT_DIRTY,
+		.commit = BUILD_COMMIT,
+		.image_start = CONFIG_FLASH_BASE_ADDRESS + CONFIG_FLASH_LOAD_OFFSET,
+		.boot = *boot,
+	};
+	memcpy(identity.firmware_version, core_firmware_version, sizeof(identity.firmware_version));
+	memcpy(identity.build_id, &build_id_note[BUILD_ID_NOTE_HEADER], sizeof(identity.build_id));
 	reports_init(&reports);
 	for (int iface = 0; iface < REPORT_IFACES; iface++) {
 		k_sem_init(&reports_ready[iface], 0, 1);
@@ -980,7 +995,7 @@ void core_start(enum protocol protocol, const struct bootinfo *boot)
 
 uint32_t core_reset_cause(void)
 {
-	return boot_info.reset_cause;
+	return boot_reset_cause;
 }
 
 void core_fill_status(struct diag_status *st, uint8_t slot)
@@ -995,7 +1010,8 @@ void core_fill_status(struct diag_status *st, uint8_t slot)
 	unlock_reports(0);
 	*st = (struct diag_status){
 		.uptime_ms = (uint64_t)k_uptime_get(),
-		.boot = boot_info,
+		.boot = identity.boot,
+		.reset_cause = boot_reset_cause,
 		.radio_failed = radio_failed,
 		.protocol = active,
 		.usb_live = usb_live(),
@@ -1109,7 +1125,7 @@ bool core_take_request(struct diag_request *out)
 		case DIAG_COMMAND_BOARD:
 			diag_reply(out, payload,
 				   diag_encode_board(payload, DIAG_PAYLOAD_MAX, board_name,
-						     sizeof(board_name) - 1),
+						     sizeof(board_name) - 1, &identity),
 				   DIAG_AFTER_NONE);
 			break;
 		case DIAG_COMMAND_REBOOT:

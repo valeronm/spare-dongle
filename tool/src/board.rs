@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::device::{self, Refused, dongles};
 use crate::platform::{usable_port, wait_for_access};
-use crate::protocol::{Action, ErrorCode, Loader, Status, VersionMismatch};
+use crate::protocol::{Action, BoardReply, ErrorCode, Loader, Status, VersionMismatch};
 
 const ADAFRUIT: u16 = 0x239a;
 const BOOTLOADER: u16 = 0x00b3;
@@ -284,8 +284,8 @@ pub fn name(board: &Board) -> Result<String> {
 }
 
 /// Firmware from before the command ran only on the Pro Micro.
-fn reported_name(reply: Result<String>) -> Result<String> {
-    match reply {
+fn reported_name(reply: Result<BoardReply>) -> Result<String> {
+    match reply.map(|b| b.name) {
         Err(e)
             if e.downcast_ref::<Refused>()
                 .is_some_and(|r| r.code == Ok(ErrorCode::UnknownCommand)) =>

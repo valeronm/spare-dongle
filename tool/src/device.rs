@@ -3,10 +3,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 
 use crate::protocol::{
-    Action, CHUNK, Command, ErrorCode, Event, HeardDevice, Minute, NoiseChannel, Part, Protocol,
-    REPORT_LEN, Reader, SlotStatus, Status, StoredDevice, VersionMismatch, Watch, channels_arg,
-    decode_events, decode_minutes, decode_noise, decode_watch, is_reply_to, parse_part, read_board,
-    read_devices, read_heard, read_protocol, read_status, request, shown_slots,
+    Action, BoardReply, CHUNK, Command, ErrorCode, Event, HeardDevice, Minute, NoiseChannel, Part,
+    Protocol, REPORT_LEN, Reader, SlotStatus, Status, StoredDevice, VersionMismatch, Watch,
+    channels_arg, decode_events, decode_minutes, decode_noise, decode_watch, is_reply_to,
+    parse_part, read_board, read_devices, read_heard, read_protocol, read_status, request,
+    shown_slots,
 };
 use crate::protocol::{ErrorText as _, ProtocolInfo as _};
 
@@ -239,7 +240,7 @@ impl<T: Transport> Device<T> {
         Ok((running, r.u8()? != 0))
     }
 
-    pub fn board(&mut self) -> Result<String> {
+    pub fn board(&mut self) -> Result<BoardReply> {
         read_board(&self.call(Command::Board, 0, TIMEOUT)?)
     }
 

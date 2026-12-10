@@ -78,7 +78,7 @@ struct rx_item {
 };
 
 /* Starts USB, the report senders and the watchdog for the protocol this boot runs. */
-void core_start(enum protocol active, const struct bootinfo *boot);
+void core_start(enum protocol active, const struct bootinfo *boot, uint32_t reset_cause);
 uint32_t core_reset_cause(void);
 /* Blocks until the radio starts, retrying each second. */
 void core_start_radio(const struct radio_config *rc);

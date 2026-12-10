@@ -14,6 +14,7 @@ include = [
 [export.rename]
 "Request" = "diag_request"
 "Bootinfo" = "bootinfo"
+"Identity" = "diag_identity"
 "Battery" = "device_battery"
 "Slot" = "diag_slot"
 "LinkParams" = "diag_link_params"

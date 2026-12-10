@@ -26,8 +26,8 @@ static void test_status_matches_fixture(void)
 {
 	const struct diag_status s = {
 		.firmware_version = {1, 2, 3},
-		.boot = {.reset_cause = 1,
-			 .bootloader = {0, 6, 0},
+		.reset_cause = 1,
+		.boot = {.bootloader = {0, 6, 0},
 			 .loader = BOOTLOADER_ADAFRUIT,
 			 .softdevice_fwid = 0x00b6,
 			 .softdevice_id = 140,
@@ -75,7 +75,8 @@ static void test_a_mouse_slot_status_matches_fixture(void)
 {
 	const struct diag_status s = {
 		.firmware_version = {1, 2, 3},
-		.boot = {.reset_cause = 1, .loader = BOOTLOADER_NORDIC},
+		.reset_cause = 1,
+		.boot = {.loader = BOOTLOADER_NORDIC},
 		.uptime_ms = 0x0102030405ull,
 		.usb_live = true,
 		.dropped = 2,
@@ -234,12 +235,25 @@ static void test_heard_devices_match_fixture(void)
 
 static void test_board_matches_fixture(void)
 {
-	static const uint8_t name[] = "holyiot_nrf52840_usb";
+	static const uint8_t name[] = "promicro_nrf52840";
+	static const struct diag_identity identity = {
+		.firmware_version = {0, 12, 0},
+		.commit_known = true,
+		.dirty = true,
+		.commit = {0x56, 0xea, 0x0a, 0x1f, 0x0c, 0xc1, 0x97, 0x42},
+		.build_id = {0x3b, 0x0b, 0xdc, 0xb9, 0x8d, 0x22, 0xe0, 0x21},
+		.image_start = 0x26000,
+		.boot = {.bootloader = {0, 6, 0},
+			 .loader = BOOTLOADER_ADAFRUIT,
+			 .softdevice_fwid = 0x00b6,
+			 .softdevice_id = 140,
+			 .softdevice_version = 6001001},
+	};
 	uint8_t got[DIAG_PAYLOAD_MAX];
 	uint8_t want[DIAG_PAYLOAD_MAX];
-	size_t want_len = load_fixture("frozen/board.hex", want, sizeof(want));
+	size_t want_len = load_fixture("frozen/board-2.hex", want, sizeof(want));
 
-	CHECK_EQ(diag_encode_board(got, sizeof(got), name, sizeof(name) - 1), want_len);
+	CHECK_EQ(diag_encode_board(got, sizeof(got), name, sizeof(name) - 1, &identity), want_len);
 	CHECK_MEM(got, want, want_len);
 }
 

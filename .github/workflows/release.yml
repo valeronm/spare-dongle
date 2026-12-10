@@ -74,13 +74,16 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: west init -m https://github.com/nrfconnect/sdk-nrf --mr "$NCS" ncs
       - run: cd ncs && west update --narrow -o=--depth=1
-      # A second build in another build folder must give the same ELF.
+      # A second build in another build folder must give the same ELF, and a release's firmware
+      # names a clean commit: git in the container can refuse a checkout another user owns.
       - run: |
           for board in $BOARDS; do
             name=${board%%/*}
             BOARD=$board spare-dongle/tools/build-firmware.sh ncs "build/$name"
             BOARD=$board spare-dongle/tools/build-firmware.sh ncs "build/$name-again"
             cmp "build/$name/zephyr/zephyr.elf" "build/$name-again/zephyr/zephyr.elf"
+            grep -qx '#define BUILD_COMMIT_KNOWN true' "build/$name/build_commit/build_commit.h"
+            grep -qx '#define BUILD_COMMIT_DIRTY false' "build/$name/build_commit/build_commit.h"
             cp "build/$name/zephyr/zephyr.uf2" "spare-dongle-$VERSION-$name.uf2"
           done
       - uses: actions/upload-artifact@v7
