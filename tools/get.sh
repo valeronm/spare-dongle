@@ -5,6 +5,7 @@ set -eu
 
 name="spare-dongle"
 repo="valeronm/$name"
+releases="https://github.com/$repo/releases"
 prefix="${PREFIX:-$HOME/.local/bin}"
 
 command -v curl >/dev/null 2>&1 || { echo "get.sh: curl is required" >&2; exit 1; }
@@ -29,7 +30,7 @@ case "$(uname -sm)" in
 esac
 
 # The API is rate-limited without a token; the latest-release redirect is not.
-tag=$(curl -fsSIL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" | sed 's#.*/##')
+tag=$(curl -fsSIL -o /dev/null -w '%{url_effective}' "$releases/latest" | sed 's#.*/##')
 case "$tag" in
   v[0-9]*) ;;
   *)
@@ -38,7 +39,7 @@ case "$tag" in
     ;;
 esac
 version="${tag#v}"
-base="https://github.com/$repo/releases/download/$tag"
+base="$releases/download/$tag"
 dir="$name-$version-$platform"
 archive="$dir.tar.gz"
 
@@ -62,12 +63,13 @@ fetch_verified() {
 fetch_verified "$archive"
 tar xzf "$tmp/$archive" -C "$tmp"
 
+tool="$prefix/$name"
 mkdir -p "$prefix"
-install -m 0755 "$tmp/$dir/$name" "$prefix/$name"
-echo "$name $version installed to $prefix/$name"
+install -m 0755 "$tmp/$dir/$name" "$tool"
+echo "$name $version installed to $tool"
 
 share="$HOME/.local/share/$name"
-mkdir -p "$share"
+keep() { mkdir -p "$share" && install -m 0644 "$1" "$share/$2"; }
 
 # Piped from curl, the script's stdin is the script itself.
 can_ask() { (: </dev/tty) 2>/dev/null; }
@@ -80,7 +82,7 @@ ask() {
 
 rules="70-$name.rules"
 if [ -f "$tmp/$dir/$rules" ]; then
-  install -m 0644 "$tmp/$dir/$rules" "$share/$rules"
+  keep "$tmp/$dir/$rules" "$rules"
   if ! cmp -s "$share/$rules" "/etc/udev/rules.d/$rules"; then
     if ask "Install the udev rule that lets $name reach the board without root, using sudo?" &&
       sudo cp "$share/$rules" /etc/udev/rules.d/ &&
@@ -96,18 +98,18 @@ if [ -f "$tmp/$dir/$rules" ]; then
   fi
 fi
 
-if ! board=$("$prefix/$name" board); then
+if ! board=$("$tool" board); then
   echo "No firmware saved. Once \`$name board\` names the dongle or board, run this installer again,"
-  echo "or download its .uf2 from https://github.com/$repo/releases/tag/$tag"
+  echo "or download its .uf2 from $releases/tag/$tag"
   exit 0
 fi
 firmware="$name-$version-$board.uf2"
 fetch_verified "$firmware"
-install -m 0644 "$tmp/$firmware" "$share/$firmware"
+keep "$tmp/$firmware" "$firmware"
 echo "firmware $version saved to $share/$firmware"
 
-if can_ask && "$prefix/$name" flash "$share/$firmware" </dev/tty; then
+if can_ask && "$tool" flash "$share/$firmware" </dev/tty; then
   exit 0
 fi
 echo "To flash it onto a plugged-in dongle or board:"
-printf '  "%s" flash "%s"\n' "$prefix/$name" "$share/$firmware"
+printf '  "%s" flash "%s"\n' "$tool" "$share/$firmware"
