@@ -1350,20 +1350,52 @@ fn the_dongle_box_title_holds_the_firmware_version() {
 fn i_shows_the_board_the_firmware_and_the_reset_cause_until_any_key() {
     let mut app = app_with(status_of(Protocol::Bluetooth));
     press(&mut app, 'i');
+    let terminal = drawn(&mut app);
+    let rows = screen(&terminal);
+    let (top, left) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(y, r)| r.find("┃ board").map(|x| (y, r[..x].chars().count() + 2)))
+        .unwrap();
+    let shown: Vec<String> = rows[top..top + 8]
+        .iter()
+        .map(|r| {
+            let row: String = r.chars().skip(left).take_while(|&c| c != '┃').collect();
+            row.trim_end().to_string()
+        })
+        .collect();
     assert_eq!(
-        boxed(&mut app),
+        shown,
         [
-            "Info",
-            "board promicro_nrf52840, bootloader Adafruit 0.6.0,",
-            "SoftDevice S140 6.1.1",
-            "firmware 0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID",
-            "3b0bdcb98d22e021",
-            "reset by pin",
-            concat!("tool ", env!("CARGO_PKG_VERSION")),
-            "",
-            "any key closes"
+            "board         promicro_nrf52840",
+            "  bootloader  Adafruit 0.6.0",
+            "  SoftDevice  S140 6.1.1",
+            "firmware      0.12.0",
+            "  commit      56ea0a1f0cc19742 (dirty)",
+            "  build ID    3b0bdcb98d22e021",
+            "reset by      pin",
+            concat!("tool          ", env!("CARGO_PKG_VERSION")),
         ]
     );
+    for (row, label, value) in [
+        (0, "board", "promicro_nrf52840"),
+        (1, "bootloader", "Adafruit 0.6.0"),
+        (5, "build ID", "3b0bdcb98d22e021"),
+        (6, "reset by", "pin"),
+    ] {
+        let row = (top + row) as u16;
+        assert!(
+            cell_at(&terminal, row, label)
+                .modifier
+                .contains(Modifier::DIM)
+        );
+        assert!(
+            !cell_at(&terminal, row, value)
+                .modifier
+                .contains(Modifier::DIM)
+        );
+    }
+    assert_eq!(boxed(&mut app).last().unwrap(), "any key closes");
     press(&mut app, 'x');
     assert!(boxed(&mut app).is_empty());
 }
@@ -2585,6 +2617,47 @@ fn the_view_opens_the_first_dongle_by_serial_and_tab_steps_through_them() {
     app.handle(KeyCode::Tab);
     app.poll();
     assert!(dongle_shown(&mut app).0.contains("dongle 1 of 2 · AA"));
+}
+
+#[test]
+fn the_info_box_stays_open_while_tab_steps_through_the_dongles() {
+    let (mut app, _) = plugged_in(
+        None,
+        &[("BB", Protocol::Bluetooth), ("AA", Protocol::Nuphy)],
+    );
+    app.poll();
+    press(&mut app, 'i');
+    assert_eq!(
+        boxed(&mut app).last().unwrap(),
+        "tab dongle  any other key closes"
+    );
+    app.handle(KeyCode::Tab);
+    app.poll();
+    assert!(dongle_shown(&mut app).0.contains("dongle 2 of 2 · BB"));
+    assert_eq!(boxed(&mut app).first().unwrap(), "Info");
+    press(&mut app, 'x');
+    assert!(boxed(&mut app).is_empty());
+    app.handle(KeyCode::Tab);
+    app.poll();
+    assert!(boxed(&mut app).is_empty());
+}
+
+#[test]
+fn an_info_box_open_at_tab_opens_once_the_next_dongle_does() {
+    let (mut app, plugged) = plugged_in(
+        None,
+        &[("AA", Protocol::Nuphy), ("BB", Protocol::Bluetooth)],
+    );
+    app.poll();
+    press(&mut app, 'i');
+    let opened = std::mem::take(&mut plugged.borrow_mut()[1].1);
+    app.handle(KeyCode::Tab);
+    app.poll();
+    assert!(app.session_mut().is_none());
+    plugged.borrow_mut()[1].1 = opened;
+    app.poll();
+    assert!(dongle_shown(&mut app).0.contains("dongle 2 of 2 · BB"));
+    assert_eq!(boxed(&mut app).first().unwrap(), "Info");
 }
 
 #[test]

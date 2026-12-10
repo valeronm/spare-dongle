@@ -9,6 +9,7 @@
 - The installer shows what each plugged-in board runs and marks one already on the release it
   installs.
 - `status` and the live view's info box show the commit and build ID of the firmware.
+- With several dongles plugged in, `tab` keeps the live view's info box open on the next dongle.
 
 ### Changed
 

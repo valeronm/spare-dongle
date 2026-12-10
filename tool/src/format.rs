@@ -756,7 +756,7 @@ const RESET_CAUSES: [&str; 17] = [
     "flash",
 ];
 
-fn reset_causes(bits: u32) -> String {
+pub fn reset_causes(bits: u32) -> String {
     let names: Vec<_> = RESET_CAUSES
         .iter()
         .enumerate()
@@ -779,6 +779,19 @@ pub fn version<T: std::fmt::Display>([major, minor, patch]: [T; 3]) -> String {
 }
 
 pub fn board_and_firmware(r: &Running) -> [String; 2] {
+    let [(_, board), (_, bootloader), (_, softdevice)] = board_facts(r);
+    let softdevice = match r.identity.softdevice {
+        SoftDevice::Absent => "no SoftDevice".into(),
+        _ => format!("SoftDevice {softdevice}"),
+    };
+    let [(_, firmware), (_, commit), (_, build_id)] = firmware_facts(r);
+    [
+        format!("{board}, bootloader {bootloader}, {softdevice}"),
+        format!("{firmware}, commit {commit}, build ID {build_id}"),
+    ]
+}
+
+pub fn board_facts(r: &Running) -> [(&'static str, String); 3] {
     let i = &r.identity;
     let bootloader = match i.bootloader {
         Bootloader::Adafruit(Some(v)) => format!("Adafruit {}", version(v)),
@@ -786,24 +799,30 @@ pub fn board_and_firmware(r: &Running) -> [String; 2] {
         Bootloader::Nordic => "Nordic USB DFU".into(),
     };
     let softdevice = match i.softdevice {
-        SoftDevice::Absent => "no SoftDevice".into(),
-        SoftDevice::Unnamed { fwid } => format!("SoftDevice FWID {fwid:#06x}"),
+        SoftDevice::Absent => "none".into(),
+        SoftDevice::Unnamed { fwid } => format!("FWID {fwid:#06x}"),
         SoftDevice::Named { id, version } => {
             let version = version.map_or(String::new(), |v| format!(" {}", self::version(v)));
-            format!("SoftDevice S{id}{version}")
+            format!("S{id}{version}")
         }
     };
+    [
+        ("board", r.board.clone()),
+        ("bootloader", bootloader),
+        ("SoftDevice", softdevice),
+    ]
+}
+
+pub fn firmware_facts(r: &Running) -> [(&'static str, String); 3] {
+    let i = &r.identity;
     let commit = match i.commit {
         Some(c) => format!("{}{}", hex(&c.hash), if c.dirty { " (dirty)" } else { "" }),
         None => "unknown".into(),
     };
     [
-        format!("{}, bootloader {bootloader}, {softdevice}", r.board),
-        format!(
-            "{}, commit {commit}, build ID {}",
-            version(i.firmware_version),
-            hex(&i.build_id)
-        ),
+        ("firmware", version(i.firmware_version)),
+        ("commit", commit),
+        ("build ID", hex(&i.build_id)),
     ]
 }
 

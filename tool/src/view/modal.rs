@@ -7,9 +7,10 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Padding, Paragraph},
 };
 
+use super::TAB_HINT;
 use super::draw::{BOLD, padded};
 use crate::format::{
-    action_question, board_and_firmware, forget_question, reset_by, switch_question,
+    action_question, board_facts, firmware_facts, forget_question, reset_causes, switch_question,
 };
 use crate::protocol::{Action, Protocol, ProtocolInfo as _, Running, Status, StoredDevice};
 
@@ -187,19 +188,44 @@ pub(super) fn words(text: &str) -> Vec<Span<'static>> {
     text.split(' ').map(|w| Span::raw(w.to_string())).collect()
 }
 
-pub(super) fn info_modal(s: &Status, running: &Running) -> Modal {
-    let [board, firmware] = board_and_firmware(running);
-    let rows = [
-        format!("board {board}"),
-        format!("firmware {firmware}"),
-        reset_by(s.reset_cause),
-        concat!("tool ", env!("CARGO_PKG_VERSION")).to_string(),
-    ];
+pub(super) fn info_modal(s: &Status, running: &Running, tab: bool) -> Modal {
+    let grouped = |[(head, value), facts @ ..]: [(&'static str, String); 3]| {
+        std::iter::once((head.to_string(), value))
+            .chain(facts.map(|(label, value)| (format!("  {label}"), value)))
+    };
+    let rows: Vec<(String, String)> = grouped(board_facts(running))
+        .chain(grouped(firmware_facts(running)))
+        .chain([
+            ("reset by".into(), reset_causes(s.reset_cause)),
+            ("tool".into(), env!("CARGO_PKG_VERSION").to_string()),
+        ])
+        .collect();
+    let width = rows.iter().map(|(label, _)| label.len()).max().unwrap_or(0) + 2;
+    let body = rows
+        .into_iter()
+        .map(|(label, value)| {
+            vec![Line::from(vec![
+                Span::styled(
+                    format!("{label:width$}"),
+                    Style::new().add_modifier(Modifier::DIM),
+                ),
+                Span::raw(value),
+            ])]
+        })
+        .collect();
+    let (keys, note) = if tab {
+        (
+            vec![(TAB_HINT.0.into(), TAB_HINT.1.into())],
+            "any other key closes",
+        )
+    } else {
+        (Vec::new(), "any key closes")
+    };
     Modal {
         title: "Info",
-        body: rows.iter().map(|row| paragraph(row)).collect(),
-        keys: Vec::new(),
-        note: Some("any key closes"),
+        body,
+        keys,
+        note: Some(note),
         color: HINT_COLOR,
     }
 }

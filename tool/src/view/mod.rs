@@ -43,7 +43,7 @@ enum Key {
     Info,
 }
 
-const TAB_HINT: (&str, &str) = ("tab", "dongle");
+pub(super) const TAB_HINT: (&str, &str) = ("tab", "dongle");
 
 /// The key that steps each kind's panel, in the panels' order from left to right.
 const PANEL_KEYS: [(char, DeviceKind, &str); 2] = [
@@ -120,6 +120,8 @@ enum Overlay {
     Confirming(Prompt),
     /// Closed by any key.
     Notice(Modal),
+    /// Closed by any key but tab, which keeps it open on the next dongle.
+    Info,
 }
 
 enum Pane {
@@ -176,6 +178,8 @@ struct App<T: Transport = device::HidTransport> {
     found: Vec<String>,
     connection: Connection<T>,
     drawn: Drawn,
+    /// Whether the info box was open when tab left the previous dongle.
+    info_on_connect: bool,
 }
 
 enum Outcome {
@@ -266,8 +270,11 @@ impl<T: Transport> App<T> {
                 };
                 match self.dongles.open(serial) {
                     Ok((device, status, running)) => {
-                        self.connection =
-                            Connection::Connected(Session::new(device, status.clone(), running));
+                        let mut session = Session::new(device, status.clone(), running);
+                        if std::mem::take(&mut self.info_on_connect) {
+                            session.overlay = Some(Overlay::Info);
+                        }
+                        self.connection = Connection::Connected(session);
                         Ok(status)
                     }
                     Err(e) => {
@@ -409,7 +416,7 @@ impl<T: Transport> Session<T> {
                     Outcome::Answer(prompt)
                 });
             }
-            Some(Overlay::Notice(_)) => return None,
+            Some(Overlay::Notice(_) | Overlay::Info) => return None,
             None => {}
         }
         if key == KeyCode::Esc && matches!(self.shown(), Some(Shown::Pairing)) {
@@ -446,12 +453,7 @@ impl<T: Transport> Session<T> {
                 Some(Key::Pair) => return self.pair(),
                 Some(Key::Moves) => self.show_moves(),
                 Some(Key::Devices) => self.show_devices(),
-                Some(Key::Info) => {
-                    self.overlay = Some(Overlay::Notice(info_modal(
-                        &self.history.status,
-                        &self.running,
-                    )));
-                }
+                Some(Key::Info) => self.overlay = Some(Overlay::Info),
                 None => {}
             },
             KeyCode::Esc => self.pane = Pane::History,
@@ -617,9 +619,9 @@ impl<T: Transport> Session<T> {
         }
     }
 
-    fn modal(&self) -> Option<Modal> {
+    fn modal(&self, tab: bool) -> Option<Modal> {
         match self.shown()? {
-            Shown::Overlay => self.overlay_modal(),
+            Shown::Overlay => self.overlay_modal(tab),
             Shown::ReplyFailed => self
                 .refresh_error
                 .as_ref()
@@ -692,7 +694,7 @@ impl<T: Transport> Session<T> {
         })
     }
 
-    fn overlay_modal(&self) -> Option<Modal> {
+    fn overlay_modal(&self, tab: bool) -> Option<Modal> {
         Some(match self.overlay.as_ref()? {
             Overlay::ChoosingProtocol => protocol_choice(self.protocol()),
             Overlay::Confirming(p) => Modal::question(
@@ -701,6 +703,7 @@ impl<T: Transport> Session<T> {
                 vec![("y".into(), "yes".into())],
             ),
             Overlay::Notice(m) => m.clone(),
+            Overlay::Info => info_modal(&self.history.status, &self.running, tab),
         })
     }
 
@@ -748,12 +751,16 @@ impl<T: Transport> App<T> {
             found: Vec::new(),
             connection: Connection::Disconnected(None),
             drawn: Drawn::default(),
+            info_on_connect: false,
         }
     }
 
     fn view(&self, width: usize) -> (Option<&Session<T>>, Vec<Line<'static>>) {
-        let tab = next_dongle(&self.found, self.shown.as_deref()).is_some();
-        self.connection.view(width, tab)
+        self.connection.view(width, self.can_tab())
+    }
+
+    fn can_tab(&self) -> bool {
+        next_dongle(&self.found, self.shown.as_deref()).is_some()
     }
 
     /// `None` while no other dongle is found.
@@ -791,6 +798,9 @@ impl<T: Transport> App<T> {
         if key == KeyCode::Tab
             && let Some(next) = next_dongle(&self.found, self.shown.as_deref())
         {
+            if let Connection::Connected(session) = &self.connection {
+                self.info_on_connect = matches!(session.overlay, Some(Overlay::Info));
+            }
             self.shown = Some(next.clone());
             self.connection = Connection::Disconnected(None);
             return Some(Outcome::Poll);
@@ -880,7 +890,7 @@ impl<T: Transport> App<T> {
         };
         let event_rows = draw_events(f, bottom, history);
         f.render_widget(Paragraph::new(help), footer);
-        if let Some(modal) = self.connection.modal() {
+        if let Some(modal) = self.connection.modal(self.can_tab()) {
             draw_modal(f, modal);
         }
         self.drawn = Drawn {
@@ -912,9 +922,9 @@ impl<T: Transport> Connection<T> {
         }
     }
 
-    fn modal(&self) -> Option<Modal> {
+    fn modal(&self, tab: bool) -> Option<Modal> {
         match self {
-            Connection::Connected(session) => session.modal(),
+            Connection::Connected(session) => session.modal(tab),
             Connection::Disconnected(why) => why
                 .as_deref()
                 .map(|why| Modal::trouble("Disconnected", why, None)),
