@@ -13,6 +13,7 @@ function(diagwire_build rust_target)
   # would otherwise replace the C library's for everything linked with it.
   add_custom_target(diagwire_build
     COMMAND ${CMAKE_COMMAND} -E env DIAGWIRE_HEADER=${dir}/diagwire.h
+      "RUSTFLAGS=--remap-path-prefix=${CMAKE_SOURCE_DIR}=CMAKE_SOURCE_DIR --remap-path-prefix=${dir}=DIAGWIRE"
       cargo build --profile ffi ${cargo_target}
       --manifest-path ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Cargo.toml --target-dir ${dir}
     COMMAND ${CMAKE_OBJCOPY} --wildcard --keep-global-symbol=diag_* --keep-global-symbol=hidmap_*

@@ -74,10 +74,13 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: west init -m https://github.com/nrfconnect/sdk-nrf --mr "$NCS" ncs
       - run: cd ncs && west update --narrow -o=--depth=1
+      # A second build in another build folder must give the same ELF.
       - run: |
           for board in $BOARDS; do
             name=${board%%/*}
             BOARD=$board spare-dongle/tools/build-firmware.sh ncs "build/$name"
+            BOARD=$board spare-dongle/tools/build-firmware.sh ncs "build/$name-again"
+            cmp "build/$name/zephyr/zephyr.elf" "build/$name-again/zephyr/zephyr.elf"
             cp "build/$name/zephyr/zephyr.uf2" "spare-dongle-$VERSION-$name.uf2"
           done
       - uses: actions/upload-artifact@v7

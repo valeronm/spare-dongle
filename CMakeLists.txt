@@ -4,6 +4,15 @@ list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(spare_dongle)
 
+# Zephyr maps these out of __FILE__ but leaves them in the debug info, so the ELF would depend on
+# where it was built.
+# Where several match, the last wins, and the build folder may sit inside the source.
+zephyr_compile_options(
+  -ffile-prefix-map=${ZEPHYR_SDK_INSTALL_DIR}=ZEPHYR_SDK
+  -ffile-prefix-map=${WEST_TOPDIR}=WEST_TOPDIR
+  -ffile-prefix-map=${CMAKE_SOURCE_DIR}=CMAKE_SOURCE_DIR
+  -ffile-prefix-map=${CMAKE_BINARY_DIR}=CMAKE_BINARY_DIR)
+
 set(manifest ${CMAKE_CURRENT_SOURCE_DIR}/tool/Cargo.toml)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${manifest})
 file(STRINGS ${manifest} version_line REGEX "^version = \"[0-9]+\\.[0-9]+\\.[0-9]+\"$" LIMIT_COUNT 1)
