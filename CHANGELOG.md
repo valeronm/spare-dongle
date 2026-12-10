@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.12.0] - 2026-12-10
 
 ### Added
 
@@ -419,7 +419,7 @@ First release.
 - `open-dongle flash` writes firmware to a running dongle, a board in its bootloader, or a new
   board.
 
-[Unreleased]: https://github.com/valeronm/spare-dongle/compare/v0.11.0...HEAD
+[0.12.0]: https://github.com/valeronm/spare-dongle/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/valeronm/spare-dongle/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/valeronm/spare-dongle/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/valeronm/spare-dongle/compare/v0.8.0...v0.9.0
