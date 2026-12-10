@@ -21,6 +21,11 @@ channel that decides the next channel move, each in place of the chart until `es
 also open pairing, step the link to the keyboard's next or previous channel, switch the protocol,
 restart the dongle into its firmware or its bootloader, and clear the history.
 
+With several dongles plugged in, the view opens the first by serial, or the one `--serial` names,
+and `tab` steps to the next. The dongle box's title then gives its place among them and its serial,
+as `dongle 1 of 2 · DE29F0FCD32C`. A dongle that restarts or is unplugged is waited for by its
+serial until `tab` moves on.
+
 ## Reading the dongle
 
 - `status`: the link, USB state and counter totals, and each device's signal, battery and

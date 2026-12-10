@@ -372,7 +372,13 @@ pub(super) fn terminal_title(status: Option<&Status>) -> String {
     }
 }
 
-pub(super) fn dongle_title(status: Option<&Status>) -> Line<'static> {
+/// `place` is `None` while the shown dongle is not among those found.
+pub(super) struct Among {
+    pub(super) place: Option<(usize, usize)>,
+    pub(super) serial: String,
+}
+
+pub(super) fn dongle_title(status: Option<&Status>, among: Option<&Among>) -> Line<'static> {
     let mut title = Line::from(crate::PRODUCT);
     if let Some(s) = status {
         title.push_span(Span::raw(format!(" {} · ", version(s.firmware_version))));
@@ -380,6 +386,14 @@ pub(super) fn dongle_title(status: Option<&Status>) -> Line<'static> {
             s.protocol().name(),
             BOLD.fg(protocol_color(s.protocol())),
         ));
+    }
+    if let Some(a) = among {
+        let place = a.place.map(|(at, of)| format!("dongle {at} of {of} · "));
+        title.push_span(Span::raw(format!(
+            " · {}{}",
+            place.unwrap_or_default(),
+            a.serial
+        )));
     }
     title
 }

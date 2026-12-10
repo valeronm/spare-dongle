@@ -324,6 +324,17 @@ pub fn dongles(api: &hidapi::HidApi) -> impl Iterator<Item = &hidapi::DeviceInfo
         .filter(|d| d.vendor_id() == VID && d.product_id() == PID && d.usage_page() == USAGE_PAGE)
 }
 
+pub fn serials() -> Result<Vec<String>> {
+    let api = hidapi::HidApi::new().context("starting hidapi")?;
+    Ok(dongles(&api)
+        .filter_map(|d| d.serial_number().map(str::to_string))
+        .collect())
+}
+
+pub fn none_found() -> anyhow::Error {
+    anyhow::anyhow!("no {} with a diagnostic interface found", crate::PRODUCT)
+}
+
 pub fn open(serial: Option<&str>) -> Result<(Device<HidTransport>, Status)> {
     open_unchecked(serial)?.checked()
 }
@@ -335,7 +346,7 @@ pub fn open_unchecked(serial: Option<&str>) -> Result<Device<HidTransport>> {
         .filter(|d| serial.is_none_or(|s| d.serial_number() == Some(s)))
         .collect();
     let info = match found.as_slice() {
-        [] => bail!("no {} with a diagnostic interface found", crate::PRODUCT),
+        [] => return Err(none_found()),
         [one] => *one,
         many => {
             let serials: Vec<_> = many.iter().filter_map(|d| d.serial_number()).collect();

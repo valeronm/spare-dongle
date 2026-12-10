@@ -4,6 +4,8 @@
 
 ### Added
 
+- With several dongles plugged in, the live view opens the first and `tab` switches between them,
+  instead of asking for `--serial`.
 - `spare-dongle boards` lists each plugged-in board with its serial and the name of its firmware
   image.
 

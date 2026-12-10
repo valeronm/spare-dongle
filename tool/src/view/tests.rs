@@ -153,6 +153,60 @@ fn silent() -> Device<Fake> {
     Device::new(Fake::new(|req| parts(req[0], req[1], &[])), 0)
 }
 
+struct NoDongles;
+
+impl<T: Transport> Dongles<T> for NoDongles {
+    fn serials(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn open(&self, _serial: &str) -> Result<(Device<T>, Status)> {
+        Err(device::none_found())
+    }
+}
+
+type Plugged = std::rc::Rc<std::cell::RefCell<Vec<(String, Option<Status>)>>>;
+
+/// A dongle without a status fails to open.
+struct FakeDongles(Plugged);
+
+impl Dongles<Fake> for FakeDongles {
+    fn serials(&self) -> Result<Vec<String>> {
+        Ok(self.0.borrow().iter().map(|(s, _)| s.clone()).collect())
+    }
+
+    fn open(&self, serial: &str) -> Result<(Device<Fake>, Status)> {
+        let plugged = self.0.borrow();
+        let (_, status) = plugged
+            .iter()
+            .find(|(s, _)| s == serial)
+            .ok_or_else(device::none_found)?;
+        let status = status
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("opening the dongle"))?;
+        Ok((silent(), status))
+    }
+}
+
+fn plugged_in(shown: Option<&str>, dongles: &[(&str, Protocol)]) -> (App<Fake>, Plugged) {
+    let plugged: Plugged = std::rc::Rc::new(std::cell::RefCell::new(
+        dongles
+            .iter()
+            .map(|(s, p)| (s.to_string(), Some(status_of(*p))))
+            .collect(),
+    ));
+    let app = App::new(
+        shown.map(str::to_string),
+        Box::new(FakeDongles(plugged.clone())),
+    );
+    (app, plugged)
+}
+
+fn dongle_shown(app: &mut App<Fake>) -> (String, String) {
+    let title = screen(&drawn(app))[0].trim_end().to_string();
+    (title, footer(app))
+}
+
 fn app_with(status: Status) -> App<Fake> {
     app_on(silent(), status)
 }
@@ -160,7 +214,7 @@ fn app_with(status: Status) -> App<Fake> {
 fn app_on<T: Transport>(device: Device<T>, status: Status) -> App<T> {
     let mut session = Session::new(device, status);
     session.history.boot = boot();
-    let mut app = App::new(None);
+    let mut app = App::new(None, Box::new(NoDongles));
     app.connection = Connection::Connected(session);
     app
 }
@@ -186,7 +240,7 @@ fn panel_in(protocol: Option<Protocol>, marked: Minute, height: u16) -> Vec<Stri
             h.slots[0].minutes[4].1 = marked;
             app
         }
-        None => App::new(None),
+        None => App::new(None, Box::new(NoDongles)),
     };
     let mut terminal = Terminal::new(TestBackend::new(60, height)).unwrap();
     terminal
@@ -256,7 +310,7 @@ fn boxed<T: Transport>(app: &mut App<T>) -> Vec<String> {
 
 fn footer<T: Transport>(app: &mut App<T>) -> String {
     let rows = screen(&drawn(app));
-    rows[rows.len() - app.connection.view(80).1.len()..]
+    rows[rows.len() - app.view(80).1.len()..]
         .iter()
         .map(|row| row.trim_end())
         .collect::<Vec<_>>()
@@ -480,7 +534,7 @@ fn the_nuphy_footer_is_one_line_of_hints() {
         "q quit",
     ];
     let line = hints.join("  ");
-    assert_eq!(texts(&app.connection.view(line.chars().count()).1), [line]);
+    assert_eq!(texts(&app.view(line.chars().count()).1), [line]);
 }
 
 #[test]
@@ -499,7 +553,7 @@ fn the_bluetooth_footer_offers_only_what_the_dongle_answers() {
         "esc back",
         "q quit",
     ];
-    assert_eq!(texts(&app.connection.view(200).1), [hints.join("  ")]);
+    assert_eq!(texts(&app.view(200).1), [hints.join("  ")]);
     for c in ['n', 'm'] {
         press(&mut app, c);
         assert!(session(&mut app).overlay.is_none(), "{c}");
@@ -617,7 +671,7 @@ fn drawn_at<T: Transport>(app: &mut App<T>, width: u16, height: u16) -> Vec<Stri
 }
 
 fn footer_at<T: Transport>(app: &App<T>, width: u16) -> String {
-    texts(&app.connection.view(usize::from(width)).1).join("\n")
+    texts(&app.view(usize::from(width)).1).join("\n")
 }
 
 /// A Bluetooth dongle with the MX Keys stored and the MX Master 3S connected.
@@ -676,7 +730,7 @@ fn narrowest_whole(mut app: App<Fake>) -> u16 {
     let dongle = texts(&dongle_lines(Some(&h.status)));
     let device_top = dongle.len() + 2;
     let boxes = [
-        (dongle_title(Some(&h.status)).to_string(), dongle),
+        (dongle_title(Some(&h.status), None).to_string(), dongle),
         (
             device_title(&h.status, device, None).to_string(),
             texts(&slot_lines(Some(&h.status), Some(device))),
@@ -1284,7 +1338,7 @@ fn a_refused_move_shows_why() {
 #[test]
 fn the_dongle_box_title_holds_the_firmware_version() {
     assert_eq!(
-        dongle_title(Some(&status_of(Protocol::Nuphy))).to_string(),
+        dongle_title(Some(&status_of(Protocol::Nuphy)), None).to_string(),
         format!("SpareDongle 1.2.3 · {}", Protocol::Nuphy.name())
     );
 }
@@ -2121,7 +2175,7 @@ fn the_arrows_scroll_the_chart_only_while_it_is_drawn() {
 
 #[test]
 fn a_disconnected_view_reads_only_q() {
-    let mut app: App<Fake> = App::new(None);
+    let mut app: App<Fake> = App::new(None, Box::new(NoDongles));
     assert!(app.handle(KeyCode::Char('n')).is_none());
     assert!(matches!(
         app.handle(KeyCode::Char('q')),
@@ -2497,4 +2551,90 @@ fn every_protocol_shows_the_busy_caption_beside_the_busy_strip() {
         let panel = strip_names(protocol);
         assert!(panel.contains(&caption), "{panel}");
     }
+}
+
+#[test]
+fn tab_steps_to_the_dongle_after_the_shown_one_and_wraps() {
+    let found = ["AA", "BB", "CC"].map(String::from);
+    assert_eq!(next_dongle(&found, Some("AA")), Some(&found[1]));
+    assert_eq!(next_dongle(&found, Some("CC")), Some(&found[0]));
+    assert_eq!(next_dongle(&found, Some("ZZ")), Some(&found[0]));
+    assert_eq!(next_dongle(&found, None), Some(&found[0]));
+    assert_eq!(next_dongle(&found[..1], Some("AA")), None);
+    assert_eq!(next_dongle(&[], Some("AA")), None);
+}
+
+#[test]
+fn the_view_opens_the_first_dongle_by_serial_and_tab_steps_through_them() {
+    let (mut app, _) = plugged_in(
+        None,
+        &[("BB", Protocol::Bluetooth), ("AA", Protocol::Nuphy)],
+    );
+    app.poll();
+    let (title, footer) = dongle_shown(&mut app);
+    assert!(title.contains("NuPhy · dongle 1 of 2 · AA"), "{title}");
+    assert!(footer.contains("tab dongle"), "{footer}");
+    assert!(matches!(app.handle(KeyCode::Tab), Some(Outcome::Poll)));
+    app.poll();
+    let (title, _) = dongle_shown(&mut app);
+    assert!(title.contains("Bluetooth · dongle 2 of 2 · BB"), "{title}");
+    app.handle(KeyCode::Tab);
+    app.poll();
+    assert!(dongle_shown(&mut app).0.contains("dongle 1 of 2 · AA"));
+}
+
+#[test]
+fn the_view_starts_on_the_dongle_its_serial_names() {
+    let (mut app, _) = plugged_in(
+        Some("BB"),
+        &[("AA", Protocol::Nuphy), ("BB", Protocol::Bluetooth)],
+    );
+    app.poll();
+    assert!(dongle_shown(&mut app).0.contains("dongle 2 of 2 · BB"));
+}
+
+#[test]
+fn one_dongle_shows_no_place_and_takes_no_tab() {
+    let (mut app, _) = plugged_in(None, &[("AA", Protocol::Nuphy)]);
+    app.poll();
+    let (title, footer) = dongle_shown(&mut app);
+    assert!(title.contains("SpareDongle 1.2.3 · NuPhy ─"), "{title}");
+    assert!(!footer.contains("tab"), "{footer}");
+    assert!(app.handle(KeyCode::Tab).is_none());
+}
+
+#[test]
+fn a_gone_dongle_is_waited_for_until_tab_steps_to_another() {
+    let (mut app, plugged) = plugged_in(
+        None,
+        &[("AA", Protocol::Nuphy), ("BB", Protocol::Bluetooth)],
+    );
+    app.poll();
+    plugged.borrow_mut().remove(0);
+    app.disconnect(&anyhow::anyhow!("reading from the dongle"));
+    app.poll();
+    assert!(app.session_mut().is_none());
+    let (title, footer) = dongle_shown(&mut app);
+    assert!(title.contains("SpareDongle · AA"), "{title}");
+    assert!(footer.contains("tab dongle"), "{footer}");
+    app.handle(KeyCode::Tab);
+    app.poll();
+    let (title, footer) = dongle_shown(&mut app);
+    assert!(title.contains("SpareDongle 1.2.3 · Bluetooth ─"), "{title}");
+    assert!(!footer.contains("tab"), "{footer}");
+}
+
+#[test]
+fn a_dongle_that_fails_to_open_is_waited_for_by_its_serial() {
+    let (mut app, plugged) = plugged_in(None, &[("BB", Protocol::Nuphy)]);
+    plugged.borrow_mut()[0].1 = None;
+    app.poll();
+    assert!(app.session_mut().is_none());
+    assert!(!footer(&mut app).contains("tab"));
+    plugged
+        .borrow_mut()
+        .push(("AA".into(), Some(status_of(Protocol::Bluetooth))));
+    app.poll();
+    assert!(app.session_mut().is_none());
+    assert!(footer(&mut app).contains("tab dongle"));
 }

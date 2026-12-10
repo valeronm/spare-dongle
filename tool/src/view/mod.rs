@@ -43,6 +43,8 @@ enum Key {
     Info,
 }
 
+const TAB_HINT: (&str, &str) = ("tab", "dongle");
+
 /// The key that steps each kind's panel, in the panels' order from left to right.
 const PANEL_KEYS: [(char, DeviceKind, &str); 2] = [
     ('k', DeviceKind::Keyboard, "keyboard"),
@@ -137,8 +139,37 @@ enum Connection<T: Transport> {
     Connected(Session<T>),
 }
 
+/// The dongles the view can reach, so a test can hand it fakes.
+trait Dongles<T: Transport> {
+    fn serials(&self) -> Result<Vec<String>>;
+    fn open(&self, serial: &str) -> Result<(Device<T>, Status)>;
+}
+
+struct Usb;
+
+impl Dongles<device::HidTransport> for Usb {
+    fn serials(&self) -> Result<Vec<String>> {
+        device::serials()
+    }
+
+    fn open(&self, serial: &str) -> Result<(Device<device::HidTransport>, Status)> {
+        device::open(Some(serial))
+    }
+}
+
+/// The dongle `tab` steps to: the one after `shown` among `found`, or the first while `shown` is
+/// not found; `None` while no other dongle is found.
+fn next_dongle<'a>(found: &'a [String], shown: Option<&str>) -> Option<&'a String> {
+    let at = found.iter().position(|s| Some(s.as_str()) == shown);
+    let next = found.get(at.map_or(0, |i| (i + 1) % found.len()))?;
+    (Some(next.as_str()) != shown).then_some(next)
+}
+
 struct App<T: Transport = device::HidTransport> {
-    serial: Option<String>,
+    dongles: Box<dyn Dongles<T>>,
+    /// The serial of the dongle shown, or waited for while it is gone.
+    shown: Option<String>,
+    found: Vec<String>,
     connection: Connection<T>,
     drawn: Drawn,
 }
@@ -165,7 +196,7 @@ pub fn run(serial: Option<String>) -> Result<()> {
     let mut terminal = ratatui::init();
     // A paste arrives as one paste event, which the loop skips, so pasted text presses no keys.
     let pasting = ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
-    let mut app: App = App::new(serial);
+    let mut app: App = App::new(serial, Box::new(Usb));
     let result = pasting
         .map_err(anyhow::Error::from)
         .and_then(|()| app.run(&mut terminal));
@@ -174,7 +205,7 @@ pub fn run(serial: Option<String>) -> Result<()> {
     result
 }
 
-impl App {
+impl<T: Transport> App<T> {
     fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         let mut last_poll: Option<Instant> = None;
         let mut title = String::new();
@@ -216,18 +247,31 @@ impl App {
     }
 
     fn poll(&mut self) {
+        let found = self.dongles.serials();
+        self.found = found.as_ref().cloned().unwrap_or_default();
+        self.found.sort();
         let status = match self.session_mut() {
             Some(session) => session.device.status(),
-            None => match device::open(self.serial.as_deref()) {
-                Ok((device, status)) => {
-                    self.connection = Connection::Connected(Session::new(device, status.clone()));
-                    Ok(status)
+            None => {
+                if self.shown.is_none() {
+                    self.shown = self.found.first().cloned();
                 }
-                Err(e) => {
-                    self.disconnect(&e);
+                let Some(serial) = &self.shown else {
+                    self.disconnect(&found.err().unwrap_or_else(device::none_found));
                     return;
+                };
+                match self.dongles.open(serial) {
+                    Ok((device, status)) => {
+                        self.connection =
+                            Connection::Connected(Session::new(device, status.clone()));
+                        Ok(status)
+                    }
+                    Err(e) => {
+                        self.disconnect(&e);
+                        return;
+                    }
                 }
-            },
+            }
         };
         self.refresh(status);
     }
@@ -652,7 +696,7 @@ impl<T: Transport> Session<T> {
         })
     }
 
-    fn help(&self, width: usize) -> Vec<Line<'static>> {
+    fn help(&self, width: usize, tab: bool) -> Vec<Line<'static>> {
         if !self.message.is_empty() {
             return flow(words(&self.message), " ", width);
         }
@@ -665,6 +709,9 @@ impl<T: Transport> Session<T> {
             if self.steps(kind, width_cells) {
                 hints.push((key.into(), does));
             }
+        }
+        if tab {
+            hints.push((TAB_HINT.0.into(), TAB_HINT.1));
         }
         if self.protocol().has_esb() {
             hints.push(("[/]".into(), "channel"));
@@ -686,12 +733,31 @@ impl<T: Transport> Session<T> {
 }
 
 impl<T: Transport> App<T> {
-    fn new(serial: Option<String>) -> Self {
+    fn new(shown: Option<String>, dongles: Box<dyn Dongles<T>>) -> Self {
         App {
-            serial,
+            dongles,
+            shown,
+            found: Vec::new(),
             connection: Connection::Disconnected(None),
             drawn: Drawn::default(),
         }
+    }
+
+    fn view(&self, width: usize) -> (Option<&Session<T>>, Vec<Line<'static>>) {
+        let tab = next_dongle(&self.found, self.shown.as_deref()).is_some();
+        self.connection.view(width, tab)
+    }
+
+    /// `None` while no other dongle is found.
+    fn among(&self) -> Option<Among> {
+        next_dongle(&self.found, self.shown.as_deref())?;
+        let serial = self.shown.clone()?;
+        let place = self
+            .found
+            .iter()
+            .position(|s| *s == serial)
+            .map(|i| (i + 1, self.found.len()));
+        Some(Among { place, serial })
     }
 
     fn poll_every(&self) -> Duration {
@@ -714,6 +780,13 @@ impl<T: Transport> App<T> {
     }
 
     fn handle(&mut self, key: KeyCode) -> Option<Outcome> {
+        if key == KeyCode::Tab
+            && let Some(next) = next_dongle(&self.found, self.shown.as_deref())
+        {
+            self.shown = Some(next.clone());
+            self.connection = Connection::Disconnected(None);
+            return Some(Outcome::Poll);
+        }
         let drawn = self.drawn;
         match self.session_mut() {
             Some(session) => session.handle(key, drawn),
@@ -735,7 +808,7 @@ impl<T: Transport> App<T> {
 
     fn draw(&mut self, f: &mut Frame) {
         let width = f.area().width;
-        let (session, help) = self.connection.view(usize::from(width));
+        let (session, help) = self.view(usize::from(width));
         let history = session.map(|s| &s.history);
         let status = self.connection.status();
         let protocol = status.map(Status::protocol);
@@ -758,8 +831,9 @@ impl<T: Transport> App<T> {
         }
         let one_panel = session.is_some_and(|s| s.one_panel(width));
         f.render_widget(
-            Paragraph::new(dongle_rows)
-                .block(Block::bordered().title(padded(dongle_title(status)))),
+            Paragraph::new(dongle_rows).block(
+                Block::bordered().title(padded(dongle_title(status, self.among().as_ref()))),
+            ),
             dongle,
         );
         let columns = Layout::horizontal(vec![Constraint::Fill(1); panels.len()]);
@@ -816,10 +890,16 @@ impl<T: Transport> Connection<T> {
         }
     }
 
-    fn view(&self, width: usize) -> (Option<&Session<T>>, Vec<Line<'static>>) {
+    fn view(&self, width: usize, tab: bool) -> (Option<&Session<T>>, Vec<Line<'static>>) {
         match self {
-            Connection::Connected(session) => (Some(session), session.help(width)),
-            Connection::Disconnected(_) => (None, vec![key_hint("q".into(), "quit", HINT_COLOR)]),
+            Connection::Connected(session) => (Some(session), session.help(width, tab)),
+            Connection::Disconnected(_) => {
+                let hints = [tab.then_some(TAB_HINT), Some(("q", "quit"))]
+                    .into_iter()
+                    .flatten()
+                    .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
+                (None, flow(hints, "  ", width))
+            }
         }
     }
 
