@@ -47,12 +47,12 @@ trap 'rm -rf "$tmp"' EXIT
 curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
 
 fetch_verified() {
-  curl -fsSL -o "$tmp/$1" "$base/$1"
   awk -v f="$1" '$2 == f' "$tmp/SHA256SUMS" > "$tmp/$1.sha256"
   if [ ! -s "$tmp/$1.sha256" ]; then
     echo "get.sh: SHA256SUMS of $tag has no line for $1" >&2
     exit 1
   fi
+  curl -fsSL -o "$tmp/$1" "$base/$1"
   if ! (cd "$tmp" && verify_checksum "$1.sha256" >/dev/null); then
     echo "get.sh: $1 does not match SHA256SUMS of $tag" >&2
     exit 1
@@ -96,12 +96,12 @@ if [ -f "$tmp/$dir/$rules" ]; then
   fi
 fi
 
-# The firmware's file name carries the board's name.
-firmware=$(awk '$2 ~ /\.uf2$/ { n++; f = $2 } END { if (n == 1) print f }' "$tmp/SHA256SUMS")
-if [ -z "$firmware" ]; then
-  echo "get.sh: SHA256SUMS of $tag lists no single firmware file to download" >&2
-  exit 1
+if ! board=$("$prefix/$name" board); then
+  echo "No firmware saved. Once \`$name board\` names the dongle or board, run this installer again,"
+  echo "or download its .uf2 from https://github.com/$repo/releases/tag/$tag"
+  exit 0
 fi
+firmware="$name-$version-$board.uf2"
 fetch_verified "$firmware"
 install -m 0644 "$tmp/$firmware" "$share/$firmware"
 echo "firmware $version saved to $share/$firmware"

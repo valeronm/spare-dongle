@@ -292,6 +292,8 @@ mod tests {
     use crate::device::tests::{dongle_answering, dongle_refusing};
     use crate::protocol::tests::{edited, fixture, status_in_protocol};
 
+    const RELEASE: &str = include_str!("../../.github/workflows/release.yml");
+
     fn found(kind: Kind, serial: Option<&str>) -> Found {
         Found {
             serial: serial.map(str::to_string),
@@ -337,7 +339,7 @@ mod tests {
 
     #[test]
     fn each_bootloaders_board_is_released_and_named_as_its_build_names_it() {
-        let released = include_str!("../../.github/workflows/release.yml")
+        let released = RELEASE
             .lines()
             .find_map(|l| l.trim().strip_prefix("BOARDS: "))
             .unwrap();
@@ -354,6 +356,55 @@ mod tests {
             holyiot.lines().find_map(|l| l.strip_prefix("  name: ")),
             Some(loader_board(Loader::Nordic))
         );
+    }
+
+    #[test]
+    fn the_installer_downloads_the_files_the_release_names() {
+        let release = RELEASE;
+        let installer = include_str!("../../tools/get.sh");
+        let assigned = |key: &str| {
+            installer
+                .lines()
+                .find_map(|l| l.strip_prefix(key))
+                .unwrap()
+                .trim_matches('"')
+                .replace("$name", "spare-dongle")
+                .replace("$version", "1.2.3")
+        };
+
+        let image = release.lines().find(|l| l.contains("zephyr.uf2")).unwrap();
+        let image = image.rsplit('"').nth(1).unwrap();
+        assert_eq!(
+            assigned("firmware=").replace("$board", "holyiot_nrf52840_usb"),
+            image
+                .replace("$VERSION", "1.2.3")
+                .replace("$name", "holyiot_nrf52840_usb")
+        );
+
+        let mut dir = None;
+        let archives: Vec<String> = release
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim();
+                if let Some(d) = l.strip_prefix("DIR: ") {
+                    dir = Some(d.replace("${{ needs.check.outputs.version }}", "1.2.3"));
+                    return None;
+                }
+                let archive = l.strip_prefix("tar czf \"")?.split('"').next()?;
+                Some(archive.replace("$DIR", dir.as_deref()?))
+            })
+            .collect();
+        let platforms: Vec<_> = installer
+            .lines()
+            .filter_map(|l| l.split_once("platform=\"")?.1.split('"').next())
+            .collect();
+        assert!(!platforms.is_empty());
+        for platform in platforms {
+            let archive = assigned("archive=")
+                .replace("$dir", &assigned("dir="))
+                .replace("$platform", platform);
+            assert!(archives.contains(&archive), "{archive} in {archives:?}");
+        }
     }
 
     #[test]

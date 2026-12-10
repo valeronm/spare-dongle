@@ -76,8 +76,8 @@ Apple Silicon macOS and x86_64 Windows. To install the latest release into `~/.l
 curl -fsSL https://raw.githubusercontent.com/valeronm/spare-dongle/main/tools/get.sh | sh
 ```
 
-The installer also saves the release's firmware in `~/.local/share/spare-dongle` and offers to
-[flash](#flashing-the-firmware) it onto a plugged-in dongle or board.
+With a dongle or board plugged in, the installer also saves the release's firmware for it in
+`~/.local/share/spare-dongle` and offers to [flash](#flashing-the-firmware) it.
 
 On Windows, download `spare-dongle-<version>-x86_64-windows.zip` from the
 [latest release](https://github.com/valeronm/spare-dongle/releases/latest), unzip it and run
@@ -96,8 +96,8 @@ sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty
 
 ## Flashing the firmware
 
-Running the [installer](#installing-the-tool) again installs the latest tool and offers to flash its
-firmware. Or download the board's `.uf2` from the
+Running the [installer](#installing-the-tool) again with the dongle or board plugged in installs the
+latest tool and offers to flash its firmware. Or download the board's `.uf2` from the
 [latest release](https://github.com/valeronm/spare-dongle/releases/latest) and run:
 
 ```
