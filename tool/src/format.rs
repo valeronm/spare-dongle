@@ -933,7 +933,7 @@ pub fn board_facts(r: &Running) -> [(&'static str, String); 3] {
         }
     };
     [
-        ("board", r.board.clone()),
+        ("board", r.board.to_string()),
         ("bootloader", bootloader),
         ("SoftDevice", softdevice),
     ]
@@ -1394,7 +1394,7 @@ mod tests {
     fn release(version: [u8; 3]) -> Option<Release> {
         Some(Release {
             version,
-            board: "promicro_nrf52840".into(),
+            board: crate::protocol::PRO_MICRO.clone(),
         })
     }
 
@@ -1416,7 +1416,7 @@ mod tests {
 
     fn older_dongle() -> Runs {
         Runs::SpareDongle {
-            board: "promicro_nrf52840".into(),
+            board: crate::protocol::PRO_MICRO.clone(),
             identity: None,
         }
     }
@@ -2593,7 +2593,7 @@ mod tests {
             board_and_firmware(&r)[0],
             "promicro_nrf52840, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1"
         );
-        r.board = "holyiot_nrf52840_usb".into();
+        r.board = crate::protocol::HOLYIOT.clone();
         r.identity.bootloader = Bootloader::Nordic;
         r.identity.softdevice = SoftDevice::Absent;
         assert_eq!(

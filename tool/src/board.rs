@@ -5,7 +5,9 @@ use anyhow::{Context, Result, bail};
 use crate::device::{self, Refused, dongles};
 use crate::format::version;
 use crate::platform::{usable_port, wait_for_access};
-use crate::protocol::{Action, BoardReply, ErrorCode, Identity, Loader};
+use crate::protocol::{
+    Action, BoardReply, ErrorCode, HOLYIOT, Identity, Loader, PRO_MICRO, ZephyrBoard,
+};
 
 const ADAFRUIT: u16 = 0x239a;
 const BOOTLOADER: u16 = 0x00b3;
@@ -158,7 +160,8 @@ pub fn pick(found: Vec<Found>, serial: Option<&str>) -> Result<Board> {
 }
 
 /// A line of `boards` is the serial, the name and what the board runs, split by spaces.
-pub fn listing(serial: &str, name: &str, running: &str) -> String {
+pub fn listing(serial: &str, name: Option<&ZephyrBoard>, running: &str) -> String {
+    let name = name.map_or("", ZephyrBoard::as_str);
     format!("{serial} {name} {running}")
 }
 
@@ -249,7 +252,7 @@ fn bootloader_port(serial: &str, failure: &'static str) -> Result<(Loader, Strin
 pub enum Runs {
     /// `identity` is `None` from firmware before 0.12.0.
     SpareDongle {
-        board: String,
+        board: ZephyrBoard,
         identity: Option<Identity>,
     },
     /// A dongle whose Board reply did not read; `flash` is the way out of any firmware.
@@ -259,7 +262,7 @@ pub enum Runs {
 }
 
 impl Runs {
-    pub fn board(&self) -> Option<&str> {
+    pub fn board(&self) -> Option<&ZephyrBoard> {
         match self {
             Runs::SpareDongle { board, .. } => Some(board),
             Runs::Unread => None,
@@ -306,23 +309,21 @@ pub fn runs_before_flash(board: &Board) -> Result<Runs> {
     }
 }
 
-const PRO_MICRO: &str = "promicro_nrf52840";
-
 /// Each bootloader comes on one board.
-fn loader_board(loader: Loader) -> &'static str {
+fn loader_board(loader: Loader) -> &'static ZephyrBoard {
     match loader {
-        Loader::Adafruit => PRO_MICRO,
-        Loader::Nordic => "holyiot_nrf52840_usb",
+        Loader::Adafruit => &PRO_MICRO,
+        Loader::Nordic => &HOLYIOT,
     }
 }
 
 /// The board the release names a firmware image for.
-pub fn name(board: &Board) -> Result<String> {
+pub fn name(board: &Board) -> Result<Option<ZephyrBoard>> {
     Ok(described(board)?.0)
 }
 
 /// The board the release names a firmware image for, and in one word what it runs.
-pub fn described(board: &Board) -> Result<(String, String)> {
+pub fn described(board: &Board) -> Result<(Option<ZephyrBoard>, String)> {
     Ok(listed(&runs(board)?))
 }
 
@@ -333,8 +334,8 @@ fn runs(board: &Board) -> Result<Runs> {
     }
 }
 
-fn listed(runs: &Runs) -> (String, String) {
-    (runs.board().unwrap_or_default().to_string(), runs.word())
+fn listed(runs: &Runs) -> (Option<ZephyrBoard>, String) {
+    (runs.board().cloned(), runs.word())
 }
 
 /// Firmware from before the command ran only on the Pro Micro.
@@ -349,7 +350,7 @@ fn reported(reply: Result<BoardReply>) -> Result<Runs> {
                 .is_some_and(|r| r.code == Ok(ErrorCode::UnknownCommand)) =>
         {
             Ok(Runs::SpareDongle {
-                board: PRO_MICRO.to_string(),
+                board: PRO_MICRO.clone(),
                 identity: None,
             })
         }
@@ -400,16 +401,19 @@ mod tests {
         assert_eq!(port_kind(0x2fe3, 0x4e44, port()), None);
     }
 
-    fn answering(reply: &str) -> (String, String) {
+    fn answering(reply: &str) -> (Option<ZephyrBoard>, String) {
         listed(&reported(dongle_answering(fixture(reply)).board()).unwrap())
     }
 
-    fn refusing(code: ErrorCode) -> Result<(String, String)> {
+    fn refusing(code: ErrorCode) -> Result<(Option<ZephyrBoard>, String)> {
         reported(dongle_refusing(code).board()).map(|r| listed(&r))
     }
 
-    fn pair(name: &str, running: &str) -> (String, String) {
-        (name.into(), running.into())
+    fn pair(name: &str, running: &str) -> (Option<ZephyrBoard>, String) {
+        (
+            crate::protocol::zephyr_board(name.as_bytes()),
+            running.into(),
+        )
     }
 
     #[test]
@@ -447,14 +451,14 @@ mod tests {
             .split_whitespace()
             .map(|b| b.split('/').next().unwrap())
             .collect();
-        let mut named = Loader::ALL.map(loader_board);
+        let mut named = Loader::ALL.map(|l| loader_board(l).as_str());
         released.sort();
         named.sort();
         assert_eq!(released, named);
         let holyiot = include_str!("../../boards/holyiot/holyiot_nrf52840_usb/board.yml");
         assert_eq!(
             holyiot.lines().find_map(|l| l.strip_prefix("  name: ")),
-            Some(loader_board(Loader::Nordic))
+            Some(loader_board(Loader::Nordic).as_str())
         );
     }
 
@@ -525,7 +529,7 @@ mod tests {
             String::from_utf8(out.stdout).unwrap()
         };
         assert_eq!(
-            read(&listing("BDE2639D26E13345", "promicro_nrf52840", "0.12.0")),
+            read(&listing("BDE2639D26E13345", Some(&PRO_MICRO), "0.12.0")),
             "BDE2639D26E13345|promicro_nrf52840|0.12.0"
         );
     }

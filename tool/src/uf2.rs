@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::board;
-use crate::protocol::Loader;
+use crate::protocol::{Loader, ZephyrBoard};
 use diagwire::BUILD_ID_LEN;
 
 const BLOCK: usize = 512;
@@ -28,7 +28,7 @@ pub struct Image {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: [u8; 3],
-    pub board: String,
+    pub board: ZephyrBoard,
 }
 
 impl Image {
@@ -252,7 +252,7 @@ mod tests {
         let image = image(&file_of(&payload)).unwrap();
         let holyiot = Release {
             version: [1, 2, 3],
-            board: "holyiot_nrf52840_usb".into(),
+            board: crate::protocol::HOLYIOT.clone(),
         };
         assert_eq!(image.release("zephyr.uf2"), Some(holyiot.clone()));
         assert_eq!(
@@ -287,7 +287,7 @@ mod tests {
             image.release("spare-dongle-0.12.0-holyiot_nrf52840_usb.uf2"),
             Some(Release {
                 version: [0, 12, 0],
-                board: "holyiot_nrf52840_usb".into(),
+                board: crate::protocol::HOLYIOT.clone(),
             })
         );
         for name in [

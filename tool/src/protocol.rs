@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+use std::fmt;
+
 use anyhow::{Result, bail};
 pub use diagwire::{
     ADDR_LEN, AskedParams, BUCKETS as NOISE_BUCKETS, BUSY_DBM, CHUNK, Command, Detail, DeviceKind,
@@ -159,7 +162,7 @@ impl Action {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardReply {
-    pub name: String,
+    pub name: ZephyrBoard,
     /// `None` from firmware that replies with the name alone.
     pub identity: Option<Identity>,
 }
@@ -167,7 +170,7 @@ pub struct BoardReply {
 /// The Board reply of firmware that speaks the tool's protocol, which always holds the identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
-    pub board: String,
+    pub board: ZephyrBoard,
     pub identity: Identity,
 }
 
@@ -215,11 +218,47 @@ pub(crate) fn read_board(payload: &[u8]) -> Result<BoardReply> {
     })
 }
 
-/// The installer puts the name in a download's URL and file name.
-pub(crate) fn zephyr_board(name: &[u8]) -> Option<String> {
-    let zephyr = |&b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
-    (!name.is_empty() && name.iter().all(zephyr))
-        .then(|| name.iter().map(|&b| char::from(b)).collect())
+/// Only lowercase letters, digits and underscores, because the installer puts the name in a download's URL and file name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZephyrBoard(Cow<'static, str>);
+
+pub static PRO_MICRO: ZephyrBoard = ZephyrBoard::from_static("promicro_nrf52840");
+pub static HOLYIOT: ZephyrBoard = ZephyrBoard::from_static("holyiot_nrf52840_usb");
+
+impl ZephyrBoard {
+    const fn from_static(name: &'static str) -> Self {
+        assert!(is_zephyr_board(name.as_bytes()));
+        Self(Cow::Borrowed(name))
+    }
+}
+
+impl ZephyrBoard {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ZephyrBoard {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+pub(crate) fn zephyr_board(name: &[u8]) -> Option<ZephyrBoard> {
+    is_zephyr_board(name)
+        .then(|| ZephyrBoard(Cow::Owned(name.iter().map(|&b| char::from(b)).collect())))
+}
+
+const fn is_zephyr_board(name: &[u8]) -> bool {
+    let mut i = 0;
+    while i < name.len() {
+        let b = name[i];
+        if !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+            return false;
+        }
+        i += 1;
+    }
+    !name.is_empty()
 }
 
 fn read_identity(w: diagwire::Identity) -> Result<Identity> {
@@ -980,7 +1019,7 @@ pub(crate) mod tests {
         };
         assert_eq!(
             read_board(&reply(b"holyiot_nrf52840_usb")).unwrap().name,
-            "holyiot_nrf52840_usb"
+            HOLYIOT
         );
         for name in [&b"../x"[..], b"Pro", b"a b", b"a\n", b"", b"\xff"] {
             assert!(read_board(&reply(name)).is_err(), "{name:?}");
@@ -992,7 +1031,7 @@ pub(crate) mod tests {
         assert_eq!(
             read_board(&fixture("frozen/board-2.hex")).unwrap(),
             BoardReply {
-                name: "promicro_nrf52840".into(),
+                name: PRO_MICRO.clone(),
                 identity: Some(Identity {
                     firmware_version: [0, 12, 0],
                     commit: Some(Commit {

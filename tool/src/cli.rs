@@ -19,7 +19,7 @@ use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, Counter, Detail, DeviceKind, ErrorCode, Link, Loader, Minute, NOISE_BUCKETS,
     NoiseChannel, PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, Status,
-    StoredDevice, Watch, shown_slots,
+    StoredDevice, Watch, ZephyrBoard, shown_slots,
 };
 use crate::{dfu, format, sdfu, style, uf2};
 use ratatui::style::Style;
@@ -375,7 +375,8 @@ pub fn move_link<T: Transport>(dev: &mut Device<T>, s: &Status, channel: u8) -> 
 }
 
 pub fn board(serial: Option<&str>) -> Result<()> {
-    println!("{}", board::name(&board::pick(board::find()?, serial)?)?);
+    let name = board::name(&board::pick(board::find()?, serial)?)?;
+    println!("{}", name.as_ref().map_or("", ZephyrBoard::as_str));
     Ok(())
 }
 
@@ -384,7 +385,7 @@ pub fn boards() -> Result<()> {
         .into_iter()
         .map(|b| {
             let (name, running) = board::described(&b)?;
-            Ok(board::listing(&b.serial, &name, &running))
+            Ok(board::listing(&b.serial, name.as_ref(), &running))
         })
         .collect::<Result<Vec<_>>>()?;
     for line in named {
@@ -747,7 +748,7 @@ const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
 fn check_board(runs: &board::Runs, release: Option<&uf2::Release>) -> Result<()> {
     if let (Some(board), Some(release)) = (runs.board(), release) {
         ensure!(
-            board == release.board,
+            *board == release.board,
             "this firmware is built for {}; the board is {board}",
             release.board
         );
@@ -1597,10 +1598,10 @@ mod tests {
     fn firmware_for_another_board_is_refused_before_the_board_restarts() {
         let holyiot = uf2::Release {
             version: [0, 13, 0],
-            board: "holyiot_nrf52840_usb".into(),
+            board: crate::protocol::HOLYIOT.clone(),
         };
         let promicro_dongle = board::Runs::SpareDongle {
-            board: "promicro_nrf52840".into(),
+            board: crate::protocol::PRO_MICRO.clone(),
             identity: None,
         };
         assert_eq!(
