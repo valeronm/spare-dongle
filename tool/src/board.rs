@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::device::{self, Refused, dongles};
 use crate::platform::{usable_port, wait_for_access};
-use crate::protocol::{Action, BoardReply, ErrorCode, Loader, Status, VersionMismatch};
+use crate::protocol::{Action, BoardReply, ErrorCode, Loader};
 
 const ADAFRUIT: u16 = 0x239a;
 const BOOTLOADER: u16 = 0x00b3;
@@ -244,25 +244,22 @@ fn bootloader_port(serial: &str, failure: &'static str) -> Result<(Loader, Strin
     }
 }
 
-/// A running dongle whose status does not read, as in another diagnostic protocol, gives `None`
+/// A running dongle that does not report where its firmware starts, as before 0.12.0, gives `None`
 /// and is checked only once it is in its bootloader: `flash` is the way out of any firmware.
-pub fn carried_loader(board: &Board) -> Result<Option<Loader>> {
+pub fn carried_start(board: &Board) -> Result<Option<u32>> {
     match &board.kind {
-        Kind::Dongle => Ok(reported_loader(
-            device::open_unchecked(Some(&board.serial))?.read_status(),
+        Kind::Dongle => Ok(reported_start(
+            device::open_unchecked(Some(&board.serial))?.board(),
         )),
         Kind::Bootloader(_, port) | Kind::Factory(port) => {
             wait_for_access(port)?;
-            Ok(board.kind.loader())
+            Ok(board.kind.loader().map(app_start))
         }
     }
 }
 
-fn reported_loader(status: Result<Result<Status, VersionMismatch>>) -> Option<Loader> {
-    match status {
-        Ok(Ok(status)) => Some(status.bootloader.loader()),
-        _ => None,
-    }
+fn reported_start(reply: Result<BoardReply>) -> Option<u32> {
+    Some(reply.ok()?.identity?.image_start)
 }
 
 const PRO_MICRO: &str = "promicro_nrf52840";
@@ -308,7 +305,7 @@ pub fn open_port(path: &str, baud: u32) -> Result<Box<dyn serialport::SerialPort
 mod tests {
     use super::*;
     use crate::device::tests::{dongle_answering, dongle_refusing};
-    use crate::protocol::tests::{edited, fixture, status_in_protocol};
+    use crate::protocol::tests::fixture;
 
     const RELEASE: &str = include_str!("../../.github/workflows/release.yml");
     const INSTALLER: &str = include_str!("../../tools/get.sh");
@@ -475,12 +472,14 @@ mod tests {
     }
 
     #[test]
-    fn a_running_dongle_reports_its_bootloader_unless_its_status_does_not_read() {
-        let read = |status| reported_loader(dongle_answering(status).read_status());
-        assert_eq!(read(fixture("status-slot1.hex")), Some(Loader::Nordic));
-        assert_eq!(read(fixture("status.hex")), Some(Loader::Adafruit));
-        assert_eq!(read(status_in_protocol(7)), None);
-        assert_eq!(read(edited("status.hex", |s| s.protocol = 99)), None);
+    fn a_running_dongle_reports_where_its_firmware_starts_from_board_format_2_on() {
+        let read = |reply| reported_start(dongle_answering(reply).board());
+        assert_eq!(read(fixture("frozen/board-2.hex")), Some(0x26000));
+        assert_eq!(read(fixture("frozen/board.hex")), None);
+        assert_eq!(
+            reported_start(dongle_refusing(ErrorCode::UnknownCommand).board()),
+            None
+        );
     }
 
     #[test]

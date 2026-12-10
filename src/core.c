@@ -1010,7 +1010,6 @@ void core_fill_status(struct diag_status *st, uint8_t slot)
 	unlock_reports(0);
 	*st = (struct diag_status){
 		.uptime_ms = (uint64_t)k_uptime_get(),
-		.boot = identity.boot,
 		.reset_cause = boot_reset_cause,
 		.radio_failed = radio_failed,
 		.protocol = active,
@@ -1030,7 +1029,6 @@ void core_fill_status(struct diag_status *st, uint8_t slot)
 		.latency_max_us = l.max_us,
 		.battery = DEVICE_BATTERY_UNKNOWN,
 	};
-	memcpy(st->firmware_version, core_firmware_version, sizeof(st->firmware_version));
 	loop->slots(st->slots);
 	st->merges = merges;
 	st->surveys = counts[CORE_SURVEYS];

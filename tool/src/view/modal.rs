@@ -9,9 +9,9 @@ use ratatui::{
 
 use super::draw::{BOLD, padded};
 use crate::format::{
-    action_question, bootloader_and_softdevice, forget_question, reset_by, switch_question, version,
+    action_question, board_and_firmware, forget_question, reset_by, switch_question,
 };
-use crate::protocol::{Action, Protocol, ProtocolInfo as _, Status, StoredDevice};
+use crate::protocol::{Action, Protocol, ProtocolInfo as _, Running, Status, StoredDevice};
 
 #[derive(Clone)]
 pub(super) enum Prompt {
@@ -187,12 +187,11 @@ pub(super) fn words(text: &str) -> Vec<Span<'static>> {
     text.split(' ').map(|w| Span::raw(w.to_string())).collect()
 }
 
-pub(super) fn info_modal(s: &Status) -> Modal {
-    let [bootloader, softdevice] = bootloader_and_softdevice(s);
+pub(super) fn info_modal(s: &Status, running: &Running) -> Modal {
+    let [board, firmware] = board_and_firmware(running);
     let rows = [
-        format!("firmware {}", version(s.firmware_version)),
-        bootloader,
-        softdevice,
+        format!("board {board}"),
+        format!("firmware {firmware}"),
         reset_by(s.reset_cause),
         concat!("tool ", env!("CARGO_PKG_VERSION")).to_string(),
     ];

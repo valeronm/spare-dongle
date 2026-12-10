@@ -27,7 +27,7 @@ use crate::format::{
 };
 use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, Protocol, ProtocolInfo as _,
-    Status, Step, StoredDevice, Watch, step_channel,
+    Running, Status, Step, StoredDevice, Watch, step_channel,
 };
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
@@ -89,6 +89,8 @@ fn error_text(e: &anyhow::Error) -> String {
 
 struct Session<T: Transport> {
     device: Device<T>,
+    /// Read once per connect, since it does not change while the dongle runs.
+    running: Running,
     history: History,
     /// The slot each kind's key stepped its panel to; a kind missing here follows the one used
     /// last.
@@ -142,7 +144,7 @@ enum Connection<T: Transport> {
 /// The dongles the view can reach, so a test can hand it fakes.
 trait Dongles<T: Transport> {
     fn serials(&self) -> Result<Vec<String>>;
-    fn open(&self, serial: &str) -> Result<(Device<T>, Status)>;
+    fn open(&self, serial: &str) -> Result<(Device<T>, Status, Running)>;
 }
 
 struct Usb;
@@ -152,8 +154,10 @@ impl Dongles<device::HidTransport> for Usb {
         device::serials()
     }
 
-    fn open(&self, serial: &str) -> Result<(Device<device::HidTransport>, Status)> {
-        device::open(Some(serial))
+    fn open(&self, serial: &str) -> Result<(Device<device::HidTransport>, Status, Running)> {
+        let (mut device, status) = device::open(Some(serial))?;
+        let running = device.board()?.running()?;
+        Ok((device, status, running))
     }
 }
 
@@ -261,9 +265,9 @@ impl<T: Transport> App<T> {
                     return;
                 };
                 match self.dongles.open(serial) {
-                    Ok((device, status)) => {
+                    Ok((device, status, running)) => {
                         self.connection =
-                            Connection::Connected(Session::new(device, status.clone()));
+                            Connection::Connected(Session::new(device, status.clone(), running));
                         Ok(status)
                     }
                     Err(e) => {
@@ -371,9 +375,10 @@ impl<T: Transport> Session<T> {
         self.stepped.extend(next.map(|slot| (kind, slot)));
     }
 
-    fn new(device: Device<T>, status: Status) -> Self {
+    fn new(device: Device<T>, status: Status, running: Running) -> Self {
         Session {
             device,
+            running,
             history: History::new(status),
             stepped: Vec::new(),
             one_kind: DeviceKind::Keyboard,
@@ -442,7 +447,10 @@ impl<T: Transport> Session<T> {
                 Some(Key::Moves) => self.show_moves(),
                 Some(Key::Devices) => self.show_devices(),
                 Some(Key::Info) => {
-                    self.overlay = Some(Overlay::Notice(info_modal(&self.history.status)));
+                    self.overlay = Some(Overlay::Notice(info_modal(
+                        &self.history.status,
+                        &self.running,
+                    )));
                 }
                 None => {}
             },
@@ -831,9 +839,10 @@ impl<T: Transport> App<T> {
         }
         let one_panel = session.is_some_and(|s| s.one_panel(width));
         f.render_widget(
-            Paragraph::new(dongle_rows).block(
-                Block::bordered().title(padded(dongle_title(status, self.among().as_ref()))),
-            ),
+            Paragraph::new(dongle_rows).block(Block::bordered().title(padded(dongle_title(
+                session.map(|s| (&s.history.status, &s.running)),
+                self.among().as_ref(),
+            )))),
             dongle,
         );
         let columns = Layout::horizontal(vec![Constraint::Fill(1); panels.len()]);

@@ -6,8 +6,8 @@ use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState, Detail,
     DeviceKind, Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice, Latency, Link, LinkParams,
-    Moved, Noise, Pairing, Phy, Protocol, STRONG_DBM, Slot, SoftDevice, Status, StoredDevice, Up,
-    VersionMismatch, Watch, Wheel, bucket_floor,
+    Moved, Noise, Pairing, Phy, Protocol, Running, STRONG_DBM, Slot, SoftDevice, Status,
+    StoredDevice, Up, VersionMismatch, Watch, Wheel, bucket_floor,
 };
 
 pub fn action_question(action: Action) -> &'static str {
@@ -778,14 +778,14 @@ pub fn version<T: std::fmt::Display>([major, minor, patch]: [T; 3]) -> String {
     format!("{major}.{minor}.{patch}")
 }
 
-/// The bootloader's version and the SoftDevice's, each with its name.
-pub fn bootloader_and_softdevice(s: &Status) -> [String; 2] {
-    let bootloader = match s.bootloader {
+pub fn board_and_firmware(r: &Running) -> [String; 2] {
+    let i = &r.identity;
+    let bootloader = match i.bootloader {
         Bootloader::Adafruit(Some(v)) => format!("Adafruit {}", version(v)),
         Bootloader::Adafruit(None) => "Adafruit".into(),
         Bootloader::Nordic => "Nordic USB DFU".into(),
     };
-    let softdevice = match s.softdevice {
+    let softdevice = match i.softdevice {
         SoftDevice::Absent => "no SoftDevice".into(),
         SoftDevice::Unnamed { fwid } => format!("SoftDevice FWID {fwid:#06x}"),
         SoftDevice::Named { id, version } => {
@@ -793,7 +793,18 @@ pub fn bootloader_and_softdevice(s: &Status) -> [String; 2] {
             format!("SoftDevice S{id}{version}")
         }
     };
-    [format!("bootloader {bootloader}"), softdevice]
+    let commit = match i.commit {
+        Some(c) => format!("{}{}", hex(&c.hash), if c.dirty { " (dirty)" } else { "" }),
+        None => "unknown".into(),
+    };
+    [
+        format!("{}, bootloader {bootloader}, {softdevice}", r.board),
+        format!(
+            "{}, commit {commit}, build ID {}",
+            version(i.firmware_version),
+            hex(&i.build_id)
+        ),
+    ]
 }
 
 pub fn uptime(ms: u64) -> String {
@@ -812,12 +823,12 @@ pub fn wall_clock(now: DateTime<Local>, uptime_now_ms: u64, at_ms: u64) -> DateT
 }
 
 /// Firmware in a protocol this tool cannot read still counts as flashed.
-pub fn flashed(status: Result<Status, VersionMismatch>) -> String {
-    match status {
-        Ok(s) => format!(
+pub fn flashed(reached: Result<(Status, Running), VersionMismatch>) -> String {
+    match reached {
+        Ok((s, running)) => format!(
             "flashed; {} {} running, up {}",
             crate::PRODUCT,
-            version(s.firmware_version),
+            version(running.identity.firmware_version),
             uptime(s.uptime_ms)
         ),
         Err(m) => format!("flashed; {m}"),
@@ -1219,8 +1230,8 @@ mod tests {
         assert_eq!(asked_text(None), "nothing");
     }
     use crate::protocol::{
-        DeviceKind, read_status,
-        tests::{edited, fixture, status_in_protocol, status_of, unpaired},
+        Commit, DeviceKind, read_status,
+        tests::{fixture, running, status_in_protocol, status_of, unpaired},
     };
     use chrono::TimeZone;
     use diagwire::EventType;
@@ -1263,15 +1274,18 @@ mod tests {
 
     #[test]
     fn a_flash_ends_on_the_running_version() {
-        let line = flashed(read_status(&fixture("status.hex")).unwrap());
-        assert!(line.starts_with("flashed; SpareDongle 1.2.3 running, up "));
+        let status = read_status(&fixture("status.hex")).unwrap().unwrap();
+        let line = flashed(Ok((status, running())));
+        assert!(line.starts_with("flashed; SpareDongle 0.12.0 running, up "));
     }
 
     #[test]
     fn a_flash_of_firmware_in_a_newer_protocol_says_to_update_the_tool() {
         assert_eq!(
-            flashed(read_status(&status_in_protocol(9)).unwrap()),
-            "flashed; the dongle speaks diagnostic protocol 9, this tool 8; install the \
+            flashed(Err(read_status(&status_in_protocol(10))
+                .unwrap()
+                .unwrap_err())),
+            "flashed; the dongle speaks diagnostic protocol 10, this tool 9; install the \
              spare-dongle tool from the firmware's release"
         );
     }
@@ -2257,50 +2271,54 @@ mod tests {
     }
 
     #[test]
-    fn the_bootloader_and_softdevice_are_named() {
+    fn the_board_row_names_the_board_its_bootloader_and_softdevice() {
+        let mut r = running();
         assert_eq!(
-            bootloader_and_softdevice(&nuphy()),
-            ["bootloader Adafruit 0.6.0", "SoftDevice S140 6.1.1"]
+            board_and_firmware(&r)[0],
+            "promicro_nrf52840, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1"
         );
-    }
-
-    #[test]
-    fn nordics_bootloader_is_named_without_a_version() {
-        let mut s = nuphy();
-        s.bootloader = Bootloader::Nordic;
-        s.softdevice = SoftDevice::Absent;
+        r.board = "holyiot_nrf52840_usb".into();
+        r.identity.bootloader = Bootloader::Nordic;
+        r.identity.softdevice = SoftDevice::Absent;
         assert_eq!(
-            bootloader_and_softdevice(&s),
-            ["bootloader Nordic USB DFU", "no SoftDevice"]
-        );
-    }
-
-    #[test]
-    fn bytes_in_a_nordic_status_version_are_not_shown_as_one() {
-        let payload = edited("status-slot1.hex", |s| s.boot.bootloader = [1, 2, 3]);
-        let status = read_status(&payload).unwrap().unwrap();
-        assert_eq!(
-            bootloader_and_softdevice(&status)[0],
-            "bootloader Nordic USB DFU"
+            board_and_firmware(&r)[0],
+            "holyiot_nrf52840_usb, bootloader Nordic USB DFU, no SoftDevice"
         );
     }
 
     #[test]
     fn a_missing_version_or_softdevice_is_named_as_such() {
-        let mut s = nuphy();
-        s.bootloader = Bootloader::Adafruit(None);
-        s.softdevice = SoftDevice::Absent;
+        let mut r = running();
+        r.identity.bootloader = Bootloader::Adafruit(None);
+        r.identity.softdevice = SoftDevice::Unnamed { fwid: 0x00b6 };
         assert_eq!(
-            bootloader_and_softdevice(&s),
-            ["bootloader Adafruit", "no SoftDevice"]
+            board_and_firmware(&r)[0],
+            "promicro_nrf52840, bootloader Adafruit, SoftDevice FWID 0x00b6"
         );
-        s.softdevice = SoftDevice::Unnamed { fwid: 0x00b6 };
-        assert_eq!(bootloader_and_softdevice(&s)[1], "SoftDevice FWID 0x00b6");
-        s.softdevice = SoftDevice::Named {
+        r.identity.softdevice = SoftDevice::Named {
             id: 140,
             version: None,
         };
-        assert_eq!(bootloader_and_softdevice(&s)[1], "SoftDevice S140");
+        assert!(board_and_firmware(&r)[0].ends_with(", SoftDevice S140"));
+    }
+
+    #[test]
+    fn the_firmware_row_gives_the_version_commit_and_build_id() {
+        let mut r = running();
+        assert_eq!(
+            board_and_firmware(&r)[1],
+            "0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID 3b0bdcb98d22e021"
+        );
+        r.identity.commit = r.identity.commit.map(|c| Commit { dirty: false, ..c });
+        assert_eq!(
+            board_and_firmware(&r)[1],
+            "0.12.0, commit 56ea0a1f0cc19742, build ID 3b0bdcb98d22e021"
+        );
+        r.identity.commit = None;
+        assert_eq!(
+            board_and_firmware(&r)[1],
+            "0.12.0, commit unknown, build ID 3b0bdcb98d22e021"
+        );
     }
 
     #[test]

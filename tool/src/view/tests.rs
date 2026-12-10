@@ -5,12 +5,12 @@ use crate::device::tests::{Fake, error_part, parts};
 use crate::format::{ChannelRole, pairing_open, uptime};
 use crate::protocol::REPORT_LEN;
 use crate::protocol::tests::{
-    FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, mouse_status, nuphy, opened,
+    FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, mouse_status, nuphy, opened, running,
     six_unifying_keyboards, status_of, status_running, unpaired,
 };
 use crate::protocol::{
     BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, Pairing, Protocol,
-    Rssi, Slot, SlotMinute, SlotStatus,
+    Rssi, Running, Slot, SlotMinute, SlotStatus,
 };
 use chrono::{DateTime, Local, TimeZone};
 use ratatui::{Terminal, backend::TestBackend};
@@ -160,7 +160,7 @@ impl<T: Transport> Dongles<T> for NoDongles {
         Ok(Vec::new())
     }
 
-    fn open(&self, _serial: &str) -> Result<(Device<T>, Status)> {
+    fn open(&self, _serial: &str) -> Result<(Device<T>, Status, Running)> {
         Err(device::none_found())
     }
 }
@@ -175,7 +175,7 @@ impl Dongles<Fake> for FakeDongles {
         Ok(self.0.borrow().iter().map(|(s, _)| s.clone()).collect())
     }
 
-    fn open(&self, serial: &str) -> Result<(Device<Fake>, Status)> {
+    fn open(&self, serial: &str) -> Result<(Device<Fake>, Status, Running)> {
         let plugged = self.0.borrow();
         let (_, status) = plugged
             .iter()
@@ -184,7 +184,7 @@ impl Dongles<Fake> for FakeDongles {
         let status = status
             .clone()
             .ok_or_else(|| anyhow::anyhow!("opening the dongle"))?;
-        Ok((silent(), status))
+        Ok((silent(), status, running()))
     }
 }
 
@@ -212,7 +212,7 @@ fn app_with(status: Status) -> App<Fake> {
 }
 
 fn app_on<T: Transport>(device: Device<T>, status: Status) -> App<T> {
-    let mut session = Session::new(device, status);
+    let mut session = Session::new(device, status, running());
     session.history.boot = boot();
     let mut app = App::new(None, Box::new(NoDongles));
     app.connection = Connection::Connected(session);
@@ -730,7 +730,10 @@ fn narrowest_whole(mut app: App<Fake>) -> u16 {
     let dongle = texts(&dongle_lines(Some(&h.status)));
     let device_top = dongle.len() + 2;
     let boxes = [
-        (dongle_title(Some(&h.status), None).to_string(), dongle),
+        (
+            dongle_title(Some((&h.status, &running())), None).to_string(),
+            dongle,
+        ),
         (
             device_title(&h.status, device, None).to_string(),
             texts(&slot_lines(Some(&h.status), Some(device))),
@@ -786,7 +789,7 @@ fn the_keyboard_and_the_mouse_sit_side_by_side_when_the_width_fits_them() {
     let width = 2 * PANEL_MIN_WIDTH;
     let rows = drawn_at(&mut app, width, 30);
     assert!(
-        rows[0].starts_with("┌ SpareDongle 1.2.3 · Bluetooth ─"),
+        rows[0].starts_with("┌ SpareDongle 0.12.0 · Bluetooth ─"),
         "{rows:#?}"
     );
     assert_eq!(rows.iter().filter(|r| r.contains("│dongle ")).count(), 1);
@@ -1338,22 +1341,23 @@ fn a_refused_move_shows_why() {
 #[test]
 fn the_dongle_box_title_holds_the_firmware_version() {
     assert_eq!(
-        dongle_title(Some(&status_of(Protocol::Nuphy)), None).to_string(),
-        format!("SpareDongle 1.2.3 · {}", Protocol::Nuphy.name())
+        dongle_title(Some((&status_of(Protocol::Nuphy), &running())), None).to_string(),
+        format!("SpareDongle 0.12.0 · {}", Protocol::Nuphy.name())
     );
 }
 
 #[test]
-fn i_shows_the_versions_and_the_reset_cause_until_any_key() {
+fn i_shows_the_board_the_firmware_and_the_reset_cause_until_any_key() {
     let mut app = app_with(status_of(Protocol::Bluetooth));
     press(&mut app, 'i');
     assert_eq!(
         boxed(&mut app),
         [
             "Info",
-            "firmware 1.2.3",
-            "bootloader Adafruit 0.6.0",
+            "board promicro_nrf52840, bootloader Adafruit 0.6.0,",
             "SoftDevice S140 6.1.1",
+            "firmware 0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID",
+            "3b0bdcb98d22e021",
             "reset by pin",
             concat!("tool ", env!("CARGO_PKG_VERSION")),
             "",
@@ -2264,7 +2268,7 @@ fn the_dongle_box_holds_the_dongle_and_channels_and_the_device_box_the_link_and_
     let terminal = status_box(&s);
     let rows = screen(&terminal);
     assert!(
-        rows[0].starts_with("┌ SpareDongle 1.2.3 · NuPhy ─"),
+        rows[0].starts_with("┌ SpareDongle 0.12.0 · NuPhy ─"),
         "{}",
         rows[0]
     );
@@ -2386,7 +2390,7 @@ fn a_unifying_device_box_names_the_keyboard_in_its_title() {
     let terminal = status_box(&status_of(Protocol::Unifying));
     let rows = screen(&terminal);
     assert!(
-        rows[0].starts_with("┌ SpareDongle 1.2.3 · Unifying ─"),
+        rows[0].starts_with("┌ SpareDongle 0.12.0 · Unifying ─"),
         "{}",
         rows[0]
     );
@@ -2598,7 +2602,7 @@ fn one_dongle_shows_no_place_and_takes_no_tab() {
     let (mut app, _) = plugged_in(None, &[("AA", Protocol::Nuphy)]);
     app.poll();
     let (title, footer) = dongle_shown(&mut app);
-    assert!(title.contains("SpareDongle 1.2.3 · NuPhy ─"), "{title}");
+    assert!(title.contains("SpareDongle 0.12.0 · NuPhy ─"), "{title}");
     assert!(!footer.contains("tab"), "{footer}");
     assert!(app.handle(KeyCode::Tab).is_none());
 }
@@ -2620,7 +2624,10 @@ fn a_gone_dongle_is_waited_for_until_tab_steps_to_another() {
     app.handle(KeyCode::Tab);
     app.poll();
     let (title, footer) = dongle_shown(&mut app);
-    assert!(title.contains("SpareDongle 1.2.3 · Bluetooth ─"), "{title}");
+    assert!(
+        title.contains("SpareDongle 0.12.0 · Bluetooth ─"),
+        "{title}"
+    );
     assert!(!footer.contains("tab"), "{footer}");
 }
 

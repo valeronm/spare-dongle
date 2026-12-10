@@ -12,7 +12,7 @@
 /// `tool/fixtures/frozen` hold it: the request, data part and error part headers, the numbers of
 /// `Status`, `Bootloader` and `Board`, the code of `UnknownCommand`, this version as a status's
 /// first byte, and `Board`'s format 1 and 2 replies.
-pub const VERSION: u8 = 8;
+pub const VERSION: u8 = 9;
 pub const REPORT_LEN: usize = 64;
 pub const HEADER_LEN: usize = 4;
 pub const CHUNK: usize = REPORT_LEN - HEADER_LEN;
@@ -553,8 +553,6 @@ pub struct Slot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct Status {
-    pub firmware_version: [u8; 3],
-    pub boot: Bootinfo,
     /// The RESET_* bits of Zephyr's hwinfo.
     pub reset_cause: u32,
     pub uptime_ms: u64,
@@ -1350,12 +1348,6 @@ impl Status {
     pub fn encode(&self, out: &mut [u8]) -> usize {
         let mut w = Writer { buf: out, at: 0 };
         w.u8(VERSION);
-        w.bytes(&self.firmware_version);
-        w.bytes(&self.boot.bootloader);
-        w.u8(self.boot.loader);
-        w.u16(self.boot.softdevice_fwid);
-        w.u32(self.boot.softdevice_id);
-        w.u32(self.boot.softdevice_version);
         w.u64(self.uptime_ms);
         w.u32(self.reset_cause);
         w.u8(self.radio_failed.into());
@@ -1417,10 +1409,6 @@ impl Status {
     pub fn decode(payload: &[u8]) -> Result<Self, Short> {
         let mut r = Reader::new(payload);
         r.u8()?;
-        let firmware_version = r.bytes()?;
-        let bootloader = r.bytes()?;
-        let loader = r.u8()?;
-        let (softdevice_fwid, softdevice_id, softdevice_version) = (r.u16()?, r.u32()?, r.u32()?);
         let uptime_ms = r.u64()?;
         let reset_cause = r.u32()?;
         let (radio_failed, channel) = (r.u8()? != 0, r.u8()?);
@@ -1470,15 +1458,7 @@ impl Status {
             timeout: r.u16()?,
         };
         Ok(Self {
-            firmware_version,
             reset_cause,
-            boot: Bootinfo {
-                bootloader,
-                loader,
-                softdevice_fwid,
-                softdevice_id,
-                softdevice_version,
-            },
             uptime_ms,
             radio_failed,
             channel,

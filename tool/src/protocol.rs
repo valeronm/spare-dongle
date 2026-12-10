@@ -164,6 +164,25 @@ pub struct BoardReply {
     pub identity: Option<Identity>,
 }
 
+/// The Board reply of firmware that speaks the tool's protocol, which always holds the identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub board: String,
+    pub identity: Identity,
+}
+
+impl BoardReply {
+    pub fn running(self) -> Result<Running> {
+        let Some(identity) = self.identity else {
+            bail!("the dongle names its board but not the firmware it runs");
+        };
+        Ok(Running {
+            board: self.name,
+            identity,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Identity {
     pub firmware_version: [u8; 3],
@@ -418,15 +437,6 @@ pub enum Bootloader {
     Nordic,
 }
 
-impl Bootloader {
-    pub fn loader(self) -> Loader {
-        match self {
-            Bootloader::Adafruit(_) => Loader::Adafruit,
-            Bootloader::Nordic => Loader::Nordic,
-        }
-    }
-}
-
 /// The SoftDevice the bootloader keeps in flash below the firmware.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SoftDevice {
@@ -462,9 +472,6 @@ fn softdevice(boot: &diagwire::Bootinfo) -> SoftDevice {
 /// One status reply: the link-wide fields, the slot table and the asked slot's status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
-    pub firmware_version: [u8; 3],
-    pub bootloader: Bootloader,
-    pub softdevice: SoftDevice,
     pub uptime_ms: u64,
     pub reset_cause: u32,
     pub channel: u8,
@@ -632,9 +639,6 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
         .collect::<Result<_>>()?;
     let name = read_name(&w.name);
     Ok(Ok(Status {
-        firmware_version: w.firmware_version,
-        bootloader: bootloader(&w.boot)?,
-        softdevice: softdevice(&w.boot),
         uptime_ms: w.uptime_ms,
         reset_cause: w.reset_cause,
         channel: w.channel,
@@ -1021,6 +1025,13 @@ pub(crate) mod tests {
             .collect()
     }
 
+    pub(crate) fn running() -> Running {
+        read_board(&fixture("frozen/board-2.hex"))
+            .unwrap()
+            .running()
+            .unwrap()
+    }
+
     pub(crate) fn fixture(name: &str) -> Vec<u8> {
         parse_hex(&fixture_text(name))
     }
@@ -1402,12 +1413,6 @@ pub(crate) mod tests {
         assert_eq!(
             decoded(&fixture("status.hex")),
             Some(Status {
-                firmware_version: [1, 2, 3],
-                bootloader: Bootloader::Adafruit(Some([0, 6, 0])),
-                softdevice: SoftDevice::Named {
-                    id: 140,
-                    version: Some([6, 1, 1]),
-                },
                 uptime_ms: 0x01_0203_0405,
                 reset_cause: 1,
                 channel: 26,
@@ -1501,9 +1506,29 @@ pub(crate) mod tests {
         );
     }
 
+    fn board_edited(f: impl FnOnce(&mut diagwire::Identity)) -> Vec<u8> {
+        let payload = fixture("frozen/board-2.hex");
+        let board = decode_board(&payload).unwrap();
+        let mut identity = board.identity.unwrap();
+        f(&mut identity);
+        let mut out = [0; diagwire::PAYLOAD_MAX];
+        let n = diagwire::encode_board(&mut out, board.name, &identity);
+        out[..n].to_vec()
+    }
+
     #[test]
-    fn a_status_with_an_unknown_bootloader_is_refused() {
-        assert_eq!(decoded(&edited("status.hex", |s| s.boot.loader = 9)), None);
+    fn a_board_reply_with_an_unknown_bootloader_is_refused() {
+        assert!(read_board(&board_edited(|i| i.boot.loader = 9)).is_err());
+    }
+
+    #[test]
+    fn bytes_in_a_nordic_bootloader_version_are_not_read_as_one() {
+        let payload = board_edited(|i| {
+            i.boot.loader = Loader::Nordic as u8;
+            i.boot.bootloader = [1, 2, 3];
+        });
+        let identity = read_board(&payload).unwrap().identity.unwrap();
+        assert_eq!(identity.bootloader, Bootloader::Nordic);
     }
 
     #[test]
@@ -1511,9 +1536,6 @@ pub(crate) mod tests {
         assert_eq!(
             decoded(&fixture("status-slot1.hex")),
             Some(Status {
-                firmware_version: [1, 2, 3],
-                bootloader: Bootloader::Nordic,
-                softdevice: SoftDevice::Absent,
                 uptime_ms: 0x01_0203_0405,
                 reset_cause: 1,
                 channel: 0,
@@ -1570,11 +1592,11 @@ pub(crate) mod tests {
     }
 
     fn softdevice_with(id: u32, version: u32) -> Option<SoftDevice> {
-        let payload = edited("status.hex", |s| {
-            s.boot.softdevice_id = id;
-            s.boot.softdevice_version = version;
+        let payload = board_edited(|i| {
+            i.boot.softdevice_id = id;
+            i.boot.softdevice_version = version;
         });
-        decoded(&payload).map(|s| s.softdevice)
+        Some(read_board(&payload).ok()?.identity?.softdevice)
     }
 
     #[test]
@@ -1847,8 +1869,8 @@ pub(crate) mod tests {
     #[test]
     fn an_older_dongle_is_told_to_take_this_tools_firmware() {
         assert_eq!(
-            refusal(7),
-            "the dongle speaks diagnostic protocol 7, this tool 8; flash the firmware from this \
+            refusal(8),
+            "the dongle speaks diagnostic protocol 8, this tool 9; flash the firmware from this \
              tool's release with `spare-dongle flash`"
         );
     }
@@ -1856,8 +1878,8 @@ pub(crate) mod tests {
     #[test]
     fn a_newer_dongle_is_told_to_take_its_releases_tool() {
         assert_eq!(
-            refusal(9),
-            "the dongle speaks diagnostic protocol 9, this tool 8; install the spare-dongle tool \
+            refusal(10),
+            "the dongle speaks diagnostic protocol 10, this tool 9; install the spare-dongle tool \
              from the firmware's release"
         );
     }

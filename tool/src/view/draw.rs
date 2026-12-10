@@ -22,7 +22,7 @@ use crate::format::{
 };
 use crate::protocol::{
     BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, Pairing, PairingWindow,
-    Protocol, ProtocolInfo as _, Slot, SlotStatus, Status, StoredDevice, Watch,
+    Protocol, ProtocolInfo as _, Running, Slot, SlotStatus, Status, StoredDevice, Watch,
 };
 
 pub(super) const EVENT_ROWS: usize = 8;
@@ -378,10 +378,16 @@ pub(super) struct Among {
     pub(super) serial: String,
 }
 
-pub(super) fn dongle_title(status: Option<&Status>, among: Option<&Among>) -> Line<'static> {
+pub(super) fn dongle_title(
+    shown: Option<(&Status, &Running)>,
+    among: Option<&Among>,
+) -> Line<'static> {
     let mut title = Line::from(crate::PRODUCT);
-    if let Some(s) = status {
-        title.push_span(Span::raw(format!(" {} · ", version(s.firmware_version))));
+    if let Some((s, running)) = shown {
+        title.push_span(Span::raw(format!(
+            " {} · ",
+            version(running.identity.firmware_version)
+        )));
         title.push_span(Span::styled(
             s.protocol().name(),
             BOLD.fg(protocol_color(s.protocol())),

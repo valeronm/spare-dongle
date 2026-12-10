@@ -10,29 +10,30 @@ use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 use crate::board::{self, State};
 use crate::device::{self, Device, Refused, Transport};
 use crate::format::{
-    LinkHealth, action_question, battery, bootloader_and_softdevice, channel_description,
-    describe_event, device_security, flash_question, flashed, hex, joined, last_packet, latency,
-    link_health, name_parts, noise_level, paired, pairing_offer, reset_by, state_name,
-    status_label, unifying_kind, uptime, usb_state, version, wall_clock,
+    LinkHealth, action_question, battery, board_and_firmware, channel_description, describe_event,
+    device_security, flash_question, flashed, hex, joined, last_packet, latency, link_health,
+    name_parts, noise_level, paired, pairing_offer, reset_by, state_name, status_label,
+    unifying_kind, uptime, usb_state, wall_clock,
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, Counter, Detail, DeviceKind, ErrorCode, Link, Loader, Minute, NOISE_BUCKETS,
-    NoiseChannel, PairingWindow, Protocol, Slot, SlotMinute, SlotStatus, Status, StoredDevice,
-    Watch, shown_slots,
+    NoiseChannel, PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, Status,
+    StoredDevice, Watch, shown_slots,
 };
 use crate::{dfu, format, sdfu, uf2};
 
 /// Prints `s`'s link-wide lines and a section per shown slot, asking the dongle for the slots
 /// past `s`'s own.
 pub fn status<T: Transport>(dev: &mut Device<T>, s: &Status) -> Result<()> {
-    for line in status_lines(s, &dev.shown(s)?) {
+    let running = dev.board()?.running()?;
+    for line in status_lines(s, &running, &dev.shown(s)?) {
         println!("{line}");
     }
     Ok(())
 }
 
-fn status_lines(s: &Status, devices: &[SlotStatus]) -> Vec<String> {
+fn status_lines(s: &Status, running: &Running, devices: &[SlotStatus]) -> Vec<String> {
     let (link, offer) = match &s.link {
         Link::Nuphy(nuphy) => (
             nuphy
@@ -53,14 +54,10 @@ fn status_lines(s: &Status, devices: &[SlotStatus]) -> Vec<String> {
     } else {
         state_name(s).to_string()
     };
+    let [board, firmware] = board_and_firmware(running);
     let rows = vec![
-        (
-            "firmware",
-            std::iter::once(version(s.firmware_version))
-                .chain(bootloader_and_softdevice(s))
-                .collect::<Vec<_>>()
-                .join(", "),
-        ),
+        ("board", board),
+        ("firmware", firmware),
         ("protocol", s.protocol().name().to_string()),
         ("link", link),
         (
@@ -745,15 +742,16 @@ const RETURN_WAIT: Duration = Duration::from_secs(10);
 /// scans the drive 1-2 s after the bootloader starts.
 const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
 
-fn check_fits(carried: Loader, image: Loader) -> Result<()> {
+fn check_fits(carried: u32, image: Loader) -> Result<()> {
+    let under = board::loader_at(carried).map_or(String::new(), |l| {
+        format!(" under {}", board::loader_name(l))
+    });
     ensure!(
-        carried == image,
-        "this firmware is built for {} and starts at {:#x}; the board has {}, which puts \
-         firmware at {:#x}",
+        carried == board::app_start(image),
+        "this firmware is built for {} and starts at {:#x}; the board puts firmware at \
+         {carried:#x}{under}",
         board::loader_name(image),
         board::app_start(image),
-        board::loader_name(carried),
-        board::app_start(carried)
     );
     Ok(())
 }
@@ -765,8 +763,8 @@ pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
     let image =
         uf2::image(&bytes).with_context(|| format!("{} is not usable firmware", file.display()))?;
     let board = board::pick(board::find()?, serial)?;
-    if let Some(loader) = board::carried_loader(&board)? {
-        check_fits(loader, image.loader)?;
+    if let Some(start) = board::carried_start(&board)? {
+        check_fits(start, image.loader)?;
     }
     let name = file.file_name().map_or_else(
         || file.display().to_string(),
@@ -779,7 +777,7 @@ pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
         return Ok(());
     }
     let (loader, port) = board::into_bootloader(&board)?;
-    check_fits(loader, image.loader)
+    check_fits(board::app_start(loader), image.loader)
         .context("the board stays in its bootloader until firmware built for it is flashed")?;
     let image = image.bytes;
     match loader {
@@ -798,10 +796,12 @@ pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
         "the board did not come back after flashing; if a replug doesn't bring it back, this \
          firmware can't run on it",
     )?;
-    println!(
-        "{}",
-        flashed(device::open_unchecked(Some(&board.serial))?.read_status()?)
-    );
+    let mut dongle = device::open_unchecked(Some(&board.serial))?;
+    let reached = match dongle.read_status()? {
+        Ok(status) => Ok((status, dongle.board()?.running()?)),
+        Err(mismatch) => Err(mismatch),
+    };
+    println!("{}", flashed(reached));
     Ok(())
 }
 
@@ -854,7 +854,7 @@ mod tests {
     use super::*;
     use crate::device::tests::{Fake, error_part, parts};
     use crate::protocol::tests::{
-        awaited, clicked, clicked_entered, mouse_status, nuphy, opened, status_of,
+        awaited, clicked, clicked_entered, mouse_status, nuphy, opened, running, status_of,
         status_with_window, unifying, unpaired,
     };
     use crate::protocol::{Command, DeviceKind, Pairing, Protocol};
@@ -875,7 +875,7 @@ mod tests {
 
     /// The lines `status` prints for a dongle whose shown slots are all `s`'s own.
     fn lines(s: &Status) -> Vec<String> {
-        status_lines(s, std::slice::from_ref(&s.device))
+        status_lines(s, &running(), std::slice::from_ref(&s.device))
     }
 
     #[test]
@@ -952,7 +952,7 @@ mod tests {
         if let Some(link) = &mut s.device.link {
             link.asked = None;
         }
-        let lines = status_lines(&s, std::slice::from_ref(&s.device));
+        let lines = status_lines(&s, &running(), std::slice::from_ref(&s.device));
         assert!(
             lines.contains(&"asked     nothing".to_string()),
             "{lines:#?}"
@@ -967,7 +967,7 @@ mod tests {
             passkey: true,
             bolt: true,
         });
-        let lines = status_lines(&s, std::slice::from_ref(&s.device));
+        let lines = status_lines(&s, &running(), std::slice::from_ref(&s.device));
         assert!(
             lines.contains(&"mouse     MX Master 3S · Bolt, connected".to_string()),
             "{lines:#?}"
@@ -1014,7 +1014,7 @@ mod tests {
     fn each_unifying_keyboard_shows_its_own_serial_and_wpid() {
         let mut dev = two_unifying_keyboards();
         let s = dev.status().unwrap();
-        let lines = status_lines(&s, &dev.shown(&s).unwrap());
+        let lines = status_lines(&s, &running(), &dev.shown(&s).unwrap());
         let keyboards: Vec<_> = lines.iter().filter(|l| l.starts_with("keyboard")).collect();
         assert_eq!(
             keyboards,
@@ -1043,9 +1043,10 @@ mod tests {
             unifying: None,
         };
         assert_eq!(
-            status_lines(&s, &[keyboard, s.device.clone()]),
+            status_lines(&s, &running(), &[keyboard, s.device.clone()]),
             [
-                "firmware  1.2.3, bootloader Nordic USB DFU, no SoftDevice",
+                "board     promicro_nrf52840, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1",
+                "firmware  0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID 3b0bdcb98d22e021",
                 "protocol  Bluetooth",
                 "link      connected",
                 "pairing   closed",
@@ -1504,14 +1505,21 @@ mod tests {
     }
 
     #[test]
-    fn firmware_for_another_bootloader_is_refused() {
-        let err = check_fits(Loader::Adafruit, Loader::Nordic)
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("Nordic"), "{err}");
-        assert!(err.contains("Adafruit"), "{err}");
-        assert!(check_fits(Loader::Nordic, Loader::Nordic).is_ok());
-        assert!(check_fits(Loader::Adafruit, Loader::Adafruit).is_ok());
+    fn firmware_starting_elsewhere_than_the_boards_is_refused() {
+        assert_eq!(
+            check_fits(0x26000, Loader::Nordic).unwrap_err().to_string(),
+            "this firmware is built for Nordic's USB DFU bootloader and starts at 0x1000; the \
+             board puts firmware at 0x26000 under the Adafruit UF2 bootloader"
+        );
+        assert_eq!(
+            check_fits(0x27000, Loader::Adafruit)
+                .unwrap_err()
+                .to_string(),
+            "this firmware is built for the Adafruit UF2 bootloader and starts at 0x26000; the \
+             board puts firmware at 0x27000"
+        );
+        assert!(check_fits(0x1000, Loader::Nordic).is_ok());
+        assert!(check_fits(0x26000, Loader::Adafruit).is_ok());
     }
 
     #[test]
@@ -1530,7 +1538,7 @@ mod tests {
     fn prints_an_unpaired_nuphy_link_without_a_channel() {
         let mut s = unpaired(Protocol::Nuphy);
         s.channel = 2;
-        assert_eq!(lines(&s)[2], "link      not paired");
+        assert_eq!(lines(&s)[3], "link      not paired");
     }
 
     #[test]
@@ -1562,7 +1570,7 @@ mod tests {
         let mut s = status_of(Protocol::Nuphy);
         s.pairing_window = PairingWindow::Pairing;
         assert_eq!(
-            lines(&s)[3],
+            lines(&s)[4],
             "pairing   a keyboard is pairing, offers channels 62 52 44, set by hand"
         );
     }
@@ -1573,7 +1581,8 @@ mod tests {
         assert_eq!(
             lines(&s),
             [
-                "firmware  1.2.3, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1",
+                "board     promicro_nrf52840, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1",
+                "firmware  0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID 3b0bdcb98d22e021",
                 "protocol  NuPhy",
                 "link      connected on channel 26 (paired 26 30 34)",
                 "pairing   open, offers channels 62 52 44, set by hand",
@@ -1608,7 +1617,8 @@ mod tests {
         assert_eq!(
             lines(&s),
             [
-                "firmware  1.2.3, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1",
+                "board     promicro_nrf52840, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1",
+                "firmware  0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID 3b0bdcb98d22e021",
                 "protocol  Unifying",
                 "link      connected on channel 62",
                 "pairing   open",
@@ -1634,7 +1644,7 @@ mod tests {
             lines.contains(&"keyboard  not paired".to_string()),
             "{lines:#?}"
         );
-        assert_eq!(lines[2], "link      not paired");
+        assert_eq!(lines[3], "link      not paired");
     }
 
     #[test]
