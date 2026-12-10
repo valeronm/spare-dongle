@@ -417,7 +417,7 @@ mod tests {
         let assigned = |key: &str| {
             installer
                 .lines()
-                .find_map(|l| l.strip_prefix(key))
+                .find_map(|l| l.trim_start().strip_prefix(key))
                 .unwrap()
                 .trim_matches('"')
                 .replace("$name", "spare-dongle")

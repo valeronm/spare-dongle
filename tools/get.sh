@@ -8,7 +8,37 @@ repo="valeronm/$name"
 releases="https://github.com/$repo/releases"
 prefix="${PREFIX:-$HOME/.local/bin}"
 
-command -v curl >/dev/null 2>&1 || { echo "get.sh: curl is required" >&2; exit 1; }
+# NO_COLOR: no-color.org.
+color_wanted() { [ -t "$1" ] && [ -z "${NO_COLOR-}" ] && [ "${TERM-}" != dumb ]; }
+esc=$(printf '\033')
+if color_wanted 1; then
+  bold="${esc}[1m" dim="${esc}[2m" green="${esc}[32m" yellow="${esc}[33m" magenta="${esc}[35m"
+  reset="${esc}[0m"
+else
+  bold='' dim='' green='' yellow='' magenta='' reset=''
+fi
+if color_wanted 2; then red="${esc}[31m" red_reset="${esc}[0m"; else red='' red_reset=''; fi
+
+die() {
+  printf '%serror:%s %s\n' "$red" "$red_reset" "$1" >&2
+  exit 1
+}
+label=10
+step() { printf "  %s%s%s %-${label}s %s\\n" "$1" "$2" "$reset" "$3" "$4"; }
+done_step() { step "$green" "✓" "$1" "$2"; }
+todo_step() { step "$yellow" "!" "$1" "$2"; }
+under() { printf "  %$((label + 3))s%s%s%s\\n" "" "$1" "$2" "$reset"; }
+detail() { under "$dim" "$1"; }
+# Full paths, so the command pastes into any shell.
+command_line() { under "$bold" "$1"; }
+home() {
+  case "$1" in
+    "$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+command -v curl >/dev/null 2>&1 || die "curl is required"
 
 # Linux ships coreutils' sha256sum and often no shasum, macOS the reverse.
 if command -v sha256sum >/dev/null 2>&1; then
@@ -16,27 +46,20 @@ if command -v sha256sum >/dev/null 2>&1; then
 elif command -v shasum >/dev/null 2>&1; then
   verify_checksum() { shasum -a 256 -c "$1"; }
 else
-  echo "get.sh: sha256sum or shasum is required" >&2
-  exit 1
+  die "sha256sum or shasum is required"
 fi
 
 case "$(uname -sm)" in
   "Linux x86_64") platform="x86_64-linux" ;;
   "Darwin arm64") platform="aarch64-macos" ;;
-  *)
-    echo "get.sh: no release for $(uname -sm)" >&2
-    exit 1
-    ;;
+  *) die "no release for $(uname -sm)" ;;
 esac
 
 # The API is rate-limited without a token; the latest-release redirect is not.
 tag=$(curl -fsSIL -o /dev/null -w '%{url_effective}' "$releases/latest" | sed 's#.*/##')
 case "$tag" in
   v[0-9]*) ;;
-  *)
-    echo "get.sh: could not resolve the latest release" >&2
-    exit 1
-    ;;
+  *) die "could not resolve the latest release" ;;
 esac
 version="${tag#v}"
 base="$releases/download/$tag"
@@ -49,24 +72,19 @@ curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
 
 fetch_verified() {
   awk -v f="$1" '$2 == f' "$tmp/SHA256SUMS" > "$tmp/$1.sha256"
-  if [ ! -s "$tmp/$1.sha256" ]; then
-    echo "get.sh: SHA256SUMS of $tag has no line for $1" >&2
-    exit 1
-  fi
+  [ -s "$tmp/$1.sha256" ] || die "SHA256SUMS of $tag has no line for $1"
   curl -fsSL -o "$tmp/$1" "$base/$1"
-  if ! (cd "$tmp" && verify_checksum "$1.sha256" >/dev/null); then
-    echo "get.sh: $1 does not match SHA256SUMS of $tag" >&2
-    exit 1
-  fi
+  (cd "$tmp" && verify_checksum "$1.sha256" >/dev/null) || die "$1 does not match SHA256SUMS of $tag"
 }
 
+printf '\n%s%s %s%s\n\n' "$bold" "$name" "$version" "$reset"
 fetch_verified "$archive"
 tar xzf "$tmp/$archive" -C "$tmp"
 
 tool="$prefix/$name"
 mkdir -p "$prefix"
 install -m 0755 "$tmp/$dir/$name" "$tool"
-echo "$name $version installed to $tool"
+done_step tool "$(home "$tool")"
 
 share="$HOME/.local/share/$name"
 keep() { mkdir -p "$share" && install -m 0644 "$1" "$share/$2"; }
@@ -75,7 +93,7 @@ keep() { mkdir -p "$share" && install -m 0644 "$1" "$share/$2"; }
 can_ask() { (: </dev/tty) 2>/dev/null; }
 ask() {
   can_ask || return 1
-  printf '%s [y/N] ' "$1" >/dev/tty
+  printf '  %s%s%s [y/N] ' "$bold" "$1" "$reset" >/dev/tty
   read -r answer </dev/tty || answer=
   case "$answer" in y | Y | yes) ;; *) return 1 ;; esac
 }
@@ -83,18 +101,18 @@ ask() {
 rules="70-$name.rules"
 if [ -f "$tmp/$dir/$rules" ]; then
   keep "$tmp/$dir/$rules" "$rules"
-  if ! cmp -s "$share/$rules" "/etc/udev/rules.d/$rules"; then
-    if ask "Install the udev rule that lets $name reach the board without root, using sudo?" &&
-      sudo cp "$share/$rules" /etc/udev/rules.d/ &&
-      sudo udevadm control --reload &&
-      sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty; then
-      echo "udev rule installed"
-    else
-      echo "To let $name reach the board without root, install its udev rule:"
-      printf '  sudo cp "%s" /etc/udev/rules.d/\n' "$share/$rules"
-      echo "  sudo udevadm control --reload"
-      echo "  sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty"
-    fi
+  if cmp -s "$share/$rules" "/etc/udev/rules.d/$rules"; then
+    done_step "udev rule" "already installed"
+  elif ask "Install the udev rule that lets $name reach the board without root, using sudo?" &&
+    sudo cp "$share/$rules" /etc/udev/rules.d/ &&
+    sudo udevadm control --reload &&
+    sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty; then
+    done_step "udev rule" "installed"
+  else
+    todo_step "udev rule" "not installed; to let $name reach the board without root, run:"
+    command_line "sudo cp \"$share/$rules\" /etc/udev/rules.d/"
+    command_line "sudo udevadm control --reload"
+    command_line "sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty"
   fi
 fi
 
@@ -102,34 +120,88 @@ fi
 split_board() { set -f && set -- $1 && set +f && serial=$1 board=${2-} running=${3-}; }
 boards=$("$tool" boards) || boards=
 count=$(printf '%s' "$boards" | awk 'END { print NR }')
-pick=1
-if [ "$count" -gt 1 ]; then
-  pick=
-  if can_ask; then
-    n=0
-    printf '%s\n' "$boards" | while IFS= read -r line; do
-      n=$((n + 1)) && split_board "$line"
-      [ "$running" != "$version" ] || running="$running, up to date"
-      printf '  %d) %s%s, serial %s\n' "$n" "$board" "${running:+ ($running)}" "$serial"
-    done >/dev/tty
-    printf 'Download the firmware for which board? [1-%s] ' "$count" >/dev/tty
-    read -r pick </dev/tty || pick=
-  fi
-fi
-chosen=$(printf '%s\n' "$boards" | awk -v n="$pick" 'NR == n')
-if [ -z "$chosen" ]; then
-  echo "No firmware saved. Once \`$name boards\` lists the dongle or board, run this installer again"
-  echo "and pick it, or download its .uf2 from $releases/tag/$tag"
-  exit 0
-fi
-split_board "$chosen"
-firmware="$name-$version-$board.uf2"
-fetch_verified "$firmware"
-keep "$tmp/$firmware" "$firmware"
-echo "firmware $version saved to $share/$firmware"
+board_line() { printf '%s\n' "$boards" | awk -v n="$1" 'NR == n'; }
 
-if can_ask && "$tool" --serial "$serial" flash "$share/$firmware" </dev/tty; then
+if [ "$count" -eq 0 ]; then
+  todo_step firmware "none saved; once \`$name boards\` lists the dongle or board, run this"
+  detail "installer again, or download its .uf2 from"
+  detail "$releases/tag/$tag"
   exit 0
 fi
-echo "To flash it onto a plugged-in dongle or board:"
-printf '  "%s" --serial %s flash "%s"\n' "$tool" "$serial" "$share/$firmware"
+
+picked=1
+if [ "$count" -gt 1 ]; then
+  picked=
+  if ! can_ask; then
+    todo_step firmware "none saved; with several boards plugged in, run this installer in a"
+    detail "terminal to pick one"
+    exit 0
+  fi
+  printf '\n  %sWhich board gets the firmware?%s\n' "$bold" "$reset" >/dev/tty
+  wb=0 wr=0 current=''
+  while IFS= read -r line; do
+    split_board "$line"
+    [ "${#board}" -le "$wb" ] || wb=${#board}
+    [ "${#running}" -le "$wr" ] || wr=${#running}
+    [ "$running" != "$version" ] || current=1
+  done <<EOF
+$boards
+EOF
+  n=0
+  while IFS= read -r line; do
+    n=$((n + 1)) && split_board "$line"
+    mark=''
+    if [ -n "$current" ]; then
+      if [ "$running" = "$version" ]; then mark="up to date"; fi
+      mark=$(printf '%-12s' "$mark")
+    fi
+    printf "    %s%d%s  %-${wb}s  %-${wr}s  %s%s%s%s%s%s\n" "$bold" "$n" "$reset" "$board" \
+      "$running" "$green" "$mark" "$reset" "$magenta" "$serial" "$reset"
+  done >/dev/tty <<EOF
+$boards
+EOF
+  while :; do
+    printf '  %sBoard [1-%s], a for all, Enter for none:%s ' "$bold" "$count" "$reset" >/dev/tty
+    read -r answer </dev/tty || answer=
+    case "$answer" in
+      '') break ;;
+      a | A)
+        picked=$(awk -v n="$count" 'BEGIN { for (i = 1; i <= n; i++) print i }')
+        break
+        ;;
+      *[!0-9]*) ;;
+      *) if [ "$answer" -ge 1 ] && [ "$answer" -le "$count" ]; then picked=$answer && break; fi ;;
+    esac
+  done
+  printf '\n' >/dev/tty
+fi
+if [ -z "$picked" ]; then
+  printf "  %s– %-${label}s skipped%s\\n" "$dim" firmware "$reset"
+  exit 0
+fi
+
+saved=" "
+for n in $picked; do
+  split_board "$(board_line "$n")"
+  case "$saved" in *" $board "*) continue ;; esac
+  firmware="$name-$version-$board.uf2"
+  fetch_verified "$firmware"
+  keep "$tmp/$firmware" "$firmware"
+  done_step firmware "$version for $board"
+  detail "$(home "$share/$firmware")"
+  saved="$saved$board "
+done
+
+for n in $picked; do
+  split_board "$(board_line "$n")"
+  firmware="$name-$version-$board.uf2"
+  if can_ask; then
+    printf '\n'
+    if "$tool" --serial "$serial" flash "$share/$firmware" </dev/tty; then
+      continue
+    fi
+    printf '\n'
+  fi
+  todo_step flash "$board $serial not flashed; to flash it, run:"
+  command_line "\"$tool\" --serial $serial flash \"$share/$firmware\""
+done
