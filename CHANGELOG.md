@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.11.0] - 2026-12-10
 
 ### Added
 
@@ -8,6 +8,10 @@
   instead of asking for `--serial`.
 - `spare-dongle boards` lists each plugged-in board with its serial and the name of its firmware
   image.
+
+### Changed
+
+- With several boards plugged in, the installer asks which one to download the firmware for.
 
 ## [0.10.0] - 2026-12-09
 
@@ -397,7 +401,7 @@ First release.
 - `open-dongle flash` writes firmware to a running dongle, a board in its bootloader, or a new
   board.
 
-[Unreleased]: https://github.com/valeronm/spare-dongle/compare/v0.10.0...HEAD
+[0.11.0]: https://github.com/valeronm/spare-dongle/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/valeronm/spare-dongle/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/valeronm/spare-dongle/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/valeronm/spare-dongle/compare/v0.7.0...v0.8.0
