@@ -1,7 +1,8 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 use crate::board;
 use crate::protocol::Loader;
+use diagwire::BUILD_ID_LEN;
 
 const BLOCK: usize = 512;
 const PAYLOAD_MAX: usize = 476;
@@ -17,6 +18,42 @@ const NRF52840_FAMILY: u32 = 0xADA5_2840;
 pub struct Image {
     pub loader: Loader,
     pub bytes: Vec<u8>,
+    /// The start of the linker's build ID, in images from 0.12.0 on.
+    pub build_id: Option<[u8; BUILD_ID_LEN]>,
+    /// What the image's identity record states, in images from after 0.12.0.
+    built: Option<Release>,
+}
+
+/// A firmware release as an image states it, or as its release file name does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub version: [u8; 3],
+    pub board: String,
+}
+
+impl Image {
+    pub fn release(&self, file_name: &str) -> Option<Release> {
+        self.built.clone().or_else(|| named_release(file_name))
+    }
+}
+
+/// `spare-dongle-0.12.0-promicro_nrf52840.uf2`, as the release names its images.
+fn named_release(file_name: &str) -> Option<Release> {
+    let rest = file_name
+        .strip_prefix(env!("CARGO_PKG_NAME"))?
+        .strip_prefix('-')?
+        .strip_suffix(".uf2")?;
+    let (version, board) = rest.split_once('-')?;
+    let parts: Vec<u8> = version
+        .split('.')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let version = <[u8; 3]>::try_from(parts).ok()?;
+    (!board.is_empty()).then(|| Release {
+        version,
+        board: board.to_string(),
+    })
 }
 
 pub fn image(file: &[u8]) -> Result<Image> {
@@ -64,8 +101,24 @@ pub fn image(file: &[u8]) -> Result<Image> {
         image.extend_from_slice(payload);
     }
     ensure!(!image.is_empty(), "the UF2 file holds no firmware");
+    let built = diagwire::find_image_ident(&image)
+        .map(|ident| {
+            let Some(board) = crate::protocol::zephyr_board(ident.board_name()) else {
+                bail!(
+                    "this firmware names a board Zephyr would not give: {}",
+                    ident.board_name().escape_ascii()
+                );
+            };
+            Ok(Release {
+                version: ident.firmware_version,
+                board,
+            })
+        })
+        .transpose()?;
     Ok(Image {
         loader,
+        build_id: diagwire::find_build_id(&image),
+        built,
         bytes: image,
     })
 }
@@ -73,6 +126,7 @@ pub fn image(file: &[u8]) -> Result<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::tests::fixture;
 
     fn block(addr: u32, data: &[u8], family: u32) -> Vec<u8> {
         let mut b = vec![0u8; BLOCK];
@@ -162,6 +216,90 @@ mod tests {
         file[8..12].copy_from_slice(&0u32.to_le_bytes());
         let err = image(&file).unwrap_err();
         assert!(err.to_string().contains("nRF52840"), "{err}");
+    }
+
+    fn file_of(payload: &[u8]) -> Vec<u8> {
+        payload
+            .chunks(256)
+            .enumerate()
+            .flat_map(|(i, c)| block(APP_START + 256 * i as u32, c, NRF52840_FAMILY))
+            .collect()
+    }
+
+    fn gnu_build_id_note(id: [u8; 20]) -> Vec<u8> {
+        let mut note = [4u32, 20, 3].map(u32::to_le_bytes).concat();
+        note.extend_from_slice(b"GNU\0");
+        note.extend_from_slice(&id);
+        note
+    }
+
+    #[test]
+    fn an_image_carries_the_start_of_its_build_id() {
+        let id: [u8; 20] = std::array::from_fn(|i| i as u8 + 1);
+        let mut payload = vec![0xee; 300];
+        payload.extend(gnu_build_id_note(id));
+        payload.resize(1024, 0xee);
+        let image = image(&file_of(&payload)).unwrap();
+        assert_eq!(image.build_id, Some([1, 2, 3, 4, 5, 6, 7, 8]));
+        assert_eq!(super::image(&file_of(&[0xee; 512])).unwrap().build_id, None);
+    }
+
+    #[test]
+    fn an_image_states_its_release_in_its_identity_record_whatever_its_file_is_called() {
+        let mut payload = vec![0xee; 700];
+        payload.extend(fixture("frozen/image-ident.hex"));
+        payload.resize(1024, 0xee);
+        let image = image(&file_of(&payload)).unwrap();
+        let holyiot = Release {
+            version: [1, 2, 3],
+            board: "holyiot_nrf52840_usb".into(),
+        };
+        assert_eq!(image.release("zephyr.uf2"), Some(holyiot.clone()));
+        assert_eq!(
+            image.release("spare-dongle-0.12.0-promicro_nrf52840.uf2"),
+            Some(holyiot)
+        );
+    }
+
+    #[test]
+    fn an_image_whose_record_names_a_board_zephyr_would_not_give_is_refused() {
+        for name in [&b"Holyiot-USB"[..], b""] {
+            let mut record = fixture("frozen/image-ident.hex");
+            record[22] = name.len() as u8;
+            record[23..55].fill(0);
+            record[23..23 + name.len()].copy_from_slice(name);
+            let mut payload = vec![0xee; 700];
+            payload.extend(record);
+            payload.resize(1024, 0xee);
+            let err = image(&file_of(&payload)).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("names a board Zephyr would not give"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_image_without_a_record_takes_its_release_from_a_release_file_name() {
+        let image = image(&file_of(&[0xee; 512])).unwrap();
+        assert_eq!(
+            image.release("spare-dongle-0.12.0-holyiot_nrf52840_usb.uf2"),
+            Some(Release {
+                version: [0, 12, 0],
+                board: "holyiot_nrf52840_usb".into(),
+            })
+        );
+        for name in [
+            "zephyr.uf2",
+            "spare-dongle-0.12-holyiot_nrf52840_usb.uf2",
+            "spare-dongle-0.12.0-.uf2",
+            "spare-dongle-0.12.0-holyiot_nrf52840_usb.bin",
+            "spare-dongle-0.x.0-holyiot_nrf52840_usb.uf2",
+            "other-0.12.0-holyiot_nrf52840_usb.uf2",
+        ] {
+            assert_eq!(image.release(name), None, "{name}");
+        }
     }
 
     #[test]

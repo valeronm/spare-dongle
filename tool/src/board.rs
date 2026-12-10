@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use crate::device::{self, Refused, dongles};
 use crate::format::version;
 use crate::platform::{usable_port, wait_for_access};
-use crate::protocol::{Action, BoardReply, ErrorCode, Loader};
+use crate::protocol::{Action, BoardReply, ErrorCode, Identity, Loader};
 
 const ADAFRUIT: u16 = 0x239a;
 const BOOTLOADER: u16 = 0x00b3;
@@ -245,22 +245,65 @@ fn bootloader_port(serial: &str, failure: &'static str) -> Result<(Loader, Strin
     }
 }
 
-/// A running dongle that does not report where its firmware starts, as before 0.12.0, gives `None`
-/// and is checked only once it is in its bootloader: `flash` is the way out of any firmware.
-pub fn carried_start(board: &Board) -> Result<Option<u32>> {
-    match &board.kind {
-        Kind::Dongle => Ok(reported_start(
-            device::open_unchecked(Some(&board.serial))?.board(),
-        )),
-        Kind::Bootloader(_, port) | Kind::Factory(port) => {
-            wait_for_access(port)?;
-            Ok(board.kind.loader().map(app_start))
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Runs {
+    /// `identity` is `None` from firmware before 0.12.0.
+    SpareDongle {
+        board: String,
+        identity: Option<Identity>,
+    },
+    /// A dongle whose Board reply did not read; `flash` is the way out of any firmware.
+    Unread,
+    /// A bootloader or the factory program, which only take firmware.
+    Loader { loader: Loader, factory: bool },
+}
+
+impl Runs {
+    pub fn board(&self) -> Option<&str> {
+        match self {
+            Runs::SpareDongle { board, .. } => Some(board),
+            Runs::Unread => None,
+            Runs::Loader { loader, .. } => Some(loader_board(*loader)),
+        }
+    }
+
+    pub fn image_start(&self) -> Option<u32> {
+        match self {
+            Runs::SpareDongle { identity, .. } => identity.map(|i| i.image_start),
+            Runs::Unread => None,
+            Runs::Loader { loader, .. } => Some(app_start(*loader)),
+        }
+    }
+
+    fn word(&self) -> String {
+        match self {
+            Runs::SpareDongle { identity, .. } => {
+                identity.map_or("older".into(), |i| version(i.firmware_version))
+            }
+            Runs::Unread => "unread".into(),
+            Runs::Loader { factory: true, .. } => "factory".into(),
+            Runs::Loader { factory: false, .. } => "bootloader".into(),
         }
     }
 }
 
-fn reported_start(reply: Result<BoardReply>) -> Option<u32> {
-    Some(reply.ok()?.identity?.image_start)
+fn loader_runs(kind: &Kind) -> Option<Runs> {
+    Some(Runs::Loader {
+        loader: kind.loader()?,
+        factory: matches!(kind, Kind::Factory(_)),
+    })
+}
+
+pub fn runs_before_flash(board: &Board) -> Result<Runs> {
+    match &board.kind {
+        Kind::Dongle => Ok(
+            reported(device::open_unchecked(Some(&board.serial))?.board()).unwrap_or(Runs::Unread),
+        ),
+        Kind::Bootloader(_, port) | Kind::Factory(port) => {
+            wait_for_access(port)?;
+            runs(board)
+        }
+    }
 }
 
 const PRO_MICRO: &str = "promicro_nrf52840";
@@ -280,30 +323,35 @@ pub fn name(board: &Board) -> Result<String> {
 
 /// The board the release names a firmware image for, and in one word what it runs.
 pub fn described(board: &Board) -> Result<(String, String)> {
-    match board.kind.loader() {
-        Some(loader) => {
-            let running = match board.kind {
-                Kind::Factory(_) => "factory",
-                _ => "bootloader",
-            };
-            Ok((loader_board(loader).to_string(), running.into()))
-        }
+    Ok(listed(&runs(board)?))
+}
+
+fn runs(board: &Board) -> Result<Runs> {
+    match loader_runs(&board.kind) {
+        Some(runs) => Ok(runs),
         None => reported(device::open_unchecked(Some(&board.serial))?.board()),
     }
 }
 
+fn listed(runs: &Runs) -> (String, String) {
+    (runs.board().unwrap_or_default().to_string(), runs.word())
+}
+
 /// Firmware from before the command ran only on the Pro Micro.
-fn reported(reply: Result<BoardReply>) -> Result<(String, String)> {
+fn reported(reply: Result<BoardReply>) -> Result<Runs> {
     match reply {
-        Ok(BoardReply { name, identity }) => {
-            let running = identity.map_or("older".into(), |i| version(i.firmware_version));
-            Ok((name, running))
-        }
+        Ok(BoardReply { name, identity }) => Ok(Runs::SpareDongle {
+            board: name,
+            identity,
+        }),
         Err(e)
             if e.downcast_ref::<Refused>()
                 .is_some_and(|r| r.code == Ok(ErrorCode::UnknownCommand)) =>
         {
-            Ok((PRO_MICRO.to_string(), "older".into()))
+            Ok(Runs::SpareDongle {
+                board: PRO_MICRO.to_string(),
+                identity: None,
+            })
         }
         Err(e) => Err(e),
     }
@@ -353,11 +401,11 @@ mod tests {
     }
 
     fn answering(reply: &str) -> (String, String) {
-        reported(dongle_answering(fixture(reply)).board()).unwrap()
+        listed(&reported(dongle_answering(fixture(reply)).board()).unwrap())
     }
 
     fn refusing(code: ErrorCode) -> Result<(String, String)> {
-        reported(dongle_refusing(code).board())
+        reported(dongle_refusing(code).board()).map(|r| listed(&r))
     }
 
     fn pair(name: &str, running: &str) -> (String, String) {
@@ -508,11 +556,17 @@ mod tests {
 
     #[test]
     fn a_running_dongle_reports_where_its_firmware_starts_from_board_format_2_on() {
-        let read = |reply| reported_start(dongle_answering(reply).board());
-        assert_eq!(read(fixture("frozen/board-2.hex")), Some(0x26000));
-        assert_eq!(read(fixture("frozen/board.hex")), None);
+        let start = |reply: Result<BoardReply>| reported(reply).unwrap().image_start();
         assert_eq!(
-            reported_start(dongle_refusing(ErrorCode::UnknownCommand).board()),
+            start(dongle_answering(fixture("frozen/board-2.hex")).board()),
+            Some(0x26000)
+        );
+        assert_eq!(
+            start(dongle_answering(fixture("frozen/board.hex")).board()),
+            None
+        );
+        assert_eq!(
+            start(dongle_refusing(ErrorCode::UnknownCommand).board()),
             None
         );
     }

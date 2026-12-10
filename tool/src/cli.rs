@@ -10,7 +10,7 @@ use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 use crate::board::{self, State};
 use crate::device::{self, Device, Refused, Transport};
 use crate::format::{
-    LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
+    Flashing, LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
     describe_event, device_security, flash_question, flashed, hex, joined, last_packet, latency,
     link_health, name_parts, noise_level, paired, pairing_offer, reset_by, state_name,
     status_label, unifying_kind, uptime, usb_state, wall_clock,
@@ -743,6 +743,18 @@ const RETURN_WAIT: Duration = Duration::from_secs(10);
 /// scans the drive 1-2 s after the bootloader starts.
 const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
 
+/// An image or a board that does not name its board passes.
+fn check_board(runs: &board::Runs, release: Option<&uf2::Release>) -> Result<()> {
+    if let (Some(board), Some(release)) = (runs.board(), release) {
+        ensure!(
+            board == release.board,
+            "this firmware is built for {}; the board is {board}",
+            release.board
+        );
+    }
+    Ok(())
+}
+
 fn check_fits(carried: u32, image: Loader) -> Result<()> {
     let under = board::loader_at(carried).map_or(String::new(), |l| {
         format!(" under {}", board::loader_name(l))
@@ -764,17 +776,21 @@ pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
     let image =
         uf2::image(&bytes).with_context(|| format!("{} is not usable firmware", file.display()))?;
     let board = board::pick(board::find()?, serial)?;
-    if let Some(start) = board::carried_start(&board)? {
-        check_fits(start, image.loader)?;
-    }
     let name = file.file_name().map_or_else(
         || file.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    if !confirm(
-        &flash_question(board.kind.state(), &board.serial, &name),
-        yes,
-    )? {
+    let flashing = Flashing {
+        release: image.release(&name),
+        build_id: image.build_id,
+        file: &name,
+    };
+    let runs = board::runs_before_flash(&board)?;
+    check_board(&runs, flashing.release.as_ref())?;
+    if let Some(start) = runs.image_start() {
+        check_fits(start, image.loader)?;
+    }
+    if !confirm(&flash_question(&board.serial, &runs, &flashing), yes)? {
         return Ok(());
     }
     let (loader, port) = board::into_bootloader(&board)?;
@@ -1575,6 +1591,36 @@ mod tests {
         );
         assert!(check_fits(0x1000, Loader::Nordic).is_ok());
         assert!(check_fits(0x26000, Loader::Adafruit).is_ok());
+    }
+
+    #[test]
+    fn firmware_for_another_board_is_refused_before_the_board_restarts() {
+        let holyiot = uf2::Release {
+            version: [0, 13, 0],
+            board: "holyiot_nrf52840_usb".into(),
+        };
+        let promicro_dongle = board::Runs::SpareDongle {
+            board: "promicro_nrf52840".into(),
+            identity: None,
+        };
+        assert_eq!(
+            check_board(&promicro_dongle, Some(&holyiot))
+                .unwrap_err()
+                .to_string(),
+            "this firmware is built for holyiot_nrf52840_usb; the board is promicro_nrf52840"
+        );
+        let adafruit = board::Runs::Loader {
+            loader: Loader::Adafruit,
+            factory: true,
+        };
+        assert!(check_board(&adafruit, Some(&holyiot)).is_err());
+        let nordic = board::Runs::Loader {
+            loader: Loader::Nordic,
+            factory: false,
+        };
+        assert!(check_board(&nordic, Some(&holyiot)).is_ok());
+        assert!(check_board(&board::Runs::Unread, Some(&holyiot)).is_ok());
+        assert!(check_board(&promicro_dongle, None).is_ok());
     }
 
     #[test]

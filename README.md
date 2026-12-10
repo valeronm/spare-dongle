@@ -78,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/valeronm/spare-dongle/main/tools/ge
 
 With a dongle or board plugged in, the installer also saves the release's firmware for it in
 `~/.local/share/spare-dongle` and offers to [flash](#flashing-the-firmware) it. With several, it
-asks which one, showing what each runs.
+asks which one, or all or none, showing what each runs.
 
 On Windows, download `spare-dongle-<version>-x86_64-windows.zip` from the
 [latest release](https://github.com/valeronm/spare-dongle/releases/latest), unzip it and run
@@ -110,8 +110,10 @@ plugged-in board, and `spare-dongle boards` for each one when several are plugge
 firmware version it runs.
 
 `spare-dongle flash` writes firmware to a running dongle, to a board in its bootloader, or to a new
-board still running its factory program, restarting it into the bootloader as needed. A Pro Micro
-`spare-dongle flash` does not find enters its bootloader when RST is shorted to GND twice quickly.
+board still running its factory program, restarting it into the bootloader as needed. Before it
+restarts anything, it refuses firmware built for another board and asks with the version the board
+runs and the one it would get. A Pro Micro `spare-dongle flash` does not find enters its bootloader
+when RST is shorted to GND twice quickly.
 Changes between releases are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Firmware updates

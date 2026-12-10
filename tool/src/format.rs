@@ -1,7 +1,7 @@
 use anyhow::Result;
 use chrono::{DateTime, Duration, Local};
 
-use crate::board::State;
+use crate::board::Runs;
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState, Detail,
@@ -9,6 +9,7 @@ use crate::protocol::{
     Moved, Noise, Pairing, Phy, Protocol, Running, STRONG_DBM, Slot, SoftDevice, Status,
     StoredDevice, Up, VersionMismatch, Watch, Wheel, bucket_floor,
 };
+use crate::uf2::Release;
 
 fn plain(text: impl Into<String>) -> (String, Tone) {
     (text.into(), Tone::Plain)
@@ -100,6 +101,7 @@ pub enum Tone {
     Weak,
     Bolt,
     File,
+    Version,
     Serial,
     Device,
     Address,
@@ -374,19 +376,122 @@ pub fn move_refused(s: &Status) -> String {
     )
 }
 
-pub fn flash_question(state: State, serial: &str, file: &str) -> Vec<(String, Tone)> {
-    let state = match state {
-        State::Dongle => format!("running {}", crate::PRODUCT),
-        State::Bootloader => "in its bootloader".into(),
-        State::Factory => "running its factory program".into(),
+pub struct Flashing<'a> {
+    pub file: &'a str,
+    pub release: Option<Release>,
+    pub build_id: Option<[u8; diagwire::BUILD_ID_LEN]>,
+}
+
+/// The first release whose dongles report their version.
+const FIRST_REPORTING: [u8; 3] = [0, 12, 0];
+
+const FLASH_DROPS: &str = " Its keyboard and mouse drop until it is back.";
+
+pub fn flash_question(serial: &str, runs: &Runs, image: &Flashing) -> Vec<(String, Tone)> {
+    let serial = || (serial.to_string(), Tone::Serial);
+    let file = || (image.file.to_string(), Tone::File);
+    let ver = |v: [u8; 3]| (version(v), Tone::Version);
+    let build = |id: [u8; diagwire::BUILD_ID_LEN]| plain(format!(" (build {})", hex(&id)));
+    let new = image.release.as_ref().map(|r| r.version);
+    let named = || new.map_or_else(file, ver);
+    let mut q = match (runs, new) {
+        (Runs::Loader { .. }, _) => {
+            let product = new.map_or(String::new(), |_| format!("{} ", crate::PRODUCT));
+            vec![
+                plain(format!("Install {product}")),
+                named(),
+                plain(" on board "),
+                serial(),
+                plain("?"),
+            ]
+        }
+        (
+            Runs::SpareDongle {
+                identity: Some(i), ..
+            },
+            _,
+        ) if image.build_id == Some(i.build_id) => {
+            vec![
+                plain("Board "),
+                serial(),
+                plain(" already runs this build of "),
+                ver(i.firmware_version),
+                plain(". Flash it again?"),
+            ]
+        }
+        (
+            Runs::SpareDongle {
+                identity: Some(i), ..
+            },
+            None,
+        ) => vec![
+            plain("Flash "),
+            file(),
+            plain(" onto board "),
+            serial(),
+            plain(", which runs "),
+            ver(i.firmware_version),
+            plain("?"),
+        ],
+        (
+            Runs::SpareDongle {
+                identity: Some(i), ..
+            },
+            Some(new),
+        ) if new == i.firmware_version => {
+            let mut q = vec![
+                plain("Replace "),
+                ver(i.firmware_version),
+                build(i.build_id),
+                plain(" with "),
+            ];
+            match image.build_id {
+                Some(id) => q.extend([ver(new), build(id)]),
+                None => q.extend([plain("another build of "), ver(new)]),
+            }
+            q.extend([plain(" on board "), serial(), plain("?")]);
+            q
+        }
+        (
+            Runs::SpareDongle {
+                identity: Some(i), ..
+            },
+            Some(new),
+        ) => {
+            let verb = if new > i.firmware_version {
+                "Update"
+            } else {
+                "Downgrade"
+            };
+            vec![
+                plain(format!("{verb} board ")),
+                serial(),
+                plain(" from "),
+                ver(i.firmware_version),
+                plain(" to "),
+                ver(new),
+                plain("?"),
+            ]
+        }
+        (Runs::SpareDongle { identity: None, .. }, Some(new)) if new >= FIRST_REPORTING => vec![
+            plain("Update board "),
+            serial(),
+            plain(", whose version is unknown, to "),
+            ver(new),
+            plain("?"),
+        ],
+        (Runs::SpareDongle { identity: None, .. } | Runs::Unread, _) => vec![
+            plain("Flash "),
+            named(),
+            plain(" onto board "),
+            serial(),
+            plain(", whose version is unknown?"),
+        ],
     };
-    vec![
-        plain("Flash "),
-        (file.to_string(), Tone::File),
-        plain(" onto board "),
-        (serial.to_string(), Tone::Serial),
-        plain(format!(", {state}?")),
-    ]
+    if !matches!(runs, Runs::Loader { .. }) {
+        q.push(plain(FLASH_DROPS));
+    }
+    q
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1284,13 +1389,184 @@ mod tests {
         unpaired(Protocol::Unifying)
     }
 
+    const DROP: &str = " Its keyboard and mouse drop until it is back.";
+
+    fn release(version: [u8; 3]) -> Option<Release> {
+        Some(Release {
+            version,
+            board: "promicro_nrf52840".into(),
+        })
+    }
+
+    fn flashing(release: Option<Release>, build_id: Option<[u8; 8]>) -> Flashing<'static> {
+        Flashing {
+            file: "zephyr.uf2",
+            release,
+            build_id,
+        }
+    }
+
+    fn spare_dongle() -> Runs {
+        let r = running();
+        Runs::SpareDongle {
+            board: r.board,
+            identity: Some(r.identity),
+        }
+    }
+
+    fn older_dongle() -> Runs {
+        Runs::SpareDongle {
+            board: "promicro_nrf52840".into(),
+            identity: None,
+        }
+    }
+
+    fn bootloader() -> Runs {
+        Runs::Loader {
+            loader: crate::protocol::Loader::Adafruit,
+            factory: false,
+        }
+    }
+
+    fn asked(runs: &Runs, image: &Flashing) -> String {
+        joined(&flash_question("S", runs, image))
+    }
+
+    const OTHER_BUILD: [u8; 8] = [0xe9, 0x99, 0x56, 0x55, 0xd6, 0x64, 0xbe, 0x9c];
+
     #[test]
-    fn the_flash_question_names_the_file_the_board_and_its_state() {
-        let q = flash_question(State::Factory, "55D8CCC8B3E3E5D1", "zephyr.uf2");
+    fn flashing_a_newer_or_older_release_asks_to_update_or_downgrade() {
+        let dongle = spare_dongle();
         assert_eq!(
-            joined(&q),
-            "Flash zephyr.uf2 onto board 55D8CCC8B3E3E5D1, running its factory program?"
+            asked(&dongle, &flashing(release([0, 13, 0]), Some(OTHER_BUILD))),
+            format!("Update board S from 0.12.0 to 0.13.0?{DROP}")
         );
+        assert_eq!(
+            asked(&dongle, &flashing(release([0, 11, 0]), Some(OTHER_BUILD))),
+            format!("Downgrade board S from 0.12.0 to 0.11.0?{DROP}")
+        );
+    }
+
+    #[test]
+    fn flashing_the_same_version_names_both_builds() {
+        let dongle = spare_dongle();
+        assert_eq!(
+            asked(&dongle, &flashing(release([0, 12, 0]), Some(OTHER_BUILD))),
+            format!(
+                "Replace 0.12.0 (build 3b0bdcb98d22e021) with 0.12.0 (build e9995655d664be9c) \
+                 on board S?{DROP}"
+            )
+        );
+        assert_eq!(
+            asked(&dongle, &flashing(release([0, 12, 0]), None)),
+            format!(
+                "Replace 0.12.0 (build 3b0bdcb98d22e021) with another build of 0.12.0 on board S?{DROP}"
+            )
+        );
+    }
+
+    #[test]
+    fn flashing_the_build_a_board_runs_asks_to_flash_it_again() {
+        assert_eq!(
+            asked(
+                &spare_dongle(),
+                &flashing(release([0, 12, 0]), Some(running().identity.build_id))
+            ),
+            format!("Board S already runs this build of 0.12.0. Flash it again?{DROP}")
+        );
+    }
+
+    #[test]
+    fn an_image_of_unknown_version_with_the_running_build_asks_to_flash_it_again() {
+        assert_eq!(
+            asked(
+                &spare_dongle(),
+                &flashing(None, Some(running().identity.build_id))
+            ),
+            format!("Board S already runs this build of 0.12.0. Flash it again?{DROP}")
+        );
+    }
+
+    #[test]
+    fn a_dongle_from_before_0_12_0_is_updated_to_0_12_0_or_later_from_an_unknown_version() {
+        assert_eq!(
+            asked(
+                &older_dongle(),
+                &flashing(release([0, 12, 0]), Some(OTHER_BUILD))
+            ),
+            format!("Update board S, whose version is unknown, to 0.12.0?{DROP}")
+        );
+    }
+
+    #[test]
+    fn flashing_a_dongle_of_unknown_version_says_neither_update_nor_downgrade_where_either_could_be()
+     {
+        assert_eq!(
+            asked(&older_dongle(), &flashing(release([0, 11, 0]), None)),
+            format!("Flash 0.11.0 onto board S, whose version is unknown?{DROP}")
+        );
+        assert_eq!(
+            asked(
+                &Runs::Unread,
+                &flashing(release([0, 13, 0]), Some(OTHER_BUILD))
+            ),
+            format!("Flash 0.13.0 onto board S, whose version is unknown?{DROP}")
+        );
+    }
+
+    #[test]
+    fn a_board_not_running_spare_dongle_is_asked_to_install_it() {
+        assert_eq!(
+            asked(
+                &bootloader(),
+                &flashing(release([0, 13, 0]), Some(OTHER_BUILD))
+            ),
+            "Install SpareDongle 0.13.0 on board S?"
+        );
+        let factory = Runs::Loader {
+            loader: crate::protocol::Loader::Adafruit,
+            factory: true,
+        };
+        assert_eq!(
+            asked(&factory, &flashing(release([0, 13, 0]), None)),
+            "Install SpareDongle 0.13.0 on board S?"
+        );
+    }
+
+    #[test]
+    fn an_image_of_unknown_version_is_named_by_its_file() {
+        let image = flashing(None, Some(OTHER_BUILD));
+        assert_eq!(
+            asked(&spare_dongle(), &image),
+            format!("Flash zephyr.uf2 onto board S, which runs 0.12.0?{DROP}")
+        );
+        assert_eq!(
+            asked(&older_dongle(), &image),
+            format!("Flash zephyr.uf2 onto board S, whose version is unknown?{DROP}")
+        );
+        assert_eq!(
+            asked(&bootloader(), &image),
+            "Install zephyr.uf2 on board S?"
+        );
+    }
+
+    #[test]
+    fn the_flash_question_marks_the_board_the_versions_and_the_file() {
+        let toned = |q: Vec<(String, Tone)>, tone| {
+            q.into_iter()
+                .filter(|(_, t)| *t == tone)
+                .map(|(text, _)| text)
+                .collect::<Vec<_>>()
+        };
+        let update = flash_question(
+            "S",
+            &spare_dongle(),
+            &flashing(release([0, 13, 0]), Some(OTHER_BUILD)),
+        );
+        assert_eq!(toned(update.clone(), Tone::Version), ["0.12.0", "0.13.0"]);
+        assert_eq!(toned(update, Tone::Serial), ["S"]);
+        let named = flash_question("S", &bootloader(), &flashing(None, None));
+        assert_eq!(toned(named, Tone::File), ["zephyr.uf2"]);
     }
 
     #[test]

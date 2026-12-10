@@ -35,7 +35,7 @@ pub fn tone_style(tone: Tone) -> Style {
         Tone::Pairing(p) => fg(pairing_color(p)),
         Tone::Weak => fg(Color::Red),
         Tone::Bolt => fg(BOLT_COLOR),
-        Tone::File => fg(Color::Green),
+        Tone::File | Tone::Version => fg(Color::Green),
         Tone::Serial | Tone::Address => fg(Color::Magenta),
         Tone::Protocol(p) => fg(protocol_color(p)),
         Tone::Device | Tone::Passkey => BOLD,
@@ -73,12 +73,21 @@ pub fn color_on_stdout() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::State;
-    use crate::format::flash_question;
+
+    fn question() -> Vec<(String, Tone)> {
+        let plain = |text: &str| (text.to_string(), Tone::Plain);
+        vec![
+            plain("Flash "),
+            ("a.uf2".into(), Tone::File),
+            plain(" onto board "),
+            ("DE29F0FCD32C".into(), Tone::Serial),
+            plain(", running SpareDongle?"),
+        ]
+    }
 
     #[test]
     fn a_question_on_a_terminal_is_bold_with_each_fact_in_its_color() {
-        let q = flash_question(State::Dongle, "DE29F0FCD32C", "a.uf2");
+        let q = question();
         assert_eq!(
             styled(&q, BOLD, true),
             "\x1b[1mFlash \x1b[0m\
@@ -91,7 +100,7 @@ mod tests {
 
     #[test]
     fn a_question_without_color_reads_as_plain_text() {
-        let q = flash_question(State::Dongle, "DE29F0FCD32C", "a.uf2");
+        let q = question();
         assert_eq!(
             styled(&q, BOLD, false),
             "Flash a.uf2 onto board DE29F0FCD32C, running SpareDongle?"

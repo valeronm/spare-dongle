@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `spare-dongle flash` asks with the version a board runs and the one it would get, or says the
+  board already runs that build, and names the file only for firmware that states no version.
+- `spare-dongle flash` refuses firmware built for another board before restarting any board,
+  including a dongle on a release before 0.12.0.
 - The installer's output marks each step done or left to do, lists the boards in aligned columns
   and asks again after an answer it cannot use.
 - The tool's questions are bold with the file, serial, device, address and protocol they name in

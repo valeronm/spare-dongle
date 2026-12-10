@@ -201,20 +201,25 @@ pub struct Commit {
     pub dirty: bool,
 }
 
-/// The installer puts the name in a download's URL and file name.
 pub(crate) fn read_board(payload: &[u8]) -> Result<BoardReply> {
     let diagwire::Board { name, identity } = decode_board(payload)?;
-    let zephyr = |&b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
-    if name.is_empty() || !name.iter().all(zephyr) {
+    let Some(name) = zephyr_board(name) else {
         bail!(
             "the dongle reports a board name Zephyr would not give: {}",
             name.escape_ascii()
         );
-    }
+    };
     Ok(BoardReply {
-        name: name.iter().map(|&b| char::from(b)).collect(),
+        name,
         identity: identity.map(read_identity).transpose()?,
     })
+}
+
+/// The installer puts the name in a download's URL and file name.
+pub(crate) fn zephyr_board(name: &[u8]) -> Option<String> {
+    let zephyr = |&b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+    (!name.is_empty() && name.iter().all(zephyr))
+        .then(|| name.iter().map(|&b| char::from(b)).collect())
 }
 
 fn read_identity(w: diagwire::Identity) -> Result<Identity> {
