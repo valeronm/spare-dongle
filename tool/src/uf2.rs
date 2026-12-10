@@ -50,9 +50,9 @@ fn named_release(file_name: &str) -> Option<Release> {
         .collect::<Result<_, _>>()
         .ok()?;
     let version = <[u8; 3]>::try_from(parts).ok()?;
-    (!board.is_empty()).then(|| Release {
+    Some(Release {
         version,
-        board: board.to_string(),
+        board: crate::protocol::zephyr_board(board.as_bytes())?,
     })
 }
 
@@ -294,6 +294,7 @@ mod tests {
             "zephyr.uf2",
             "spare-dongle-0.12-holyiot_nrf52840_usb.uf2",
             "spare-dongle-0.12.0-.uf2",
+            "spare-dongle-0.12.0-Holyiot-USB.uf2",
             "spare-dongle-0.12.0-holyiot_nrf52840_usb.bin",
             "spare-dongle-0.x.0-holyiot_nrf52840_usb.uf2",
             "other-0.12.0-holyiot_nrf52840_usb.uf2",
