@@ -98,7 +98,8 @@ if [ -f "$tmp/$dir/$rules" ]; then
   fi
 fi
 
-split_board() { serial="${1%% *}" && board="${1#* }"; }
+# shellcheck disable=SC2086 # split into fields on purpose, with globbing off
+split_board() { set -f && set -- $1 && set +f && serial=$1 board=${2-} running=${3-}; }
 boards=$("$tool" boards) || boards=
 count=$(printf '%s' "$boards" | awk 'END { print NR }')
 pick=1
@@ -108,7 +109,8 @@ if [ "$count" -gt 1 ]; then
     n=0
     printf '%s\n' "$boards" | while IFS= read -r line; do
       n=$((n + 1)) && split_board "$line"
-      printf '  %d) %s, serial %s\n' "$n" "$board" "$serial"
+      [ "$running" != "$version" ] || running="$running, up to date"
+      printf '  %d) %s%s, serial %s\n' "$n" "$board" "${running:+ ($running)}" "$serial"
     done >/dev/tty
     printf 'Download the firmware for which board? [1-%s] ' "$count" >/dev/tty
     read -r pick </dev/tty || pick=

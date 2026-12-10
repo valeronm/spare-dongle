@@ -429,21 +429,27 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_installer_reads_a_boards_line_as_the_tool_writes_it() {
-        let installer = INSTALLER;
-        let split = installer
+        let split = INSTALLER
             .lines()
             .find(|l| l.starts_with("split_board()"))
             .unwrap();
-        let script =
-            format!("{split}\nsplit_board \"$1\"\nprintf '%s\\n%s' \"$serial\" \"$board\"");
-        let out = std::process::Command::new("sh")
-            .args(["-c", &script, "sh"])
-            .arg(listing("DE29F0FCD32C", "holyiot_nrf52840_usb"))
-            .output()
-            .unwrap();
+        let script = format!(
+            "{split}\nsplit_board \"$1\"\nprintf '%s|%s|%s' \"$serial\" \"$board\" \"$running\""
+        );
+        let read = |line: &str| {
+            let out = std::process::Command::new("sh")
+                .args(["-c", &script, "sh", line])
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
         assert_eq!(
-            String::from_utf8(out.stdout).unwrap(),
-            "DE29F0FCD32C\nholyiot_nrf52840_usb"
+            read(&listing("DE29F0FCD32C", "holyiot_nrf52840_usb")),
+            "DE29F0FCD32C|holyiot_nrf52840_usb|"
+        );
+        assert_eq!(
+            read("BDE2639D26E13345 promicro_nrf52840 0.11.0"),
+            "BDE2639D26E13345|promicro_nrf52840|0.11.0"
         );
     }
 
