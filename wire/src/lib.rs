@@ -11,7 +11,7 @@
 /// What a tool needs to reach a board of any release never changes, and the fixtures in
 /// `tool/fixtures/frozen` hold it: the request, data part and error part headers, the numbers of
 /// `Status`, `Bootloader` and `Board`, the code of `UnknownCommand`, this version as a status's
-/// first byte, and `Board`'s format 1 and 2 replies.
+/// first byte, `Board`'s format 1 and 2 replies, and the first format of an image's `ImageIdent`.
 pub const VERSION: u8 = 9;
 pub const REPORT_LEN: usize = 64;
 pub const HEADER_LEN: usize = 4;
@@ -1684,6 +1684,89 @@ const COMMIT_DIRTY: u8 = 2;
 pub const BOARD_NAME_MAX: usize = u8::MAX as usize;
 pub const COMMIT_LEN: usize = 8;
 pub const BUILD_ID_LEN: usize = 8;
+/// The GNU build ID note's header, which comes before the hash in the image.
+pub const BUILD_ID_NOTE_HEADER_LEN: usize = 16;
+const BUILD_ID_NOTE_HEADER: [u8; BUILD_ID_NOTE_HEADER_LEN] =
+    *b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0";
+
+/// The first bytes of the build ID in `image`, or `None` in an image linked without one.
+pub fn find_build_id(image: &[u8]) -> Option<[u8; BUILD_ID_LEN]> {
+    let at = image
+        .windows(BUILD_ID_NOTE_HEADER_LEN)
+        .position(|w| w == BUILD_ID_NOTE_HEADER)?;
+    image
+        .get(at + BUILD_ID_NOTE_HEADER_LEN..)?
+        .first_chunk()
+        .copied()
+}
+
+/// The bytes `IMGIDENT`, which start an `ImageIdent` wherever it lies in an image.
+pub const IMAGE_IDENT_MAGIC: u64 = 0x544E_4544_4947_4D49;
+pub const IMAGE_IDENT_FORMAT: u8 = 1;
+pub const IMAGE_BOARD_MAX: usize = 32;
+
+/// Placed in a firmware image at build time.
+/// It only grows at its end, and `format` counts the layouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct ImageIdent {
+    pub magic: u64,
+    pub format: u8,
+    pub firmware_version: [u8; 3],
+    pub commit_known: bool,
+    pub dirty: bool,
+    pub commit: [u8; COMMIT_LEN],
+    pub board_len: u8,
+    pub board: [u8; IMAGE_BOARD_MAX],
+}
+
+impl ImageIdent {
+    pub fn board_name(&self) -> &[u8] {
+        &self.board[..usize::from(self.board_len).min(IMAGE_BOARD_MAX)]
+    }
+}
+
+/// The first `ImageIdent` in `image`, or `None` in an image built before it existed.
+pub fn find_image_ident(image: &[u8]) -> Option<ImageIdent> {
+    let magic = IMAGE_IDENT_MAGIC.to_le_bytes();
+    image
+        .windows(magic.len())
+        .enumerate()
+        .filter(|(_, w)| *w == magic)
+        .find_map(|(at, _)| {
+            decode_image_ident(image.get(at + magic.len()..)?)
+                .ok()
+                .flatten()
+        })
+}
+
+/// The record after its magic: `None` where its fields hold what no build writes.
+fn decode_image_ident(after_magic: &[u8]) -> Result<Option<ImageIdent>, Short> {
+    let mut r = Reader::new(after_magic);
+    let format = r.u8()?;
+    let firmware_version = r.bytes()?;
+    let (commit_known, dirty) = (r.u8()?, r.u8()?);
+    let commit = r.bytes()?;
+    let board_len = r.u8()?;
+    let board = r.bytes()?;
+    let flag = |b: u8| (b <= 1).then_some(b == 1);
+    let (Some(commit_known), Some(dirty)) = (flag(commit_known), flag(dirty)) else {
+        return Ok(None);
+    };
+    if format < IMAGE_IDENT_FORMAT || usize::from(board_len) > IMAGE_BOARD_MAX {
+        return Ok(None);
+    }
+    Ok(Some(ImageIdent {
+        magic: IMAGE_IDENT_MAGIC,
+        format,
+        firmware_version,
+        commit_known,
+        dirty,
+        commit,
+        board_len,
+        board,
+    }))
+}
 
 /// What the board runs, as the firmware was built and as it found the board at boot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

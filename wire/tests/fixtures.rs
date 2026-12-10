@@ -669,3 +669,76 @@ fn a_heard_device_carries_its_kind_bolt_flag_and_signal() {
     );
     assert_eq!((heard[1].kind, heard[1].flags, heard[1].rssi), (0, 0, -80));
 }
+
+fn holyiot_ident() -> ImageIdent {
+    let mut board = [0; IMAGE_BOARD_MAX];
+    board[..20].copy_from_slice(b"holyiot_nrf52840_usb");
+    ImageIdent {
+        magic: IMAGE_IDENT_MAGIC,
+        format: 1,
+        firmware_version: [1, 2, 3],
+        commit_known: true,
+        dirty: false,
+        commit: [0x56, 0xea, 0x0a, 0x1f, 0x0c, 0xc1, 0x97, 0x42],
+        board_len: 20,
+        board,
+    }
+}
+
+#[test]
+fn an_image_identity_is_found_wherever_it_lies_in_an_image() {
+    let ident = fixture("frozen/image-ident.hex");
+    let mut image = vec![0xff; 301];
+    image.extend_from_slice(&ident);
+    image.extend_from_slice(&[0xa5; 40]);
+    let found = find_image_ident(&image).unwrap();
+    assert_eq!(found, holyiot_ident());
+    assert_eq!(found.board_name(), b"holyiot_nrf52840_usb");
+}
+
+#[test]
+fn an_image_identity_starts_with_its_magic_text() {
+    assert_eq!(IMAGE_IDENT_MAGIC.to_le_bytes(), *b"IMGIDENT");
+}
+
+#[test]
+fn an_image_identity_lays_out_its_fields_in_the_order_the_fixture_holds_them() {
+    use core::mem::{offset_of, size_of};
+    let at = [
+        offset_of!(ImageIdent, magic),
+        offset_of!(ImageIdent, format),
+        offset_of!(ImageIdent, firmware_version),
+        offset_of!(ImageIdent, commit_known),
+        offset_of!(ImageIdent, dirty),
+        offset_of!(ImageIdent, commit),
+        offset_of!(ImageIdent, board_len),
+        offset_of!(ImageIdent, board),
+    ];
+    assert_eq!(at, [0, 8, 9, 12, 13, 14, 22, 23]);
+    assert_eq!(
+        size_of::<ImageIdent>(),
+        fixture("frozen/image-ident.hex").len()
+    );
+}
+
+#[test]
+fn an_image_without_a_whole_identity_has_none() {
+    let ident = fixture("frozen/image-ident.hex");
+    assert_eq!(find_image_ident(&[0xff; 500]), None);
+    assert_eq!(find_image_ident(&ident[..30]), None);
+    let mut too_long = ident.clone();
+    too_long[22] = IMAGE_BOARD_MAX as u8 + 1;
+    assert_eq!(find_image_ident(&too_long), None);
+    let mut no_format = ident.clone();
+    no_format[8] = 0;
+    assert_eq!(find_image_ident(&no_format), None);
+}
+
+#[test]
+fn a_later_image_identity_format_keeps_the_fields_of_the_first() {
+    let mut ident = fixture("frozen/image-ident.hex");
+    ident[8] = 2;
+    ident.extend_from_slice(&[7; 16]);
+    let found = find_image_ident(&ident).unwrap();
+    assert_eq!((found.format, found.firmware_version), (2, [1, 2, 3]));
+}

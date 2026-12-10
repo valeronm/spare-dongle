@@ -84,6 +84,8 @@ jobs:
             cmp "build/$name/zephyr/zephyr.elf" "build/$name-again/zephyr/zephyr.elf"
             grep -qx '#define BUILD_COMMIT_KNOWN true' "build/$name/build_commit/build_commit.h"
             grep -qx '#define BUILD_COMMIT_DIRTY false' "build/$name/build_commit/build_commit.h"
+            # The linker drops the identity record unless kept.
+            grep -q IMGIDENT "build/$name/zephyr/zephyr.bin"
             cp "build/$name/zephyr/zephyr.uf2" "spare-dongle-$VERSION-$name.uf2"
           done
       - uses: actions/upload-artifact@v7

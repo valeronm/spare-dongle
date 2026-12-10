@@ -43,6 +43,8 @@ target_include_directories(app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/build_commit)
 # Zephyr links with --build-id=none; a later option wins.
 zephyr_ld_options(-Wl,--build-id=sha1)
 zephyr_linker_sources(RODATA src/build_id.ld)
+# The compiler may fold every read of image_ident, and --gc-sections would then drop it.
+zephyr_linker_sources(RODATA src/image_ident.ld)
 
 include(ffi/diagwire.cmake)
 # CONFIG_FPU is off, so the firmware uses the soft-float ABI.

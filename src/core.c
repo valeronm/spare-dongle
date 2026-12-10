@@ -18,10 +18,19 @@
 #define USB_RETRY_MS 2
 #define SCAN_PERIOD_MS 250
 
-static const uint8_t board_name[] = CONFIG_BOARD;
-BUILD_ASSERT(sizeof(board_name) - 1 <= DIAG_BOARD_NAME_MAX);
-static const uint8_t core_firmware_version[3] = {FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR,
-						 FIRMWARE_VERSION_PATCH};
+BUILD_ASSERT(sizeof(CONFIG_BOARD) - 1 <= IMAGE_BOARD_MAX);
+BUILD_ASSERT(IMAGE_BOARD_MAX <= DIAG_BOARD_NAME_MAX);
+/* The tool finds it in the image by its magic. */
+static const struct image_ident image_ident __used __attribute__((section(".image_ident"))) = {
+	.magic = IMAGE_IDENT_MAGIC,
+	.format = IMAGE_IDENT_FORMAT,
+	.firmware_version = {FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR, FIRMWARE_VERSION_PATCH},
+	.commit_known = BUILD_COMMIT_KNOWN,
+	.dirty = BUILD_COMMIT_DIRTY,
+	.commit = BUILD_COMMIT,
+	.board_len = sizeof(CONFIG_BOARD) - 1,
+	.board = CONFIG_BOARD,
+};
 
 K_MSGQ_DEFINE(rx_queue, sizeof(struct rx_item), 64, 4);
 static K_MUTEX_DEFINE(reports_lock);
@@ -497,7 +506,7 @@ static void receiver_view_now(struct receiver_view *v)
 {
 	*v = (struct receiver_view){0};
 	hwinfo_get_device_id(v->serial, sizeof(v->serial));
-	memcpy(v->version, core_firmware_version, sizeof(v->version));
+	memcpy(v->version, image_ident.firmware_version, sizeof(v->version));
 	if (loop->receiver_view) {
 		loop->receiver_view(v);
 	}
@@ -956,7 +965,6 @@ static void on_usb_leds(uint8_t leds)
 
 /* The linker's GNU build ID note: a header, then the hash. */
 extern const uint8_t build_id_note[];
-#define BUILD_ID_NOTE_HEADER 16
 
 void core_start(enum protocol protocol, const struct bootinfo *boot, uint32_t reset_cause)
 {
@@ -971,14 +979,15 @@ void core_start(enum protocol protocol, const struct bootinfo *boot, uint32_t re
 	active = protocol;
 	boot_reset_cause = reset_cause;
 	identity = (struct diag_identity){
-		.commit_known = BUILD_COMMIT_KNOWN,
-		.dirty = BUILD_COMMIT_DIRTY,
-		.commit = BUILD_COMMIT,
+		.commit_known = image_ident.commit_known,
+		.dirty = image_ident.dirty,
 		.image_start = CONFIG_FLASH_BASE_ADDRESS + CONFIG_FLASH_LOAD_OFFSET,
 		.boot = *boot,
 	};
-	memcpy(identity.firmware_version, core_firmware_version, sizeof(identity.firmware_version));
-	memcpy(identity.build_id, &build_id_note[BUILD_ID_NOTE_HEADER], sizeof(identity.build_id));
+	memcpy(identity.firmware_version, image_ident.firmware_version,
+	       sizeof(identity.firmware_version));
+	memcpy(identity.commit, image_ident.commit, sizeof(identity.commit));
+	memcpy(identity.build_id, &build_id_note[BUILD_ID_NOTE_HEADER_LEN], sizeof(identity.build_id));
 	reports_init(&reports);
 	for (int iface = 0; iface < REPORT_IFACES; iface++) {
 		k_sem_init(&reports_ready[iface], 0, 1);
@@ -1122,8 +1131,8 @@ bool core_take_request(struct diag_request *out)
 			break;
 		case DIAG_COMMAND_BOARD:
 			diag_reply(out, payload,
-				   diag_encode_board(payload, DIAG_PAYLOAD_MAX, board_name,
-						     sizeof(board_name) - 1, &identity),
+				   diag_encode_board(payload, DIAG_PAYLOAD_MAX, image_ident.board,
+						     image_ident.board_len, &identity),
 				   DIAG_AFTER_NONE);
 			break;
 		case DIAG_COMMAND_REBOOT:
