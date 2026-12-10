@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 use crate::device::{self, Refused, dongles};
+use crate::format::version;
 use crate::platform::{usable_port, wait_for_access};
 use crate::protocol::{Action, BoardReply, ErrorCode, Loader};
 
@@ -156,9 +157,9 @@ pub fn pick(found: Vec<Found>, serial: Option<&str>) -> Result<Board> {
     }
 }
 
-/// A line of `boards` is the serial, a space, then the name.
-pub fn listing(serial: &str, name: &str) -> String {
-    format!("{serial} {name}")
+/// A line of `boards` is the serial, the name and what the board runs, split by spaces.
+pub fn listing(serial: &str, name: &str, running: &str) -> String {
+    format!("{serial} {name} {running}")
 }
 
 /// The boards `--serial` can pick: one without a serial can't be followed through a restart.
@@ -274,22 +275,37 @@ fn loader_board(loader: Loader) -> &'static str {
 
 /// The board the release names a firmware image for.
 pub fn name(board: &Board) -> Result<String> {
+    Ok(described(board)?.0)
+}
+
+/// The board the release names a firmware image for, and in one word what it runs.
+pub fn described(board: &Board) -> Result<(String, String)> {
     match board.kind.loader() {
-        Some(loader) => Ok(loader_board(loader).to_string()),
-        None => reported_name(device::open_unchecked(Some(&board.serial))?.board()),
+        Some(loader) => {
+            let running = match board.kind {
+                Kind::Factory(_) => "factory",
+                _ => "bootloader",
+            };
+            Ok((loader_board(loader).to_string(), running.into()))
+        }
+        None => reported(device::open_unchecked(Some(&board.serial))?.board()),
     }
 }
 
 /// Firmware from before the command ran only on the Pro Micro.
-fn reported_name(reply: Result<BoardReply>) -> Result<String> {
-    match reply.map(|b| b.name) {
+fn reported(reply: Result<BoardReply>) -> Result<(String, String)> {
+    match reply {
+        Ok(BoardReply { name, identity }) => {
+            let running = identity.map_or("older".into(), |i| version(i.firmware_version));
+            Ok((name, running))
+        }
         Err(e)
             if e.downcast_ref::<Refused>()
                 .is_some_and(|r| r.code == Ok(ErrorCode::UnknownCommand)) =>
         {
-            Ok(PRO_MICRO.to_string())
+            Ok((PRO_MICRO.to_string(), "older".into()))
         }
-        reply => reply,
+        Err(e) => Err(e),
     }
 }
 
@@ -336,21 +352,41 @@ mod tests {
         assert_eq!(port_kind(0x2fe3, 0x4e44, port()), None);
     }
 
-    fn refusing(code: ErrorCode) -> Result<String> {
-        reported_name(dongle_refusing(code).board())
+    fn answering(reply: &str) -> (String, String) {
+        reported(dongle_answering(fixture(reply)).board()).unwrap()
+    }
+
+    fn refusing(code: ErrorCode) -> Result<(String, String)> {
+        reported(dongle_refusing(code).board())
+    }
+
+    fn pair(name: &str, running: &str) -> (String, String) {
+        (name.into(), running.into())
     }
 
     #[test]
-    fn a_running_dongle_names_its_board_and_one_without_the_command_is_a_pro_micro() {
+    fn a_dongle_refusing_the_command_for_another_reason_is_an_error() {
+        assert!(refusing(ErrorCode::Store).is_err());
+    }
+
+    #[test]
+    fn a_running_dongle_reports_its_version() {
         assert_eq!(
-            reported_name(dongle_answering(fixture("frozen/board.hex")).board()).unwrap(),
-            "holyiot_nrf52840_usb"
+            answering("frozen/board-2.hex"),
+            pair("promicro_nrf52840", "0.12.0")
+        );
+    }
+
+    #[test]
+    fn a_dongle_without_a_version_runs_older_firmware_and_one_without_the_command_is_a_pro_micro() {
+        assert_eq!(
+            answering("frozen/board.hex"),
+            pair("holyiot_nrf52840_usb", "older")
         );
         assert_eq!(
             refusing(ErrorCode::UnknownCommand).unwrap(),
-            "promicro_nrf52840"
+            pair("promicro_nrf52840", "older")
         );
-        assert!(refusing(ErrorCode::Store).is_err());
     }
 
     #[test]
@@ -441,19 +477,15 @@ mod tests {
             String::from_utf8(out.stdout).unwrap()
         };
         assert_eq!(
-            read(&listing("DE29F0FCD32C", "holyiot_nrf52840_usb")),
-            "DE29F0FCD32C|holyiot_nrf52840_usb|"
-        );
-        assert_eq!(
-            read("BDE2639D26E13345 promicro_nrf52840 0.11.0"),
-            "BDE2639D26E13345|promicro_nrf52840|0.11.0"
+            read(&listing("BDE2639D26E13345", "promicro_nrf52840", "0.12.0")),
+            "BDE2639D26E13345|promicro_nrf52840|0.12.0"
         );
     }
 
     #[test]
-    fn a_board_without_its_firmware_running_is_named_by_its_bootloader() {
+    fn a_board_without_its_firmware_running_is_named_by_its_bootloader_and_says_so() {
         let named = |kind| {
-            name(&Board {
+            described(&Board {
                 serial: "S".into(),
                 kind,
             })
@@ -462,13 +494,16 @@ mod tests {
         let port = || "/dev/ttyACM0".to_string();
         assert_eq!(
             named(Kind::Bootloader(Loader::Nordic, port())),
-            "holyiot_nrf52840_usb"
+            pair("holyiot_nrf52840_usb", "bootloader")
         );
         assert_eq!(
             named(Kind::Bootloader(Loader::Adafruit, port())),
-            "promicro_nrf52840"
+            pair("promicro_nrf52840", "bootloader")
         );
-        assert_eq!(named(Kind::Factory(port())), "promicro_nrf52840");
+        assert_eq!(
+            named(Kind::Factory(port())),
+            pair("promicro_nrf52840", "factory")
+        );
     }
 
     #[test]
