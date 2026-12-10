@@ -390,7 +390,7 @@ pub fn board(serial: Option<&str>) -> Result<()> {
 pub fn boards() -> Result<()> {
     let named = board::pickable(board::find()?)
         .into_iter()
-        .map(|b| Ok(format!("{} {}", b.serial, board::name(&b)?)))
+        .map(|b| Ok(board::listing(&b.serial, &board::name(&b)?)))
         .collect::<Result<Vec<_>>>()?;
     for line in named {
         println!("{line}");

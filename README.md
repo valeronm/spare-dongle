@@ -77,7 +77,8 @@ curl -fsSL https://raw.githubusercontent.com/valeronm/spare-dongle/main/tools/ge
 ```
 
 With a dongle or board plugged in, the installer also saves the release's firmware for it in
-`~/.local/share/spare-dongle` and offers to [flash](#flashing-the-firmware) it.
+`~/.local/share/spare-dongle` and offers to [flash](#flashing-the-firmware) it. With several, it
+asks which one.
 
 On Windows, download `spare-dongle-<version>-x86_64-windows.zip` from the
 [latest release](https://github.com/valeronm/spare-dongle/releases/latest), unzip it and run
@@ -105,7 +106,7 @@ spare-dongle flash spare-dongle-<version>-<board>.uf2
 ```
 
 `<board>` is `promicro_nrf52840` or `holyiot_nrf52840_usb`; `spare-dongle board` prints it for the
-plugged-in board.
+plugged-in board, and `spare-dongle boards` for each one when several are plugged in.
 
 `spare-dongle flash` writes firmware to a running dongle, to a board in its bootloader, or to a new
 board still running its factory program, restarting it into the bootloader as needed. A Pro Micro

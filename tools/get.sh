@@ -98,18 +98,36 @@ if [ -f "$tmp/$dir/$rules" ]; then
   fi
 fi
 
-if ! board=$("$tool" board); then
-  echo "No firmware saved. Once \`$name board\` names the dongle or board, run this installer again,"
-  echo "or download its .uf2 from $releases/tag/$tag"
+split_board() { serial="${1%% *}" && board="${1#* }"; }
+boards=$("$tool" boards) || boards=
+count=$(printf '%s' "$boards" | awk 'END { print NR }')
+pick=1
+if [ "$count" -gt 1 ]; then
+  pick=
+  if can_ask; then
+    n=0
+    printf '%s\n' "$boards" | while IFS= read -r line; do
+      n=$((n + 1)) && split_board "$line"
+      printf '  %d) %s, serial %s\n' "$n" "$board" "$serial"
+    done >/dev/tty
+    printf 'Download the firmware for which board? [1-%s] ' "$count" >/dev/tty
+    read -r pick </dev/tty || pick=
+  fi
+fi
+chosen=$(printf '%s\n' "$boards" | awk -v n="$pick" 'NR == n')
+if [ -z "$chosen" ]; then
+  echo "No firmware saved. Once \`$name boards\` lists the dongle or board, run this installer again"
+  echo "and pick it, or download its .uf2 from $releases/tag/$tag"
   exit 0
 fi
+split_board "$chosen"
 firmware="$name-$version-$board.uf2"
 fetch_verified "$firmware"
 keep "$tmp/$firmware" "$firmware"
 echo "firmware $version saved to $share/$firmware"
 
-if can_ask && "$tool" flash "$share/$firmware" </dev/tty; then
+if can_ask && "$tool" --serial "$serial" flash "$share/$firmware" </dev/tty; then
   exit 0
 fi
 echo "To flash it onto a plugged-in dongle or board:"
-printf '  "%s" flash "%s"\n' "$tool" "$share/$firmware"
+printf '  "%s" --serial %s flash "%s"\n' "$tool" "$serial" "$share/$firmware"
