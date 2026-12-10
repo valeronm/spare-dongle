@@ -387,6 +387,17 @@ pub fn board(serial: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+pub fn boards() -> Result<()> {
+    let named = board::pickable(board::find()?)
+        .into_iter()
+        .map(|b| Ok(format!("{} {}", b.serial, board::name(&b)?)))
+        .collect::<Result<Vec<_>>>()?;
+    for line in named {
+        println!("{line}");
+    }
+    Ok(())
+}
+
 pub fn protocol(serial: Option<&str>, set: Option<Protocol>) -> Result<()> {
     let (mut dev, before) = device::open(serial)?;
     let Some(want) = set else {

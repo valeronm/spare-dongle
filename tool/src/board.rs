@@ -156,6 +156,19 @@ pub fn pick(found: Vec<Found>, serial: Option<&str>) -> Result<Board> {
     }
 }
 
+/// The boards `--serial` can pick: one without a serial can't be followed through a restart.
+pub fn pickable(found: Vec<Found>) -> Vec<Board> {
+    found
+        .into_iter()
+        .filter_map(|Found { serial, kind }| {
+            Some(Board {
+                serial: serial?,
+                kind,
+            })
+        })
+        .collect()
+}
+
 fn location(kind: &Kind) -> &str {
     match kind {
         Kind::Dongle => "the diagnostic interface",
@@ -490,6 +503,29 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("serial number"), "{err}");
         assert!(err.to_string().contains("/dev/ttyACM0"), "{err}");
+    }
+
+    #[test]
+    fn boards_lists_each_board_a_serial_can_pick_in_the_order_found() {
+        let port = |n| format!("/dev/ttyACM{n}");
+        let list = vec![
+            found(Kind::Dongle, Some("AA")),
+            found(Kind::Bootloader(Loader::Adafruit, port(1)), None),
+            found(Kind::Bootloader(Loader::Nordic, port(2)), Some("BB")),
+        ];
+        assert_eq!(
+            pickable(list),
+            vec![
+                Board {
+                    serial: "AA".into(),
+                    kind: Kind::Dongle
+                },
+                Board {
+                    serial: "BB".into(),
+                    kind: Kind::Bootloader(Loader::Nordic, port(2))
+                },
+            ]
+        );
     }
 
     #[test]

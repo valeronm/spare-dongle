@@ -110,6 +110,8 @@ enum Cmd {
     Bootloader(Confirm),
     /// The name of the board, as the release's firmware image for it carries
     Board,
+    /// Each board found that `--serial` can pick, as its serial and its name
+    Boards,
     /// Write a firmware image (.uf2) to the board, restarting it into its bootloader first
     Flash {
         /// The firmware file, for example build/app/zephyr/zephyr.uf2
@@ -133,6 +135,7 @@ fn main() -> Result<()> {
     match command {
         Cmd::Flash { file, confirm } => cli::flash(&file, serial, confirm.yes),
         Cmd::Board => cli::board(serial),
+        Cmd::Boards => cli::boards(),
         Cmd::Status => {
             let (mut dev, s) = device::open(serial)?;
             cli::status(&mut dev, &s)
