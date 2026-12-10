@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `spare-dongle boards` shows what each board runs: its firmware version, `older` for firmware
+  before 0.12.0, `bootloader` or `factory`.
+- The installer shows what each plugged-in board runs and marks one already on the release it
+  installs.
+- `status` and the live view's info box show the commit and build ID of the firmware.
+
+### Changed
+
+- The diagnostic protocol is now 9, so the 0.11.0 tool and earlier can only `flash` new firmware.
+- `status` and the live view's info box name the board beside its bootloader and SoftDevice.
+- `spare-dongle flash` refuses firmware built for another bootloader before restarting a dongle
+  that runs 0.12.0 or later, even one on another diagnostic protocol.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added
@@ -401,6 +418,7 @@ First release.
 - `open-dongle flash` writes firmware to a running dongle, a board in its bootloader, or a new
   board.
 
+[Unreleased]: https://github.com/valeronm/spare-dongle/compare/v0.11.0...HEAD
 [0.11.0]: https://github.com/valeronm/spare-dongle/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/valeronm/spare-dongle/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/valeronm/spare-dongle/compare/v0.8.0...v0.9.0

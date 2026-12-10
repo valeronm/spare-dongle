@@ -28,8 +28,9 @@ serial until `tab` moves on.
 
 ## Reading the dongle
 
-- `status`: the link, USB state and counter totals, and each device's signal, battery and
-  counters, and under Bluetooth its link parameters and what it asked for.
+- `status`: the board and the firmware's version, commit and build ID, the link, USB state and
+  counter totals, and each device's signal, battery and counters, and under Bluetooth its link
+  parameters and what it asked for.
 - `history`: the per-minute counters and noise the devices share, oldest first, and under NuPhy
   and Unifying the packets, signal and longest latency of the first keyboard in `devices` beside
   them.
