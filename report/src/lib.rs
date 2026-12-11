@@ -7,7 +7,7 @@ pub const REPORT_KEYS_LEN: usize = 32;
 /// Keyboard-page usages below this are no key and the error codes.
 pub const REPORT_KEY_FIRST: u8 = 0x04;
 /// The usages the USB report descriptors declare.
-pub const REPORT_CONSUMER_MAX: u16 = 0x2a0;
+pub const REPORT_CONSUMER_MAX: u16 = 0x2cc;
 pub const REPORT_SYSTEM_MIN: u16 = 0x81;
 pub const REPORT_SYSTEM_MAX: u16 = 0x83;
 

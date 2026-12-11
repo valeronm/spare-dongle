@@ -11,6 +11,7 @@ use std::vec::Vec;
 
 use super::*;
 use hidmap::HIDMAP_FIELDS_MAX;
+use report::REPORT_CONSUMER_MAX;
 
 /// xorshift64: the inputs repeat on every run, so a failure reproduces.
 struct Rng(u64);
@@ -56,9 +57,12 @@ fn field(rng: &mut Rng) -> HidmapField {
         bit_offset: rng.pick(&[0, 8, 16, 0xfff8], 0xffff) as u16,
         size: rng.pick(&[1, 8, 16, 32, 33], 0xff) as u8,
         count: rng.pick(&[1, 6, 8, 0xff], 0xff) as u8,
-        usage_min: rng.pick(&[0, 1, 0xe0, 0x81, 0x2a0, 0xffff], 0xffff) as u16,
+        usage_min: rng.pick(
+            &[0, 1, 0xe0, 0x81, REPORT_CONSUMER_MAX.into(), 0xffff],
+            0xffff,
+        ) as u16,
         logical_min: rng.pick(&[0, 1, 0xffff], 0xffff) as u16,
-        logical_max: rng.pick(&[0, 0xff, 0x2a0, 0xffff], 0xffff) as u16,
+        logical_max: rng.pick(&[0, 0xff, REPORT_CONSUMER_MAX.into(), 0xffff], 0xffff) as u16,
     }
 }
 

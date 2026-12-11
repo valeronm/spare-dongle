@@ -85,16 +85,21 @@ static void test_quick_tap_keeps_press_and_release_in_order(void)
 	CHECK_EQ(out.report.boot[2], 0x00);
 }
 
+/* Linux maps 0x2a2 to All Applications and 0x2c7-0x2cc to the keyboard input assist keys. */
 static void test_media_report_carries_its_usage(void)
 {
-	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
+	static const uint16_t usages[] = {0x00e9, 0x2a2, 0x2c7, 0x2cc};
 	struct report_entry out;
 
-	before();
-	reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
-	CHECK(reports_peek(&r, REPORT_IFACE_EXTRA, &out));
-	CHECK_EQ(out.report.kind, REPORT_USB_CONSUMER);
-	CHECK_EQ(out.report.usage, 0x00e9);
+	for (size_t i = 0; i < sizeof(usages) / sizeof(usages[0]); i++) {
+		struct report consumer = {.tag = REPORT_CONSUMER, .consumer = usages[i]};
+
+		before();
+		reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
+		CHECK(reports_peek(&r, REPORT_IFACE_EXTRA, &out));
+		CHECK_EQ(out.report.kind, REPORT_USB_CONSUMER);
+		CHECK_EQ(out.report.usage, usages[i]);
+	}
 }
 
 static struct report usage_report(report_Tag kind, uint16_t usage)

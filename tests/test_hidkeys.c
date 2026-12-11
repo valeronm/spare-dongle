@@ -197,7 +197,7 @@ static void a_usage_in_range_is_taken_after_one_out_of_range(void)
 			      &m),
 		 HIDMAP_RESULT_OK);
 	hidkeys_reset(&keys);
-	CHECK_EQ(send(&m, 3, "a102e900", out), 1);
+	CHECK_EQ(send(&m, 3, "ff03e900", out), 1);
 	CHECK_EQ(out[0].tag, REPORT_CONSUMER);
 	CHECK_EQ(out[0].consumer, 0xe9);
 }
