@@ -41,6 +41,7 @@ enum discovery {
 
 struct output {
 	bool due;
+	uint32_t seq;
 	uint16_t handle;
 	uint8_t len;
 	uint8_t data[HIDPP_LONG_LEN];
@@ -90,12 +91,17 @@ static uint8_t slot_of_link(const struct link *l)
 
 static struct link *link_of_conn(const struct bt_conn *conn)
 {
+	struct link *found = NULL;
+
+	k_sched_lock();
 	for (int s = 0; s < BT_LINKS; s++) {
 		if (links[s].conn == conn) {
-			return &links[s];
+			found = &links[s];
+			break;
 		}
 	}
-	return NULL;
+	k_sched_unlock();
+	return found;
 }
 
 static void put_event(const struct ble_event *ev)
@@ -131,12 +137,17 @@ static void emit_failed(struct link *l, enum ble_stage stage, int error)
 
 static void fail(struct link *l, enum ble_stage stage, int error)
 {
+	bool already;
+
 	/* The stages still running when one fails, or when the connection is being closed, end in
 	 * errors of their own. */
-	if (l->failed) {
+	k_sched_lock();
+	already = l->failed;
+	l->failed = true;
+	k_sched_unlock();
+	if (already) {
 		return;
 	}
-	l->failed = true;
 	emit_failed(l, stage, error);
 	ble_disconnect(slot_of_link(l));
 }
@@ -570,10 +581,15 @@ static uint8_t on_bolt_mode_found(struct bt_conn *conn, const struct bt_gatt_att
 	return BT_GATT_ITER_STOP;
 }
 
-/* Only a new pairing gets the write, since a bonded device reconnects encrypted. */
+/* A bonded device reconnects encrypted. */
 static bool write_bolt_mode(struct link *l)
 {
-	if (!offering || !l->clicks ||
+	bool is_offering;
+
+	k_sched_lock();
+	is_offering = offering;
+	k_sched_unlock();
+	if (!is_offering || !l->clicks ||
 	    bt_le_bond_exists(BT_ID_DEFAULT, bt_conn_get_dst(l->conn))) {
 		return false;
 	}
@@ -640,6 +656,7 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 	}
 	k_sched_lock();
 	l->map_len = 0;
+	l->failed = false;
 	k_sched_unlock();
 	bt_addr_le_to_str(bt_conn_get_dst(conn), ev.connected.address,
 			  sizeof(ev.connected.address));
@@ -649,7 +666,6 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 	read_params(l);
 	l->passkey_used = false;
 	l->bolt_mode = false;
-	l->failed = false;
 	if (!write_bolt_mode(l)) {
 		request_security(l);
 	}
@@ -802,29 +818,43 @@ static void forget_due(struct k_work *work)
 
 static K_WORK_DEFINE(forget_work, forget_due);
 
-int ble_forget(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], uint8_t tag)
+static int free_forget_slot(void)
 {
-	int err;
+	int free_slot = -1;
 
 	k_sched_lock();
 	for (int i = 0; i < FORGETS_MAX; i++) {
 		if (!forgets[i].due) {
-			forgets[i].due = true;
-			forgets[i].ev = (struct ble_event){
-				.type = BLE_FORGOTTEN, .slot = slot, .forgotten = {.tag = tag}};
-			memcpy(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN);
-			k_sched_unlock();
-			/* bt_unpair edits the resolving list, which cannot change while initiating. */
-			err = ble_auto_connect(NULL, 0);
-			if (err) {
-				printk("bluetooth reconnect not stopped for forget: %d\n", err);
-			}
-			store_run(&forget_work);
-			return 0;
+			free_slot = i;
+			break;
 		}
 	}
 	k_sched_unlock();
-	return -ENOMEM;
+	return free_slot;
+}
+
+int ble_forget(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], uint8_t tag)
+{
+	int i = free_forget_slot();
+	int err;
+
+	if (i < 0) {
+		return -ENOMEM;
+	}
+	/* bt_unpair edits the resolving list, which cannot change while initiating. A running
+	 * forget_due checks every due entry in forgets. */
+	err = ble_auto_connect(NULL, 0);
+	if (err) {
+		printk("bluetooth reconnect not stopped for forget: %d\n", err);
+	}
+	k_sched_lock();
+	forgets[i].ev =
+		(struct ble_event){.type = BLE_FORGOTTEN, .slot = slot, .forgotten = {.tag = tag}};
+	memcpy(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN);
+	forgets[i].due = true;
+	k_sched_unlock();
+	store_run(&forget_work);
+	return 0;
 }
 
 static bool forgetting(const bt_addr_le_t *addr)
@@ -924,6 +954,7 @@ int ble_auto_connect(const struct btpolicy_target *targets, size_t count)
 {
 	bool running;
 	bool pending_conn;
+	bool unchanged;
 	int err;
 
 	if (forgetting(NULL)) {
@@ -932,11 +963,9 @@ int ble_auto_connect(const struct btpolicy_target *targets, size_t count)
 	k_sched_lock();
 	running = auto_running;
 	pending_conn = auto_connected_pending;
+	unchanged = running == (count > 0) && same_targets(targets, count);
 	k_sched_unlock();
-	if (count > 0 && pending_conn) {
-		return 0;
-	}
-	if (running == (count > 0) && same_targets(targets, count)) {
+	if ((count > 0 && pending_conn) || unchanged) {
 		return 0;
 	}
 	if (running) {
@@ -986,34 +1015,54 @@ int ble_auto_connect(const struct btpolicy_target *targets, size_t count)
 	return err;
 }
 
+static bool slot_busy(const struct link *l)
+{
+	bool busy;
+
+	k_sched_lock();
+	busy = l->conn != NULL;
+	k_sched_unlock();
+	return busy;
+}
+
 int ble_connect(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], bool clicks)
 {
 	struct link *l = &links[slot];
 	bt_addr_le_t peer;
 	int err;
 
-	if (l->conn) {
+	if (slot_busy(l)) {
 		return -EALREADY;
 	}
 	err = ble_auto_connect(NULL, 0);
 	if (err) {
 		return err;
 	}
+	/* Auto-connect may have claimed this slot before stopping. */
+	if (slot_busy(l)) {
+		return -EALREADY;
+	}
 	l->clicks = clicks;
 	memcpy(&peer, addr, sizeof(peer));
 	err = bt_conn_le_create(&peer, BT_CONN_LE_CREATE_CONN, SETUP_CONN_PARAM, &l->conn);
 	if (err) {
+		k_sched_lock();
 		l->conn = NULL;
+		k_sched_unlock();
 	}
 	return err;
 }
 
-/* Each passkey serves one pairing, since a failed or abandoned attempt can reveal it. */
+/* A failed or abandoned pairing can reveal the passkey. */
 static uint32_t on_app_passkey(struct bt_conn *conn)
 {
 	struct link *l = link_of_conn(conn);
-	uint32_t offered = passkey;
+	uint32_t offered;
 
+	k_sched_lock();
+	offered = passkey;
+	passkey = BT_PASSKEY_RAND;
+	k_sched_unlock();
 	if (l) {
 		if (l->clicks) {
 			offered = btpolicy_click_passkey(offered);
@@ -1024,7 +1073,6 @@ static uint32_t on_app_passkey(struct bt_conn *conn)
 				.passkey = {.value = offered, .clicked = l->clicks},
 			});
 	}
-	passkey = BT_PASSKEY_RAND;
 	return offered;
 }
 
@@ -1057,15 +1105,21 @@ static const struct bt_conn_auth_cb passkey_callbacks = {
 
 int ble_offer_passkey(bool on, uint32_t value)
 {
+	bool was_offering;
 	int err;
 
+	k_sched_lock();
 	passkey = value;
-	if (on == offering) {
+	was_offering = offering;
+	k_sched_unlock();
+	if (on == was_offering) {
 		return 0;
 	}
 	err = bt_conn_auth_cb_register(on ? &passkey_callbacks : NULL);
 	if (!err) {
+		k_sched_lock();
 		offering = on;
+		k_sched_unlock();
 	}
 	return err;
 }
@@ -1236,10 +1290,14 @@ static struct bt_conn *link_conn(struct link *l)
 static void disconnect(uint8_t slot, uint8_t reason)
 {
 	struct link *l = &links[slot];
-	struct bt_conn *conn;
+	struct bt_conn *conn = NULL;
 
+	k_sched_lock();
 	l->failed = true;
-	conn = link_conn(l);
+	if (l->conn) {
+		conn = bt_conn_ref(l->conn);
+	}
+	k_sched_unlock();
 	if (conn) {
 		bt_conn_disconnect(conn, reason);
 		bt_conn_unref(conn);
@@ -1284,7 +1342,6 @@ static int write_one(struct link *l, uint16_t handle, const uint8_t *data, uint8
 static void write_due(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(writes, write_due);
 
-/* Returns true when ATT had no buffer, which leaves the report due. */
 static bool write_output(struct link *l, struct output *o)
 {
 	struct output was;
@@ -1301,8 +1358,9 @@ static bool write_output(struct link *l, struct output *o)
 		return true;
 	}
 	k_sched_lock();
-	/* A value queued while this one was written stays due. */
-	o->due = o->len != was.len || memcmp(o->data, was.data, was.len) != 0;
+	if (o->seq == was.seq) {
+		o->due = false;
+	}
 	k_sched_unlock();
 	if (err) {
 		printk("bluetooth report 0x%04x not sent to link %u: %d\n", was.handle,
@@ -1327,7 +1385,6 @@ static void write_due(struct k_work *work)
 	}
 }
 
-/* -EBUSY while a write is due, unless replace lets the new data take its place. */
 static int queue_output(struct link *l, struct output *o, uint8_t id, const uint8_t *data,
 			uint8_t len, bool replace)
 {
@@ -1347,6 +1404,7 @@ static int queue_output(struct link *l, struct output *o, uint8_t id, const uint
 		o->handle = handle;
 		o->len = len;
 		memcpy(o->data, data, len);
+		o->seq++;
 		o->due = true;
 	}
 	k_sched_unlock();
