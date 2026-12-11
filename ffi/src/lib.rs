@@ -1,6 +1,6 @@
 //! The C interface to the diagnostic protocol, the Bluetooth report translators and the NuPhy
-//! frames: each diagnostic `out` buffer comes with its capacity, and a reply that would not fit
-//! stops the firmware rather than writing past it.
+//! frames: each diagnostic `buf` comes with its `cap`, and a reply that would not fit returns 0
+//! rather than writing past it.
 
 #![no_std]
 

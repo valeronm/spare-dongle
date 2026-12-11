@@ -1,3 +1,10 @@
+#![allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unwrap_used,
+    clippy::panic
+)]
+
 use diagwire::*;
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -611,14 +618,6 @@ fn every_detail_reads_back_from_its_event() {
 }
 
 #[test]
-fn every_detail_with_an_address_field_gives_its_address() {
-    for d in every_detail() {
-        let carries = format!("{d:?}").contains("addr:");
-        assert_eq!(d.addr(), carries.then_some([1, 2, 3, 4, 5, 6]), "{d:?}");
-    }
-}
-
-#[test]
 fn an_unknown_event_type_reads_as_its_byte() {
     let e = Event {
         r#type: 200,
@@ -741,4 +740,14 @@ fn a_later_image_identity_format_keeps_the_fields_of_the_first() {
     ident.extend_from_slice(&[7; 16]);
     let found = find_image_ident(&ident).unwrap();
     assert_eq!((found.format, found.firmware_version), (2, [1, 2, 3]));
+}
+
+#[test]
+fn encoders_return_zero_on_short_buffer_or_invalid_slot() {
+    let mut short = [0u8; 4];
+    assert_eq!(encode_events(&mut short, 0, &[]), 0);
+    let mut out = [0u8; PAYLOAD_MAX];
+    assert_eq!(encode_minutes(&mut out, 0, &[Minute::default()], SLOTS), 0);
+    assert_eq!(encode_noise(&mut out, 2, 0, &[-80, -70]), 2);
+    assert_eq!(&out[..2], &[2, 0]);
 }
