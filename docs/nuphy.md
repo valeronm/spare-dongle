@@ -12,8 +12,9 @@ firmware was not compared. Only the Air75 V2 was tested.
 - [Security](#security)
 - [On air](#on-air)
 
-In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ one where both do the same,
-🔴 one where NuPhy's dongle does better, and no mark one where the other side was not checked.
+In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ one where neither is better
+for a regular user, 🔴 one where NuPhy's dongle does better, and no mark one where the other side was
+not checked.
 
 ## Features
 

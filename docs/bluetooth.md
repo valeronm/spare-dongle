@@ -13,8 +13,9 @@ typed on another.
 - [Security](#security)
 - [On air](#on-air)
 
-In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ one where both do the same,
-🔴 one where the PC's Bluetooth does better, and no mark one where the other side was not checked.
+In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ one where neither is better
+for a regular user, 🔴 one where the PC's Bluetooth does better, and no mark one where the other side
+was not checked.
 
 ## Features
 
@@ -23,17 +24,17 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | **Devices** | | | |
 | Keyboards | yes | yes | ⚪ |
 | Mice | yes | yes | ⚪ |
-| Devices paired | as many as the PC pairs | up to eight | 🔴 |
-| Devices connected at once | as many as the PC pairs | up to four | 🔴 |
+| Devices paired | as many as the PC pairs | up to eight | ⚪ |
+| Devices connected at once | as many as the PC pairs | up to four | ⚪ |
 | Mouse wheel | high resolution with Logitech Options or Linux's HID++ driver[^hidpp-driver] | high resolution on Logitech mice | ⚪ |
 | **Keys** | | | |
 | Keyboard keys (6KRO) | yes | yes | ⚪ |
 | More than six held keys | yes | yes | ⚪ |
 | Media keys | yes | yes | ⚪ |
 | Power and sleep keys | yes | yes | ⚪ |
-| Vendor-specific keys | yes | with a patched Solaar, besides the brightness keys; otherwise no | 🔴 |
+| Vendor-specific keys | with the maker's software | on Logitech devices with a patched Solaar, besides the brightness keys; other makers' are dropped | 🔴 |
 | **Back to the keyboard** | | | |
-| Lock LEDs | yes | yes, where the device has them | ⚪ |
+| Lock LEDs | yes | yes | ⚪ |
 | Wakes a suspended PC | on any key or mouse movement | the same | ⚪ |
 | Tells the keyboard the PC suspended | on Linux | yes | ⚪ |
 | **Pairing** | | | |

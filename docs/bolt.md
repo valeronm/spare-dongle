@@ -11,8 +11,9 @@ the MX Master 3S was tested.
 - [Security](#security)
 - [On air](#on-air)
 
-In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ one where both do the same,
-🔴 one where the Bolt receiver does better, and no mark one where the other side was not checked.
+In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ one where neither is better
+for a regular user, 🔴 one where the Bolt receiver does better, and no mark one where the other side
+was not checked.
 
 ## Features
 
@@ -31,7 +32,7 @@ In the comparison tables, 🟢 marks a row where SpareDongle does better, ⚪ on
 | Power and sleep keys | not checked | yes | |
 | Vendor-specific keys | with Logi Options+ | no, besides the brightness keys it diverts | 🔴 |
 | **Back to the keyboard** | | | |
-| Lock LEDs | not checked | yes, where the device has them | |
+| Lock LEDs | not checked | yes | |
 | Wakes a suspended PC | on any key or mouse movement; on Linux also right after the PC suspends, unless Solaar runs[^linux-wake] | on any key or mouse movement | 🟢 |
 | Tells the keyboard the PC suspended | not checked | yes | |
 | **Pairing** | | | |
