@@ -787,9 +787,20 @@ static bool parse_field(struct bt_data *data, void *user_data)
 
 #define FORGETS_MAX 4
 
+/* Held across switching auto-connect and claiming a forget, which wait on the stack and so cannot
+ * run under k_sched_lock: a forget claimed mid-switch would let bt_unpair run while initiating. */
+static K_MUTEX_DEFINE(initiating);
+
+enum forget_state {
+	FORGET_FREE,
+	/* Holds off auto-connect and adverts, but forget_due leaves it until reconnect has stopped. */
+	FORGET_CLAIMED,
+	FORGET_DUE,
+};
+
 /* Each holds the event that reports its delete; shared between the main, receive and store threads. */
 static struct {
-	bool due;
+	enum forget_state state;
 	struct ble_event ev;
 } forgets[FORGETS_MAX];
 
@@ -801,7 +812,7 @@ static void forget_due(struct k_work *work)
 		bool due;
 
 		k_sched_lock();
-		due = forgets[i].due;
+		due = forgets[i].state == FORGET_DUE;
 		ev = forgets[i].ev;
 		k_sched_unlock();
 		if (!due) {
@@ -810,7 +821,7 @@ static void forget_due(struct k_work *work)
 		memcpy(&peer, ev.forgotten.addr, sizeof(peer));
 		ev.forgotten.error = bt_unpair(BT_ID_DEFAULT, &peer);
 		k_sched_lock();
-		forgets[i].due = false;
+		forgets[i].state = FORGET_FREE;
 		k_sched_unlock();
 		put_event(&ev);
 	}
@@ -818,41 +829,45 @@ static void forget_due(struct k_work *work)
 
 static K_WORK_DEFINE(forget_work, forget_due);
 
-static int free_forget_slot(void)
+static int claim_forget(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], uint8_t tag)
 {
-	int free_slot = -1;
+	int claimed = -1;
 
 	k_sched_lock();
 	for (int i = 0; i < FORGETS_MAX; i++) {
-		if (!forgets[i].due) {
-			free_slot = i;
+		if (forgets[i].state == FORGET_FREE) {
+			forgets[i].state = FORGET_CLAIMED;
+			forgets[i].ev = (struct ble_event){
+				.type = BLE_FORGOTTEN, .slot = slot, .forgotten = {.tag = tag}};
+			memcpy(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN);
+			claimed = i;
 			break;
 		}
 	}
 	k_sched_unlock();
-	return free_slot;
+	return claimed;
 }
 
 int ble_forget(uint8_t slot, const uint8_t addr[BTPOLICY_ADDR_LEN], uint8_t tag)
 {
-	int i = free_forget_slot();
+	int i;
 	int err;
 
+	k_mutex_lock(&initiating, K_FOREVER);
+	i = claim_forget(slot, addr, tag);
 	if (i < 0) {
+		k_mutex_unlock(&initiating);
 		return -ENOMEM;
 	}
-	/* bt_unpair edits the resolving list, which cannot change while initiating. A running
-	 * forget_due checks every due entry in forgets. */
+	/* bt_unpair edits the resolving list, which cannot change while initiating. */
 	err = ble_auto_connect(NULL, 0);
 	if (err) {
 		printk("bluetooth reconnect not stopped for forget: %d\n", err);
 	}
 	k_sched_lock();
-	forgets[i].ev =
-		(struct ble_event){.type = BLE_FORGOTTEN, .slot = slot, .forgotten = {.tag = tag}};
-	memcpy(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN);
-	forgets[i].due = true;
+	forgets[i].state = FORGET_DUE;
 	k_sched_unlock();
+	k_mutex_unlock(&initiating);
 	store_run(&forget_work);
 	return 0;
 }
@@ -863,7 +878,7 @@ static bool forgetting(const bt_addr_le_t *addr)
 
 	k_sched_lock();
 	for (int i = 0; i < FORGETS_MAX; i++) {
-		found |= forgets[i].due &&
+		found |= forgets[i].state != FORGET_FREE &&
 			 (!addr ||
 			  memcmp(forgets[i].ev.forgotten.addr, addr, BTPOLICY_ADDR_LEN) == 0);
 	}
@@ -950,7 +965,7 @@ static bool same_targets(const struct btpolicy_target *targets, size_t count)
 	       (count == 0 || memcmp(auto_targets, targets, count * sizeof(*targets)) == 0);
 }
 
-int ble_auto_connect(const struct btpolicy_target *targets, size_t count)
+static int switch_auto_connect(const struct btpolicy_target *targets, size_t count)
 {
 	bool running;
 	bool pending_conn;
@@ -1012,6 +1027,16 @@ int ble_auto_connect(const struct btpolicy_target *targets, size_t count)
 		auto_count = 0;
 		k_sched_unlock();
 	}
+	return err;
+}
+
+int ble_auto_connect(const struct btpolicy_target *targets, size_t count)
+{
+	int err;
+
+	k_mutex_lock(&initiating, K_FOREVER);
+	err = switch_auto_connect(targets, count);
+	k_mutex_unlock(&initiating);
 	return err;
 }
 
@@ -1290,13 +1315,11 @@ static struct bt_conn *link_conn(struct link *l)
 static void disconnect(uint8_t slot, uint8_t reason)
 {
 	struct link *l = &links[slot];
-	struct bt_conn *conn = NULL;
+	struct bt_conn *conn;
 
 	k_sched_lock();
 	l->failed = true;
-	if (l->conn) {
-		conn = bt_conn_ref(l->conn);
-	}
+	conn = link_conn(l);
 	k_sched_unlock();
 	if (conn) {
 		bt_conn_disconnect(conn, reason);
@@ -1342,6 +1365,7 @@ static int write_one(struct link *l, uint16_t handle, const uint8_t *data, uint8
 static void write_due(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(writes, write_due);
 
+/* Returns true when ATT had no buffer, which leaves the report due. */
 static bool write_output(struct link *l, struct output *o)
 {
 	struct output was;
@@ -1385,6 +1409,7 @@ static void write_due(struct k_work *work)
 	}
 }
 
+/* -EBUSY while a write is due, unless replace lets the new data take its place. */
 static int queue_output(struct link *l, struct output *o, uint8_t id, const uint8_t *data,
 			uint8_t len, bool replace)
 {
