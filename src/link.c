@@ -56,7 +56,7 @@ static uint8_t idle_channel(const struct link *l)
 	return l->own_known ? l->home : CHAN_PAIRING;
 }
 
-static void go_idle(struct link *l, uint32_t now_ms, struct link_out *out)
+static void go_idle(struct link *l, uint64_t now_ms, struct link_out *out)
 {
 	/* A keyboard holds the window only while it pairs. */
 	out->window_closed |= pairwin_end_attempt(&l->window, 0);
@@ -73,7 +73,7 @@ static void reply(struct link *l, uint8_t pipe, struct link_out *out)
 	out->reply_pipe = pipe;
 }
 
-static void reply_status(struct link *l, uint32_t now_ms, struct link_out *out)
+static void reply_status(struct link *l, uint64_t now_ms, struct link_out *out)
 {
 	reply(l, 1, out);
 	out->reply_len = nuphy_status(out->reply_buf, l->seq, l->dongle_id, l->host_leds);
@@ -88,7 +88,7 @@ static void reply_pairing(struct link *l, struct link_out *out)
 }
 
 void link_init(struct link *l, const uint8_t dongle_id[NUPHY_ID_LEN],
-	       const struct link_record *record, uint32_t now_ms, struct link_out *out)
+	       const struct link_record *record, uint64_t now_ms, struct link_out *out)
 {
 	memset(l, 0, sizeof(*l));
 	memcpy(l->dongle_id, dongle_id, NUPHY_ID_LEN);
@@ -102,7 +102,7 @@ void link_init(struct link *l, const uint8_t dongle_id[NUPHY_ID_LEN],
 	go_idle(l, now_ms, out);
 }
 
-void link_forget(struct link *l, uint32_t now_ms, struct link_out *out)
+void link_forget(struct link *l, uint64_t now_ms, struct link_out *out)
 {
 	struct link kept = *l;
 
@@ -123,7 +123,7 @@ void link_record_of(const struct link *l, struct link_record *out)
 	memcpy(out->name, l->keyboard_name.name, NUPHY_NAME_MAX);
 }
 
-static bool next_offer_ready(const struct link *l, uint32_t now_ms)
+static bool next_offer_ready(const struct link *l, uint64_t now_ms)
 {
 	return l->next_offer_kind == OFFER_FORCED ||
 	       (l->next_offer_kind == OFFER_SURVEYED && now_ms - l->surveyed_ms < OFFER_REUSE_MS);
@@ -141,7 +141,7 @@ static bool attempting(const struct link *l)
 	return l->state == LINK_STATE_SURVEY || l->state == LINK_STATE_PAIRING || l->state == LINK_STATE_CONFIRMED;
 }
 
-static void on_pairing_message(struct link *l, const struct nuphy_msg *m, uint32_t now_ms,
+static void on_pairing_message(struct link *l, const struct nuphy_msg *m, uint64_t now_ms,
 			       struct link_out *out)
 {
 	const struct nuphy_ids *ids = m->tag == NUPHY_MSG_PAIR_REQUEST ? &m->pair_request
@@ -182,7 +182,7 @@ static void on_pairing_message(struct link *l, const struct nuphy_msg *m, uint32
 	}
 }
 
-static void on_connected_message(struct link *l, uint32_t now_ms, struct link_out *out)
+static void on_connected_message(struct link *l, uint64_t now_ms, struct link_out *out)
 {
 	if (l->host_suspended && l->suspends_sent < SUSPEND_COPIES) {
 		reply(l, 1, out);
@@ -194,14 +194,14 @@ static void on_connected_message(struct link *l, uint32_t now_ms, struct link_ou
 	}
 }
 
-static void move_home(struct link *l, uint32_t now_ms, struct link_out *out)
+static void move_home(struct link *l, uint64_t now_ms, struct link_out *out)
 {
 	l->state = LINK_STATE_CONNECTED;
 	set_channel(l, l->home, out);
 	reply_status(l, now_ms, out);
 }
 
-bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, uint32_t now_ms,
+bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, uint64_t now_ms,
 		     struct link_out *out)
 {
 	if (m->tag == NUPHY_MSG_INVALID) {
@@ -220,7 +220,9 @@ bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, ui
 		return true;
 	}
 	if (link_connected(l) && now_ms - l->last_rx_ms >= GAP_MS) {
-		out->gap_ms = now_ms - l->last_rx_ms;
+		uint64_t gap = now_ms - l->last_rx_ms;
+
+		out->gap_ms = gap > UINT32_MAX ? UINT32_MAX : (uint32_t)gap;
 		out->gap_channel = l->channel;
 	}
 	l->last_rx_ms = now_ms;
@@ -257,7 +259,7 @@ bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, ui
 	return true;
 }
 
-void link_on_survey(struct link *l, const uint8_t channels[LINK_OWN_CHANNELS], uint32_t now_ms,
+void link_on_survey(struct link *l, const uint8_t channels[LINK_OWN_CHANNELS], uint64_t now_ms,
 		    struct link_out *out)
 {
 	if (l->state != LINK_STATE_SURVEY) {
@@ -273,14 +275,14 @@ void link_on_survey(struct link *l, const uint8_t channels[LINK_OWN_CHANNELS], u
 	offer(l, out);
 }
 
-void link_survey_failed(struct link *l, uint32_t now_ms, struct link_out *out)
+void link_survey_failed(struct link *l, uint64_t now_ms, struct link_out *out)
 {
 	if (l->state == LINK_STATE_SURVEY) {
 		go_idle(l, now_ms, out);
 	}
 }
 
-void link_tick(struct link *l, uint32_t now_ms, struct link_out *out)
+void link_tick(struct link *l, uint64_t now_ms, struct link_out *out)
 {
 	switch (l->state) {
 	case LINK_STATE_CONNECTED:
@@ -313,7 +315,7 @@ void link_tick(struct link *l, uint32_t now_ms, struct link_out *out)
 	out->window_closed |= pairwin_ran_out(&l->window, now_ms);
 }
 
-void link_replies_dropped(struct link *l, uint32_t now_ms)
+void link_replies_dropped(struct link *l, uint64_t now_ms)
 {
 	l->last_status_ms = now_ms - STATUS_EVERY_MS;
 }
@@ -331,22 +333,22 @@ void link_set_host_suspended(struct link *l, bool suspended)
 	}
 }
 
-void link_open_pairing(struct link *l, uint32_t now_ms)
+void link_open_pairing(struct link *l, uint64_t now_ms)
 {
 	pairwin_open(&l->window, DIAG_PAIR_WINDOW_MS, now_ms);
 }
 
-enum diag_window link_window(const struct link *l, uint32_t now_ms)
+enum diag_window link_window(const struct link *l, uint64_t now_ms)
 {
 	return pairwin_window(&l->window, now_ms);
 }
 
-bool link_pairing_open(const struct link *l, uint32_t now_ms)
+bool link_pairing_open(const struct link *l, uint64_t now_ms)
 {
 	return pairwin_is_open(&l->window, now_ms);
 }
 
-bool link_pairing(const struct link *l, uint32_t now_ms)
+bool link_pairing(const struct link *l, uint64_t now_ms)
 {
 	return link_window(l, now_ms) != DIAG_WINDOW_CLOSED;
 }
@@ -388,13 +390,13 @@ const uint8_t *link_forced_channels(const struct link *l)
 }
 
 /* A retune drops the replies queued on the radio, suspend frames among them. */
-static bool movable(const struct link *l, uint32_t now_ms)
+static bool movable(const struct link *l, uint64_t now_ms)
 {
 	return l->own_known && !link_pairing_open(l, now_ms) && !l->host_suspended &&
 	       (l->state == LINK_STATE_CONNECTED || l->state == LINK_STATE_IDLE);
 }
 
-enum chanmove_result link_move(struct link *l, uint8_t channel, uint32_t now_ms)
+enum chanmove_result link_move(struct link *l, uint8_t channel, uint64_t now_ms)
 {
 	if (memchr(l->channels, channel, l->channel_count) == NULL) {
 		return CHANMOVE_NOT_A_CHANNEL;
@@ -412,7 +414,7 @@ int link_home(const struct link *l)
 	return l->own_known ? l->home : CHANMOVE_NO_HOME;
 }
 
-int link_movable(const struct link *l, uint32_t now_ms)
+int link_movable(const struct link *l, uint64_t now_ms)
 {
 	return movable(l, now_ms) ? l->home : CHANMOVE_NO_HOME;
 }

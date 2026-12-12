@@ -34,12 +34,12 @@ static void start(void)
 	btpolicy_init(&policy);
 }
 
-static enum btpolicy_want wants(const struct btpolicy_advert *a, uint32_t now_ms)
+static enum btpolicy_want wants(const struct btpolicy_advert *a, uint64_t now_ms)
 {
 	return btpair_wants(&pair, &policy, a, now_ms).want;
 }
 
-static struct diag_status status(uint32_t now_ms)
+static struct diag_status status(uint64_t now_ms)
 {
 	struct diag_status st = {0};
 
@@ -55,7 +55,7 @@ static bool named(const uint8_t name[DIAG_NAME_MAX], const char *want)
 	return memcmp(name, padded, sizeof(padded)) == 0;
 }
 
-static void pick(const struct btpolicy_advert *a, uint32_t now_ms)
+static void pick(const struct btpolicy_advert *a, uint64_t now_ms)
 {
 	btpair_open_to_pick(&pair, now_ms);
 	wants(a, now_ms);

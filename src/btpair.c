@@ -16,7 +16,7 @@ void btpair_init(struct btpair *p)
 	*p = (struct btpair){0};
 }
 
-void btpair_open_to_pick(struct btpair *p, uint32_t now_ms)
+void btpair_open_to_pick(struct btpair *p, uint64_t now_ms)
 {
 	pairwin_open(&p->window, DIAG_PICK_WINDOW_MS, now_ms);
 	p->picked = (struct diag_heard){0};
@@ -30,7 +30,7 @@ static bool has_pick(const struct btpair *p)
 	return memcmp(p->picked.addr, none, BTPOLICY_ADDR_LEN) != 0;
 }
 
-static enum btpair_state btpair_state(const struct btpair *p, uint32_t now_ms)
+static enum btpair_state btpair_state(const struct btpair *p, uint64_t now_ms)
 {
 	if (!pairwin_is_open(&p->window, now_ms)) {
 		return BTPAIR_CLOSED;
@@ -41,13 +41,13 @@ static enum btpair_state btpair_state(const struct btpair *p, uint32_t now_ms)
 	return has_pick(p) ? BTPAIR_PICKED : BTPAIR_PICKING;
 }
 
-bool btpair_is_open(const struct btpair *p, uint32_t now_ms)
+bool btpair_is_open(const struct btpair *p, uint64_t now_ms)
 {
 	return btpair_state(p, now_ms) != BTPAIR_CLOSED;
 }
 
 struct btpolicy_choice btpair_wants(struct btpair *p, const struct btpolicy *policy,
-				    const struct btpolicy_advert *a, uint32_t now_ms)
+				    const struct btpolicy_advert *a, uint64_t now_ms)
 {
 	enum btpair_state state = btpair_state(p, now_ms);
 	struct btpolicy_choice choice = btpolicy_wants(policy, a, state != BTPAIR_CLOSED, now_ms);
@@ -65,12 +65,12 @@ struct btpolicy_choice btpair_wants(struct btpair *p, const struct btpolicy *pol
 	return choice;
 }
 
-size_t btpair_heard(const struct btpair *p, uint32_t now_ms, struct diag_heard out[BTSEEN_MAX])
+size_t btpair_heard(const struct btpair *p, uint64_t now_ms, struct diag_heard out[BTSEEN_MAX])
 {
 	return btpair_state(p, now_ms) == BTPAIR_PICKING ? btseen_fresh(&p->seen, now_ms, out) : 0;
 }
 
-bool btpair_pick(struct btpair *p, const uint8_t addr[BTPOLICY_ADDR_LEN], uint32_t now_ms)
+bool btpair_pick(struct btpair *p, const uint8_t addr[BTPOLICY_ADDR_LEN], uint64_t now_ms)
 {
 	const struct diag_heard *heard = btseen_find(&p->seen, addr, now_ms);
 
@@ -82,7 +82,7 @@ bool btpair_pick(struct btpair *p, const uint8_t addr[BTPOLICY_ADDR_LEN], uint32
 }
 
 bool btpair_passkey_awaited(struct btpair *p, uint8_t slot, uint32_t passkey, bool clicked,
-			    const char *name, uint32_t now_ms)
+			    const char *name, uint64_t now_ms)
 {
 	if (!pairwin_hold(&p->window, slot, now_ms)) {
 		return false;
@@ -126,7 +126,7 @@ void btpair_paired(struct btpair *p, struct btpolicy *policy, uint8_t slot)
 	btpolicy_paired(policy, slot);
 }
 
-bool btpair_attempt_failed(struct btpair *p, uint8_t slot, bool refused, uint32_t now_ms)
+bool btpair_attempt_failed(struct btpair *p, uint8_t slot, bool refused, uint64_t now_ms)
 {
 	if (refused && pairwin_is_open(&p->window, now_ms)) {
 		pairwin_close(&p->window);
@@ -135,7 +135,7 @@ bool btpair_attempt_failed(struct btpair *p, uint8_t slot, bool refused, uint32_
 	return pairwin_end_attempt(&p->window, slot);
 }
 
-void btpair_status(const struct btpair *p, uint32_t now_ms, struct diag_status *st)
+void btpair_status(const struct btpair *p, uint64_t now_ms, struct diag_status *st)
 {
 	st->passkey = 0;
 	st->passkey_entered = 0;

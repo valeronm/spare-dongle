@@ -29,41 +29,41 @@ struct core_loop {
 	 * minute; *home is the home channel it was read on, or CHANMOVE_NO_HOME. */
 	bool (*take_noise)(struct noise_tally *t, int *home);
 	/* Optional: takes the survey core_survey_start began, or NULL when the radio failed. */
-	void (*surveyed)(const struct chan_survey *s);
+	void (*surveyed)(const struct chan_survey *s, uint64_t now_ms);
 	/* At most DEVICE_SLOTS. */
 	uint8_t slot_count;
 	/* Fills the kind, stored, ready and used last of each of the slot_count slots. */
-	void (*slots)(struct diag_slot *out);
+	void (*slots)(struct diag_slot *out, uint64_t now_ms);
 	/* Fills the protocol's link-wide fields and the slot's signal, last packet and name. */
-	void (*fill_status)(struct diag_status *st, uint8_t slot);
+	void (*fill_status)(struct diag_status *st, uint8_t slot, uint64_t now_ms);
 	/* ESB-only: the home channel while a noise move is allowed, or CHANMOVE_NO_HOME. */
-	int (*movable)(void);
+	int (*movable)(uint64_t now_ms);
 	/* ESB-only: points *channels at the channels a noise move may go to and returns how many;
 	 * a change in them drops the noise heard so far. */
 	size_t (*candidates)(const uint8_t **channels);
 	/* ESB-only: runs after each channel change, change of pipes, scan round or survey piece,
 	 * which drops the replies queued on the radio. */
-	void (*replies_dropped)(void);
+	void (*replies_dropped)(uint64_t now_ms);
 	/* ESB-only: moves the protocol state for a requested or noise move; *from is the channel
 	 * before it. */
-	enum chanmove_result (*move)(uint8_t channel, uint8_t *from);
+	enum chanmove_result (*move)(uint8_t channel, uint8_t *from, uint64_t now_ms);
 	/* Optional: runs on each change of the USB suspend state, which starts as awake. */
 	void (*host_suspended)(bool suspended);
 	/* Whether pairing is open or an attempt is in progress. */
-	bool (*pairing)(void);
+	bool (*pairing)(uint64_t now_ms);
 	/* Optional: fills the devices the receiver lists. */
-	void (*receiver_view)(struct receiver_view *v);
+	void (*receiver_view)(struct receiver_view *v, uint64_t now_ms);
 	/* Optional: hands the request to the channel of the device with this receiver number;
 	 * refused when the device cannot be reached. */
 	enum hidchan_host_result (*receiver_forward)(uint8_t number,
 						     const struct hidpp_msg *request,
-						     struct hidpp_msg *reply);
+						     struct hidpp_msg *reply, uint64_t now_ms);
 	/* Optional: starts the forget of the listed device with this receiver number, which the
 	 * loop answers through core_receiver_forgotten, at once or later. */
 	void (*receiver_forget)(uint8_t number);
 	/* Optional: does what the host's pairing asks and returns whether it did; the device to
 	 * pair is the one last given to core_receiver_found. */
-	bool (*receiver_act)(enum receiver_action action);
+	bool (*receiver_act)(enum receiver_action action, uint64_t now_ms);
 	/* Optional: ends the loop's wait so core_poll runs now. Called on the USB stack thread when
 	 * a receiver request arrives, possibly before the loop has started. */
 	void (*wake)(void);
@@ -162,6 +162,10 @@ void core_survey_start(void);
  * packet as absent and zeroes the rest; loop.fill_status adds the protocol's own. slot must be
  * below loop.slot_count. */
 void core_fill_status(struct diag_status *st, uint8_t slot);
+static inline uint32_t core_rx_age_ms(uint64_t now_ms, uint64_t heard_ms)
+{
+	return (uint32_t)MIN(now_ms - heard_ms, UINT32_MAX - 1);
+}
 /* Answers the requests every loop shares and refuses those the running protocol lacks; returns
  * true with the next request the loop must answer. */
 bool core_take_request(struct diag_request *out);

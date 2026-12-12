@@ -62,7 +62,7 @@ static void a_device_not_heard_for_a_while_drops_out(void)
 	struct btpolicy_advert a = advert(1, DEVICE_KIND_KEYBOARD, "");
 
 	a.rssi = -60;
-	btseen_heard(&s, &a, UINT32_MAX - 1000);
+	btseen_heard(&s, &a, UINT64_MAX - 1000);
 	CHECK_EQ(btseen_fresh(&s, BTSEEN_FRESH_MS - 1002, out), 1);
 	CHECK_EQ(btseen_fresh(&s, BTSEEN_FRESH_MS, out), 0);
 }

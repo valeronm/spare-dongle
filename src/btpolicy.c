@@ -48,9 +48,9 @@ static bool dropping(const struct btpolicy *p)
 	return false;
 }
 
-static bool waited(const struct btpolicy_slot *s, uint32_t now_ms)
+static bool waited(const struct btpolicy_slot *s, uint64_t now_ms)
 {
-	return !s->retry_pending || (uint32_t)(now_ms - s->failed_at_ms) >= BTPOLICY_RETRY_MS;
+	return !s->retry_pending || now_ms - s->failed_at_ms >= BTPOLICY_RETRY_MS;
 }
 
 uint8_t btpolicy_slot_of(const struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN])
@@ -64,7 +64,7 @@ uint8_t btpolicy_slot_of(const struct btpolicy *p, const uint8_t addr[BTPOLICY_A
 }
 
 /* A slot whose device waits out a retry stays that device's. */
-static uint8_t free_slot(const struct btpolicy *p, uint32_t now_ms)
+static uint8_t free_slot(const struct btpolicy *p, uint64_t now_ms)
 {
 	uint8_t best = DEVICE_NO_SLOT;
 
@@ -118,7 +118,7 @@ bool btpolicy_interesting(const struct btpolicy_advert *a)
 }
 
 static uint8_t stored_slot(const struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN],
-			   uint32_t now_ms)
+			   uint64_t now_ms)
 {
 	uint8_t own = btpolicy_slot_of(p, addr);
 
@@ -131,7 +131,7 @@ static uint8_t stored_slot(const struct btpolicy *p, const uint8_t addr[BTPOLICY
 }
 
 struct btpolicy_choice btpolicy_wants(const struct btpolicy *p, const struct btpolicy_advert *a,
-				      bool window_open, uint32_t now_ms)
+				      bool window_open, uint64_t now_ms)
 {
 	uint8_t slot;
 
@@ -243,7 +243,7 @@ bool btpolicy_used_last(const struct btpolicy *p, uint8_t slot)
 	return true;
 }
 
-void btpolicy_disconnected(struct btpolicy *p, uint8_t slot, uint32_t now_ms, bool never_joined)
+void btpolicy_disconnected(struct btpolicy *p, uint8_t slot, uint64_t now_ms, bool never_joined)
 {
 	struct btpolicy_slot *s = &p->slots[slot];
 	bool failed = s->state != BTPOLICY_READY && s->peer_stored;
@@ -278,7 +278,7 @@ bool btpolicy_scan(const struct btpolicy *p, bool window_open)
 }
 
 size_t btpolicy_reconnect_targets(const struct btpolicy *p, bool window_open,
-				  const struct btlist *l, uint32_t now_ms,
+				  const struct btlist *l, uint64_t now_ms,
 				  struct btpolicy_target out[BTPOLICY_STORED_MAX])
 {
 	size_t n = 0;

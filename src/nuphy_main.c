@@ -20,10 +20,10 @@
 static struct link link;
 /* Pipe 1 is addressed to this dongle, so only its paired keyboard sends there. */
 static int8_t keyboard_rssi = DIAG_NO_RSSI;
-static uint32_t link_down_ms;
+static uint64_t link_down_ms;
 static bool link_was_lost;
 static bool heard;
-static uint32_t last_packet_ms;
+static uint64_t last_packet_ms;
 static struct nuphy_keys keys;
 
 _Static_assert(sizeof(((struct diag_status *)0)->name) >= NUPHY_NAME_MAX, "status name");
@@ -35,14 +35,14 @@ static int home(void)
 	return link_home(&link);
 }
 
-static bool pairing(void)
+static bool pairing(uint64_t now_ms)
 {
-	return link_pairing(&link, k_uptime_get_32());
+	return link_pairing(&link, now_ms);
 }
 
-static int movable(void)
+static int movable(uint64_t now_ms)
 {
-	return link_movable(&link, k_uptime_get_32());
+	return link_movable(&link, now_ms);
 }
 
 static size_t candidates(const uint8_t **channels)
@@ -50,9 +50,9 @@ static size_t candidates(const uint8_t **channels)
 	return link_channels(&link, channels);
 }
 
-static void replies_dropped(void)
+static void replies_dropped(uint64_t now_ms)
 {
-	link_replies_dropped(&link, k_uptime_get_32());
+	link_replies_dropped(&link, now_ms);
 }
 
 static void drop_keys(void)
@@ -61,7 +61,7 @@ static void drop_keys(void)
 	keys = (struct nuphy_keys){0};
 }
 
-static void apply(const struct link_out *out)
+static void apply(const struct link_out *out, uint64_t now_ms)
 {
 	/* A channel change flushes queued replies. */
 	if (out->set_channel) {
@@ -87,7 +87,7 @@ static void apply(const struct link_out *out)
 		}
 	}
 	if (out->lost) {
-		uint32_t gap = k_uptime_get_32() - link.last_rx_ms;
+		uint32_t gap = (uint32_t)MIN(now_ms - link.last_rx_ms, UINT32_MAX);
 
 		core_link_lost(0);
 		printk("link lost after %u ms, last rssi %d\n", gap, keyboard_rssi);
@@ -96,7 +96,7 @@ static void apply(const struct link_out *out)
 					      .LINK_LOST = {.rssi = (int8_t)keyboard_rssi,
 							    .since_input_s = core_since_input_s(0),
 							    .gap_ms = gap}});
-		link_down_ms = k_uptime_get_32();
+		link_down_ms = now_ms;
 		link_was_lost = true;
 		drop_keys();
 	}
@@ -109,7 +109,8 @@ static void apply(const struct link_out *out)
 				 .LINK_UP = {.channel = link.channel,
 					     .rssi = (int8_t)keyboard_rssi,
 					     .up = kind,
-					     .down_ms = k_uptime_get_32() - link_down_ms}});
+					     .down_ms = (uint32_t)MIN(now_ms - link_down_ms,
+								      UINT32_MAX)}});
 	}
 	if (out->moved) {
 		core_log_dongle(
@@ -126,14 +127,14 @@ static void apply(const struct link_out *out)
 	}
 }
 
-static void surveyed(const struct chan_survey *survey)
+static void surveyed(const struct chan_survey *survey, uint64_t now_ms)
 {
 	uint8_t picked[LINK_OWN_CHANNELS];
 	struct link_out out = {0};
 
 	if (survey == NULL) {
-		link_survey_failed(&link, k_uptime_get_32(), &out);
-		apply(&out);
+		link_survey_failed(&link, now_ms, &out);
+		apply(&out, now_ms);
 		return;
 	}
 	chan_pick(survey, picked);
@@ -141,8 +142,8 @@ static void surveyed(const struct chan_survey *survey)
 	core_log_dongle(
 		(struct diag_detail){.tag = DIAG_DETAIL_SURVEY,
 				     .SURVEY = {.picked = {picked[0], picked[1], picked[2]}}});
-	link_on_survey(&link, picked, k_uptime_get_32(), &out);
-	apply(&out);
+	link_on_survey(&link, picked, now_ms, &out);
+	apply(&out, now_ms);
 }
 
 static void handle(const struct rx_item *item)
@@ -150,13 +151,14 @@ static void handle(const struct rx_item *item)
 	struct nuphy_msg m = nuphy_parse(item->data, item->len);
 	struct link_out out = {0};
 	int8_t rssi_before = keyboard_rssi;
+	uint64_t now = (uint64_t)k_uptime_get();
 	struct report next;
 
 	if (m.tag == NUPHY_MSG_INVALID) {
 		core_count(CORE_INVALID);
 		return;
 	}
-	if (!link_on_message(&link, &m, item->pipe, k_uptime_get_32(), &out)) {
+	if (!link_on_message(&link, &m, item->pipe, now, &out)) {
 		return;
 	}
 	core_packet(0);
@@ -164,7 +166,7 @@ static void handle(const struct rx_item *item)
 		keyboard_rssi = item->rssi;
 	}
 	heard = true;
-	last_packet_ms = k_uptime_get_32();
+	last_packet_ms = now;
 	if (out.gap_ms > 0) {
 		core_gap(0);
 		core_log(0, DEVICE_KIND_KEYBOARD,
@@ -177,7 +179,7 @@ static void handle(const struct rx_item *item)
 	if (item->pipe == 1) {
 		core_rssi(0, item->rssi);
 	}
-	apply(&out);
+	apply(&out, now);
 	if (out.start_survey) {
 		core_count(CORE_SURVEYS);
 		core_survey_start();
@@ -199,8 +201,9 @@ static void handle(const struct rx_item *item)
 	}
 }
 
-static void slots(struct diag_slot *out)
+static void slots(struct diag_slot *out, uint64_t now_ms)
 {
+	ARG_UNUSED(now_ms);
 	out[0] = (struct diag_slot){
 		.kind = DEVICE_KIND_KEYBOARD,
 		.stored = link.own_known,
@@ -209,16 +212,16 @@ static void slots(struct diag_slot *out)
 	out[0].used_last = out[0].ready;
 }
 
-static void fill_status(struct diag_status *s, uint8_t slot)
+static void fill_status(struct diag_status *s, uint8_t slot, uint64_t now_ms)
 {
 	const uint8_t *forced;
 
 	ARG_UNUSED(slot);
-	s->pairing_window = link_window(&link, k_uptime_get_32());
+	s->pairing_window = link_window(&link, now_ms);
 	s->channel = link.channel;
 	s->last_rssi = keyboard_rssi;
 	if (heard) {
-		s->last_rx_age_ms = k_uptime_get_32() - last_packet_ms;
+		s->last_rx_age_ms = core_rx_age_ms(now_ms, last_packet_ms);
 	}
 	if (link.own_known) {
 		memcpy(s->own, link.own, sizeof(s->own));
@@ -236,7 +239,6 @@ static void print_counters(void)
 	struct diag_status s;
 
 	core_fill_status(&s, 0);
-	fill_status(&s, 0);
 	printk("counters: packets %u invalid %u dropped %u losses %u gaps %u "
 	       "usb-retries %u merges %u surveys %u, ch%u state %d\n",
 	       s.packets, s.invalid, s.dropped, s.link_losses, s.gaps, s.usb_retries, s.merges,
@@ -291,7 +293,7 @@ static void send_devices(const struct diag_request *req)
 	core_reply_devices(req, &keyboard, paired ? 1 : 0);
 }
 
-static void forget_keyboard(const struct diag_request *req)
+static void forget_keyboard(const struct diag_request *req, uint64_t now_ms)
 {
 	struct diag_device keyboard;
 	struct link_out out = {0};
@@ -305,13 +307,13 @@ static void forget_keyboard(const struct diag_request *req)
 		diag_reply_error(req, DIAG_ERROR_STORE, 0);
 		return;
 	}
-	link_forget(&link, k_uptime_get_32(), &out);
-	apply(&out);
+	link_forget(&link, now_ms, &out);
+	apply(&out, now_ms);
 	drop_keys();
 	core_keyboard_forgotten(req, 0);
 }
 
-static void serve_diag(const struct diag_request *req)
+static void serve_diag(const struct diag_request *req, uint64_t now_ms)
 {
 	switch (req->command) {
 	case DIAG_COMMAND_DEVICES:
@@ -321,10 +323,10 @@ static void serve_diag(const struct diag_request *req)
 		force_channels(req);
 		break;
 	case DIAG_COMMAND_FORGET:
-		forget_keyboard(req);
+		forget_keyboard(req, now_ms);
 		break;
 	case DIAG_COMMAND_PAIR:
-		link_open_pairing(&link, k_uptime_get_32());
+		link_open_pairing(&link, now_ms);
 		printk("pairing open for %u s\n", DIAG_PAIR_WINDOW_MS / 1000);
 		core_log_pairing_opened();
 		diag_reply(req, NULL, 0, DIAG_AFTER_NONE);
@@ -335,10 +337,10 @@ static void serve_diag(const struct diag_request *req)
 	}
 }
 
-static enum chanmove_result move_on_request(uint8_t channel, uint8_t *from)
+static enum chanmove_result move_on_request(uint8_t channel, uint8_t *from, uint64_t now_ms)
 {
 	*from = link.channel;
-	return link_move(&link, channel, k_uptime_get_32());
+	return link_move(&link, channel, now_ms);
 }
 
 static void host_suspended(bool suspended)
@@ -364,7 +366,7 @@ static const struct core_loop loop = {
 FUNC_NORETURN void nuphy_run(int store_err)
 {
 	uint32_t raw = NRF_FICR->DEVICEID[0] ^ NRF_FICR->DEVICEID[1];
-	uint32_t last_counters = 0;
+	uint64_t last_counters = 0;
 	uint8_t id[4];
 	struct link_record record;
 	uint8_t forced[LINK_OWN_CHANNELS];
@@ -374,7 +376,7 @@ FUNC_NORETURN void nuphy_run(int store_err)
 	core_start_history(&loop);
 	memcpy(id, &raw, sizeof(id));
 	stored = store_err == 0 && store_load_nuphy(&record, sizeof(record));
-	link_init(&link, id, stored ? &record : NULL, k_uptime_get_32(), &out);
+	link_init(&link, id, stored ? &record : NULL, (uint64_t)k_uptime_get(), &out);
 	if (store_err == 0 && store_load_forced(forced) && !link_force_channels(&link, forced)) {
 		printk("stored forced channels refused\n");
 	}
@@ -397,7 +399,7 @@ FUNC_NORETURN void nuphy_run(int store_err)
 	for (;;) {
 		struct rx_item item;
 		struct diag_request req;
-		uint32_t now;
+		uint64_t now;
 		uint8_t leds;
 
 		if (core_take_rx(&item, K_MSEC(TICK_MS))) {
@@ -407,12 +409,12 @@ FUNC_NORETURN void nuphy_run(int store_err)
 		link_set_host_leds(&link, leds);
 		core_poll();
 		/* A survey that ends in core_poll calls link_on_survey with its own time. */
-		now = k_uptime_get_32();
+		now = (uint64_t)k_uptime_get();
 		out = (struct link_out){0};
 		link_tick(&link, now, &out);
-		apply(&out);
+		apply(&out, now);
 		while (core_take_request(&req)) {
-			serve_diag(&req);
+			serve_diag(&req, now);
 		}
 		if (IS_ENABLED(CONFIG_COUNTERS) && now - last_counters >= COUNTERS_EVERY_MS) {
 			print_counters();

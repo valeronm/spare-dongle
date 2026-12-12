@@ -142,19 +142,21 @@ static K_MUTEX_DEFINE(pending_lock);
 static void save_list(struct k_work *work)
 {
 	static struct btlist list;
-	uint32_t started;
+	int64_t started;
+	int64_t elapsed;
 	int err;
 
 	k_mutex_lock(&pending_lock, K_FOREVER);
 	list = list_pending;
 	k_mutex_unlock(&pending_lock);
-	started = k_uptime_get_32();
+	started = k_uptime_get();
 	err = settings_save_one(BLUETOOTH_KEY, &list, sizeof(list));
 	if (err) {
 		printk("bluetooth device list not saved: %d\n", err);
 	}
-	if (k_uptime_get_32() - started > 200) {
-		printk("bluetooth device list save took %u ms\n", k_uptime_get_32() - started);
+	elapsed = k_uptime_get() - started;
+	if (elapsed > 200) {
+		printk("bluetooth device list save took %lld ms\n", elapsed);
 	}
 }
 

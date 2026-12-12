@@ -19,8 +19,6 @@ _Static_assert(sizeof(((struct diag_status *)0)->keyboard_serial) == UNIFYING_SE
 
 static struct unifying_session session;
 static uint8_t next_nonce[UNIFYING_NONCE_LEN];
-/* A time no later than the pass's tick: a window opened at a later time reads as expired. */
-static uint64_t pass_ms;
 
 static void print_hex(const char *label, const uint8_t *buf, size_t len)
 {
@@ -303,8 +301,9 @@ static int home(void)
 	return unifying_session_home(&session);
 }
 
-static int movable(void)
+static int movable(uint64_t now_ms)
 {
+	ARG_UNUSED(now_ms);
 	return unifying_session_movable(&session);
 }
 
@@ -315,51 +314,48 @@ static void frames_received(uint32_t frames[UNIFYING_PLACES])
 	}
 }
 
-static void replies_dropped(void)
+static void replies_dropped(uint64_t now_ms)
 {
 	uint32_t frames[UNIFYING_PLACES];
 
 	frames_received(frames);
-	unifying_session_replies_dropped(&session, frames, (uint64_t)k_uptime_get());
+	unifying_session_replies_dropped(&session, frames, now_ms);
 }
 
-static enum chanmove_result move_on_request(uint8_t channel, uint8_t *from)
+static enum chanmove_result move_on_request(uint8_t channel, uint8_t *from, uint64_t now_ms)
 {
 	*from = session.channel;
-	return unifying_session_move(&session, channel, (uint64_t)k_uptime_get());
+	return unifying_session_move(&session, channel, now_ms);
 }
 
-static bool pairing(void)
+static bool pairing(uint64_t now_ms)
 {
-	return unifying_pairing_active(&session.pairing, (uint64_t)k_uptime_get());
+	return unifying_pairing_active(&session.pairing, now_ms);
 }
 
 _Static_assert(UNIFYING_PLACES <= DEVICE_SLOTS, "a slot per place");
 
-static void slots(struct diag_slot *out)
+static void slots(struct diag_slot *out, uint64_t now_ms)
 {
-	uint64_t now = (uint64_t)k_uptime_get();
-
 	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
 		out[place] = (struct diag_slot){
 			.kind = DEVICE_KIND_KEYBOARD,
 			.stored = session.pairing.stored[place],
-			.ready = unifying_session_place_connected(&session, place, now),
-			.used_last = unifying_session_used_last(&session, place, now),
+			.ready = unifying_session_place_connected(&session, place, now_ms),
+			.used_last = unifying_session_used_last(&session, place, now_ms),
 		};
 	}
 }
 
-static void fill_status(struct diag_status *st, uint8_t slot)
+static void fill_status(struct diag_status *st, uint8_t slot, uint64_t now_ms)
 {
-	uint64_t now = (uint64_t)k_uptime_get();
 	const struct unifying_keyboard *k = &session.keyboards[slot];
 
-	st->pairing_window = unifying_pairing_window(&session.pairing, now);
+	st->pairing_window = unifying_pairing_window(&session.pairing, now_ms);
 	st->channel = session.channel;
 	if (k->heard) {
 		st->last_rssi = k->rssi;
-		st->last_rx_age_ms = (uint32_t)MIN(now - k->heard_ms, UINT32_MAX - 1);
+		st->last_rx_age_ms = core_rx_age_ms(now_ms, k->heard_ms);
 	}
 	if (session.pairing.stored[slot]) {
 		const struct unifying_device *d = &session.pairing.devices[slot];
@@ -460,16 +456,15 @@ static void serve_diag(const struct diag_request *req, uint64_t now)
 	}
 }
 
-static void receiver_view(struct receiver_view *v)
+static void receiver_view(struct receiver_view *v, uint64_t now_ms)
 {
-	unifying_session_view(&session, (uint64_t)k_uptime_get(), v);
+	unifying_session_view(&session, now_ms, v);
 }
 
 static enum hidchan_host_result receiver_forward(uint8_t number, const struct hidpp_msg *request,
-						 struct hidpp_msg *reply)
+						 struct hidpp_msg *reply, uint64_t now_ms)
 {
-	return unifying_session_from_host(&session, number, request, (uint64_t)k_uptime_get(),
-					  reply);
+	return unifying_session_from_host(&session, number, request, now_ms, reply);
 }
 
 /* The receiver lists only stored places, numbered as unifying_session_view numbers them. */
@@ -490,13 +485,13 @@ static void receiver_forget(uint8_t number)
 }
 
 /* A found keyboard is already paired, so the host never asks to pair one. */
-static bool receiver_act(enum receiver_action action)
+static bool receiver_act(enum receiver_action action, uint64_t now_ms)
 {
 	switch (action) {
 	case RECEIVER_ACT_DISCOVER:
-		return open_pairing(pass_ms);
+		return open_pairing(now_ms);
 	case RECEIVER_ACT_STOP_DISCOVERY:
-		if (unifying_pairing_active(&session.pairing, pass_ms)) {
+		if (unifying_pairing_active(&session.pairing, now_ms)) {
 			unifying_pairing_close(&session.pairing);
 			core_log_pairing_closed();
 		}
@@ -563,7 +558,6 @@ FUNC_NORETURN void unifying_run(int store_err)
 		bool got = core_take_rx(&item, K_MSEC(TICK_MS));
 		uint64_t now = (uint64_t)k_uptime_get();
 
-		pass_ms = now;
 		if (got) {
 			unifying_session_taken(&session, unifying_pipe_place(item.pipe),
 					       radio_frames_received(item.pipe), now);
@@ -574,8 +568,7 @@ FUNC_NORETURN void unifying_run(int store_err)
 		}
 		changed = core_take_leds(&leds);
 		core_poll();
-		/* A move or a dropped reply queue in core_poll reaches the session with its own
-		 * time. */
+		/* core_poll calls into session with its own time. */
 		now = (uint64_t)k_uptime_get();
 		tick(now, changed, leds);
 		while (core_take_request(&req)) {

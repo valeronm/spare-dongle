@@ -78,13 +78,13 @@ struct link {
 	uint8_t home;
 	enum offer_kind next_offer_kind;
 	uint8_t next_offer[LINK_OWN_CHANNELS];
-	uint32_t surveyed_ms;
+	uint64_t surveyed_ms;
 	/* The forced channels can change between the pair reply and the keyboard's confirm. */
 	uint8_t offered[LINK_OWN_CHANNELS];
 	uint8_t channel;
-	uint32_t slot_start_ms;
-	uint32_t last_rx_ms;
-	uint32_t last_status_ms;
+	uint64_t slot_start_ms;
+	uint64_t last_rx_ms;
+	uint64_t last_status_ms;
 	uint8_t seq;
 	uint8_t host_leds;
 	bool host_suspended;
@@ -97,18 +97,18 @@ struct link {
  * link_channels_allowed refuses count as never paired.
  */
 void link_init(struct link *l, const uint8_t dongle_id[NUPHY_ID_LEN],
-	       const struct link_record *record, uint32_t now_ms, struct link_out *out);
+	       const struct link_record *record, uint64_t now_ms, struct link_out *out);
 void link_record_of(const struct link *l, struct link_record *out);
 /* Drops the paired keyboard, keeping the dongle ID, the forced channels, the host state and the
  * pairing window, which closes only when the forget cuts a pairing short. */
-void link_forget(struct link *l, uint32_t now_ms, struct link_out *out);
+void link_forget(struct link *l, uint64_t now_ms, struct link_out *out);
 /* False for a packet the dongle drops: no report in it reaches the host. */
-bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, uint32_t now_ms,
+bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, uint64_t now_ms,
 		     struct link_out *out);
 /* After a call sets start_survey, the caller must call link_on_survey or link_survey_failed. */
-void link_on_survey(struct link *l, const uint8_t channels[LINK_OWN_CHANNELS], uint32_t now_ms,
+void link_on_survey(struct link *l, const uint8_t channels[LINK_OWN_CHANNELS], uint64_t now_ms,
 		    struct link_out *out);
-void link_survey_failed(struct link *l, uint32_t now_ms, struct link_out *out);
+void link_survey_failed(struct link *l, uint64_t now_ms, struct link_out *out);
 /* Refuses a repeated channel or one chan_operable refuses. */
 bool link_channels_allowed(const uint8_t channels[LINK_OWN_CHANNELS]);
 /*
@@ -118,29 +118,29 @@ bool link_channels_allowed(const uint8_t channels[LINK_OWN_CHANNELS]);
 bool link_force_channels(struct link *l, const uint8_t *channels);
 /* NULL while pairing surveys. */
 const uint8_t *link_forced_channels(const struct link *l);
-void link_tick(struct link *l, uint32_t now_ms, struct link_out *out);
+void link_tick(struct link *l, uint64_t now_ms, struct link_out *out);
 /* The replies queued on the radio were dropped, so the next packet takes a status. */
-void link_replies_dropped(struct link *l, uint32_t now_ms);
+void link_replies_dropped(struct link *l, uint64_t now_ms);
 void link_set_host_leds(struct link *l, uint8_t leds);
 void link_set_host_suspended(struct link *l, bool suspended);
-void link_open_pairing(struct link *l, uint32_t now_ms);
+void link_open_pairing(struct link *l, uint64_t now_ms);
 /* A pair request starts a pairing only while this is true. */
-bool link_pairing_open(const struct link *l, uint32_t now_ms);
+bool link_pairing_open(const struct link *l, uint64_t now_ms);
 /* DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
-enum diag_window link_window(const struct link *l, uint32_t now_ms);
+enum diag_window link_window(const struct link *l, uint64_t now_ms);
 /* Pairing is open or an attempt is in progress. */
-bool link_pairing(const struct link *l, uint32_t now_ms);
+bool link_pairing(const struct link *l, uint64_t now_ms);
 bool link_connected(const struct link *l);
 
 /* Makes channel, one of the keyboard's non-pairing channels, the home of a paired link with
  * pairing closed and the host awake, connected or idle; the caller retunes the radio. */
-enum chanmove_result link_move(struct link *l, uint8_t channel, uint32_t now_ms);
+enum chanmove_result link_move(struct link *l, uint8_t channel, uint64_t now_ms);
 
 /* The channel a paired dongle waits on, or CHANMOVE_NO_HOME for one that never paired. */
 int link_home(const struct link *l);
 
 /* The home channel while link_move would move it, or CHANMOVE_NO_HOME. */
-int link_movable(const struct link *l, uint32_t now_ms);
+int link_movable(const struct link *l, uint64_t now_ms);
 
 /* Points *out at the keyboard's non-pairing channels, each once, and returns how many. A pairing
  * changes them. */

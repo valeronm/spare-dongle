@@ -12,7 +12,7 @@ static const uint8_t surveyed[3] = {30, 40, 60};
 
 static struct link l;
 static struct link_out out;
-static uint32_t last_ms;
+static uint64_t last_ms;
 static bool accepted;
 
 static struct nuphy_msg pairing(nuphy_msg_Tag kind, const uint8_t *dongle)
@@ -38,42 +38,42 @@ static void init(const uint8_t *own)
 	link_init(&l, dongle_id, own == NULL ? NULL : &record, 0, &out);
 }
 
-static void deliver(const struct nuphy_msg *m, uint8_t pipe, uint32_t now)
+static void deliver(const struct nuphy_msg *m, uint8_t pipe, uint64_t now)
 {
 	out = (struct link_out){0};
 	last_ms = now;
 	accepted = link_on_message(&l, m, pipe, now, &out);
 }
 
-static void message(nuphy_msg_Tag kind, uint8_t pipe, uint32_t now)
+static void message(nuphy_msg_Tag kind, uint8_t pipe, uint64_t now)
 {
 	struct nuphy_msg m = {.tag = kind};
 
 	deliver(&m, pipe, now);
 }
 
-static void survey(const uint8_t channels[3], uint32_t now)
+static void survey(const uint8_t channels[3], uint64_t now)
 {
 	out = (struct link_out){0};
 	last_ms = now;
 	link_on_survey(&l, channels, now, &out);
 }
 
-static void survey_failed(uint32_t now)
+static void survey_failed(uint64_t now)
 {
 	out = (struct link_out){0};
 	last_ms = now;
 	link_survey_failed(&l, now, &out);
 }
 
-static void tick(uint32_t now)
+static void tick(uint64_t now)
 {
 	out = (struct link_out){0};
 	last_ms = now;
 	link_tick(&l, now, &out);
 }
 
-static void open_pairing(uint32_t now)
+static void open_pairing(uint64_t now)
 {
 	last_ms = now;
 	link_open_pairing(&l, now);
@@ -151,7 +151,7 @@ static void test_never_paired_idle_with_pairing_open_stays_on_channel_2(void)
 {
 	init_open(NULL);
 	CHECK_EQ(out.channel, 2);
-	for (uint32_t now = 100; now <= 4000; now += 100) {
+	for (uint64_t now = 100; now <= 4000; now += 100) {
 		tick(now);
 		CHECK(!out.set_channel);
 	}
@@ -205,7 +205,7 @@ static const uint8_t name_chunks[][NUPHY_NAME_CHUNK] = {
 };
 static const uint8_t no_name[NUPHY_NAME_MAX];
 
-static void send_name(uint8_t pipe, uint32_t now)
+static void send_name(uint8_t pipe, uint64_t now)
 {
 	for (size_t i = 0; i < sizeof(name_chunks) / sizeof(name_chunks[0]); i++) {
 		struct nuphy_msg m = {.tag = NUPHY_MSG_NAME};
@@ -328,7 +328,7 @@ static void test_an_unconfirmed_pairing_keeps_the_paired_keyboard(void)
 	CHECK_MEM(l.keyboard_id, stored_id, 4);
 }
 
-static void forget(uint32_t now)
+static void forget(uint64_t now)
 {
 	out = (struct link_out){0};
 	last_ms = now;

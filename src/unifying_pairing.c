@@ -120,7 +120,7 @@ bool unifying_pairing_open(struct unifying_pairing *p, uint64_t now_ms)
 	if (first_place(p, false) == UNIFYING_NO_PLACE) {
 		return false;
 	}
-	pairwin_open(&p->window, DIAG_PAIR_WINDOW_MS, (uint32_t)now_ms);
+	pairwin_open(&p->window, DIAG_PAIR_WINDOW_MS, now_ms);
 	return true;
 }
 
@@ -164,12 +164,12 @@ void unifying_pairing_forget(struct unifying_pairing *p, uint8_t place)
 
 bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms)
 {
-	return pairwin_is_open(&p->window, (uint32_t)now_ms);
+	return pairwin_is_open(&p->window, now_ms);
 }
 
 enum diag_window unifying_pairing_window(const struct unifying_pairing *p, uint64_t now_ms)
 {
-	return pairwin_window(&p->window, (uint32_t)now_ms);
+	return pairwin_window(&p->window, now_ms);
 }
 
 bool unifying_pairing_active(const struct unifying_pairing *p, uint64_t now_ms)
@@ -334,7 +334,7 @@ size_t unifying_pairing_rx(struct unifying_pairing *p, const struct unifying_rec
 		}
 		len = start(a, r, place, nonce, frame, now_ms, reply, event);
 		if (unifying_pairing_attempting(p)) {
-			pairwin_hold(&p->window, 0, (uint32_t)now_ms);
+			pairwin_hold(&p->window, 0, now_ms);
 		}
 		return len;
 	}

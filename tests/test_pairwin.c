@@ -23,7 +23,7 @@ static void test_a_window_runs_across_a_clock_wrap(void)
 {
 	struct pairwin w = {0};
 
-	pairwin_open(&w, DIAG_PAIR_WINDOW_MS, UINT32_MAX - 1000);
+	pairwin_open(&w, DIAG_PAIR_WINDOW_MS, UINT64_MAX - 1000);
 	CHECK(pairwin_is_open(&w, 1000));
 	CHECK(!pairwin_is_open(&w, DIAG_PAIR_WINDOW_MS));
 }

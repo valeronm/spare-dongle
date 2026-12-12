@@ -32,7 +32,7 @@ static void add_entry(struct btlist *l, const uint8_t addr[BTPOLICY_ADDR_LEN],
 	l->count++;
 }
 
-static size_t reconnect_count(bool window_open, uint32_t now_ms)
+static size_t reconnect_count(bool window_open, uint64_t now_ms)
 {
 	struct btlist list = {0};
 	struct btpolicy_target out[BTPOLICY_STORED_MAX];
@@ -233,7 +233,7 @@ static void a_keyboard_paired_in_this_connection_waits_after_a_failure(void)
 static void the_wait_holds_across_the_clock_wrap(void)
 {
 	struct btpolicy_advert known = stored_advert(1);
-	uint32_t before_wrap = UINT32_MAX - 100;
+	uint64_t before_wrap = UINT64_MAX - 100;
 
 	btpolicy_init(&policy);
 	btpolicy_connecting(&policy, 0, &known);

@@ -81,7 +81,7 @@ struct btpolicy_slot {
 	bool dropping;
 	bool retry_pending;
 	uint8_t quick_retries;
-	uint32_t failed_at_ms;
+	uint64_t failed_at_ms;
 	/* btpolicy.events at the last disconnect, ready or press; for a seeded slot, below every
 	 * event and lower for each later seed. */
 	uint32_t order;
@@ -91,8 +91,6 @@ struct btpolicy_slot {
 
 struct btpolicy {
 	struct btpolicy_slot slots[BT_LINKS];
-	/* Uptime misorders events 2^31 ms apart, so slots are ordered by this count of disconnects,
-	 * readies and presses. */
 	uint32_t events;
 };
 
@@ -114,7 +112,7 @@ bool btpolicy_interesting(const struct btpolicy_advert *a);
  * else its ready, is oldest, among those not used last of their kind. A stored device is not
  * connected to while a pairing window is open, and only one device is set up at a time. */
 struct btpolicy_choice btpolicy_wants(const struct btpolicy *p, const struct btpolicy_advert *a,
-				      bool window_open, uint32_t now_ms);
+				      bool window_open, uint64_t now_ms);
 void btpolicy_connecting(struct btpolicy *p, uint8_t slot, const struct btpolicy_advert *a);
 void btpolicy_dropping(struct btpolicy *p, uint8_t slot);
 void btpolicy_connected(struct btpolicy *p, uint8_t slot);
@@ -137,7 +135,7 @@ bool btpolicy_used_last(const struct btpolicy *p, uint8_t slot);
 /* A stored device whose connection ended before it was ready leaves its slot alone for
  * BTPOLICY_RETRY_MS, except for the first BTPOLICY_QUICK_RETRIES in a row that never joined the
  * connection. A slot whose device is not stored counts as never used. */
-void btpolicy_disconnected(struct btpolicy *p, uint8_t slot, uint32_t now_ms, bool never_joined);
+void btpolicy_disconnected(struct btpolicy *p, uint8_t slot, uint64_t now_ms, bool never_joined);
 enum btpolicy_security btpolicy_security_failed(struct btpolicy *p, uint8_t slot,
 						enum btpolicy_failure why);
 struct btlist;
@@ -158,7 +156,7 @@ bool btpolicy_scan(const struct btpolicy *p, bool window_open);
 /* Lists stored devices eligible to reconnect now and the slot each would take; empty while a
  * pairing window is open, a link is setting up, a slot is being dropped, or no slot is free. */
 size_t btpolicy_reconnect_targets(const struct btpolicy *p, bool window_open,
-				  const struct btlist *l, uint32_t now_ms,
+				  const struct btlist *l, uint64_t now_ms,
 				  struct btpolicy_target out[BTPOLICY_STORED_MAX]);
 /* A Bolt mouse demands a passkey once told it pairs with a Bolt receiver, and enters it by
  * clicks; a Bolt keyboard has not been seen to take that. */

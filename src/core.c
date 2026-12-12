@@ -59,7 +59,7 @@ static bool usb_was_suspended;
 static bool radio_failed;
 static bool usb_seen_live;
 static struct chanwatch watch;
-static int64_t last_scan_ms;
+static uint64_t last_scan_ms;
 static struct radiogap gap;
 static uint8_t payload[DIAG_PAYLOAD_MAX];
 static struct survey survey;
@@ -383,7 +383,7 @@ static uint8_t threshold_bucket(void)
 
 static void scan(void)
 {
-	int64_t now = k_uptime_get();
+	uint64_t now = (uint64_t)k_uptime_get();
 	const uint8_t *channels;
 	int8_t dbm[CHANWATCH_MAX];
 	size_t n;
@@ -394,8 +394,8 @@ static void scan(void)
 		return;
 	}
 	n = loop->candidates ? loop->candidates(&channels) : 0;
-	chanwatch_set_channels(&watch, channels, n, (uint64_t)now);
-	home = loop->movable ? loop->movable() : CHANMOVE_NO_HOME;
+	chanwatch_set_channels(&watch, channels, n, now);
+	home = loop->movable ? loop->movable(now) : CHANMOVE_NO_HOME;
 	if (home == CHANMOVE_NO_HOME || watch.count == 0) {
 		last_scan_ms = now;
 		return;
@@ -410,8 +410,8 @@ static void scan(void)
 	if (radio_sample(watch.channels, watch.count, dbm, false) != 0) {
 		return;
 	}
-	chanwatch_round(&watch, dbm, (uint8_t)home, (uint64_t)now);
-	chanwatch_decide(&watch, (uint8_t)home, threshold_bucket(), (uint64_t)now);
+	chanwatch_round(&watch, dbm, (uint8_t)home, now);
+	chanwatch_decide(&watch, (uint8_t)home, threshold_bucket(), now);
 }
 
 static bool keys_held(void)
@@ -432,7 +432,7 @@ static enum diag_error apply_move(uint8_t to, uint8_t reason, const struct chanw
 	if (!loop->move) {
 		return DIAG_ERROR_NOT_MOVABLE;
 	}
-	result = loop->move(to, from);
+	result = loop->move(to, from, (uint64_t)k_uptime_get());
 
 	if (result == CHANMOVE_NOT_A_CHANNEL) {
 		return DIAG_ERROR_BAD_CHANNELS;
@@ -508,7 +508,7 @@ static void receiver_view_now(struct receiver_view *v)
 	hwinfo_get_device_id(v->serial, sizeof(v->serial));
 	memcpy(v->version, image_ident.firmware_version, sizeof(v->version));
 	if (loop->receiver_view) {
-		loop->receiver_view(v);
+		loop->receiver_view(v, (uint64_t)k_uptime_get());
 	}
 }
 
@@ -552,7 +552,8 @@ static void poll_forward(void)
 		enum hidchan_host_result result;
 
 		hidpp_msg_read(f->data, RECEIVER_DATA_LEN, true, &request);
-		result = loop->receiver_forward(f->number, &request, &reply);
+		result = loop->receiver_forward(f->number, &request, &reply,
+						(uint64_t)k_uptime_get());
 		if (result == HIDCHAN_ANSWERED) {
 			core_hidpp_to_host(f->number, &reply);
 		}
@@ -593,7 +594,7 @@ static void run_action(void)
 	if (action == RECEIVER_ACT_NONE) {
 		return;
 	}
-	done = loop->receiver_act && loop->receiver_act(action);
+	done = loop->receiver_act && loop->receiver_act(action, (uint64_t)k_uptime_get());
 	receiver_acted(&receiver, done, &out);
 	send_all(&out);
 }
@@ -693,7 +694,7 @@ static void survey_ended(uint8_t callers, const struct chan_survey *result)
 		reply_noise(result);
 	}
 	if ((callers & SURVEY_FOR_LOOP) && loop->surveyed) {
-		loop->surveyed(result);
+		loop->surveyed(result, (uint64_t)k_uptime_get());
 	}
 }
 
@@ -765,7 +766,7 @@ int core_set_channel(uint8_t channel)
 	take_noise();
 	err = radio_set_channel(channel);
 	if (err == 0 && loop->replies_dropped) {
-		loop->replies_dropped();
+		loop->replies_dropped((uint64_t)k_uptime_get());
 	}
 	return err;
 }
@@ -781,7 +782,7 @@ int core_listen(uint8_t pipes)
 	err = radio_listen(pipes);
 	/* radio_listen drops the queued replies before the step that can fail. */
 	if (loop->replies_dropped) {
-		loop->replies_dropped();
+		loop->replies_dropped((uint64_t)k_uptime_get());
 	}
 	return err;
 }
@@ -857,14 +858,15 @@ static void serve_noise(const struct diag_request *req)
 
 static void serve_watch(const struct diag_request *req, uint8_t *payload)
 {
+	uint64_t now = (uint64_t)k_uptime_get();
 	int home = loop->home ? loop->home() : CHANMOVE_NO_HOME;
-	int movable = loop->movable ? loop->movable() : CHANMOVE_NO_HOME;
+	int movable = loop->movable ? loop->movable(now) : CHANMOVE_NO_HOME;
 	uint8_t threshold = threshold_bucket();
 	const struct diag_watch_head head = {
 		.home = home == CHANMOVE_NO_HOME ? 0 : (uint8_t)home,
 		.threshold = threshold,
 		.paused = movable == CHANMOVE_NO_HOME,
-		.hold_left_ms = chanwatch_hold_left(&watch, (uint64_t)k_uptime_get()),
+		.hold_left_ms = chanwatch_hold_left(&watch, now),
 	};
 	size_t n = chanwatch_report(&watch, threshold, page.watch);
 
@@ -880,12 +882,12 @@ bool core_take_leds(uint8_t *leds)
 	return changed;
 }
 
-static bool any_ready(void)
+static bool any_ready(uint64_t now_ms)
 {
 	struct diag_slot slots[DEVICE_SLOTS] = {0};
 	bool ready = false;
 
-	loop->slots(slots);
+	loop->slots(slots, now_ms);
 	for (uint8_t i = 0; i < loop->slot_count; i++) {
 		ready |= slots[i].ready;
 	}
@@ -894,11 +896,13 @@ static bool any_ready(void)
 
 void core_show_state(void)
 {
+	uint64_t now = (uint64_t)k_uptime_get();
+
 	indicator_set(blink_mode((struct blink_state){
 		.radio_failed = radio_failed,
 		.usb_suspended = usb_suspended(),
-		.pairing_open = loop->pairing(),
-		.connected = any_ready(),
+		.pairing_open = loop->pairing(now),
+		.connected = any_ready(now),
 	}));
 }
 
@@ -1038,7 +1042,7 @@ void core_fill_status(struct diag_status *st, uint8_t slot)
 		.latency_max_us = l.max_us,
 		.battery = DEVICE_BATTERY_UNKNOWN,
 	};
-	loop->slots(st->slots);
+	loop->slots(st->slots, st->uptime_ms);
 	st->merges = merges;
 	st->surveys = counts[CORE_SURVEYS];
 	st->minute_next = history.minute_next;
@@ -1056,7 +1060,7 @@ static void serve_status(const struct diag_request *req, uint8_t *payload)
 		return;
 	}
 	core_fill_status(&st, slot);
-	loop->fill_status(&st, slot);
+	loop->fill_status(&st, slot, st.uptime_ms);
 	diag_reply(req, payload, diag_encode_status(payload, DIAG_PAYLOAD_MAX, &st), DIAG_AFTER_NONE);
 }
 

@@ -9,7 +9,7 @@ void btseen_clear(struct btseen *s)
 	s->count = 0;
 }
 
-static bool fresh(const struct btseen *s, uint8_t i, uint32_t now_ms)
+static bool fresh(const struct btseen *s, uint8_t i, uint64_t now_ms)
 {
 	return now_ms - s->devices[i].heard_ms < BTSEEN_FRESH_MS;
 }
@@ -24,7 +24,7 @@ static uint8_t index_of(const struct btseen *s, const uint8_t *addr)
 	return BTSEEN_MAX;
 }
 
-static uint8_t slot_for(struct btseen *s, const uint8_t *addr, uint32_t now_ms)
+static uint8_t slot_for(struct btseen *s, const uint8_t *addr, uint64_t now_ms)
 {
 	uint8_t at = index_of(s, addr);
 
@@ -46,7 +46,7 @@ static uint8_t slot_for(struct btseen *s, const uint8_t *addr, uint32_t now_ms)
 	return at;
 }
 
-void btseen_heard(struct btseen *s, const struct btpolicy_advert *a, uint32_t now_ms)
+void btseen_heard(struct btseen *s, const struct btpolicy_advert *a, uint64_t now_ms)
 {
 	uint8_t at = slot_for(s, a->addr, now_ms);
 	struct diag_heard *h = &s->devices[at].heard;
@@ -60,7 +60,7 @@ void btseen_heard(struct btseen *s, const struct btpolicy_advert *a, uint32_t no
 	}
 }
 
-size_t btseen_fresh(const struct btseen *s, uint32_t now_ms, struct diag_heard out[BTSEEN_MAX])
+size_t btseen_fresh(const struct btseen *s, uint64_t now_ms, struct diag_heard out[BTSEEN_MAX])
 {
 	size_t n = 0;
 
@@ -73,7 +73,7 @@ size_t btseen_fresh(const struct btseen *s, uint32_t now_ms, struct diag_heard o
 }
 
 const struct diag_heard *btseen_find(const struct btseen *s, const uint8_t addr[BTPOLICY_ADDR_LEN],
-				     uint32_t now_ms)
+				     uint64_t now_ms)
 {
 	uint8_t at = index_of(s, addr);
 
