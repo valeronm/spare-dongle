@@ -26,8 +26,8 @@ use crate::format::{
     passkey_prompt, sentence, slot_health,
 };
 use crate::protocol::{
-    Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, Protocol, ProtocolInfo as _,
-    Running, Status, Step, StoredDevice, Watch, step_channel,
+    Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, PasskeyEntry, Protocol,
+    ProtocolInfo as _, Running, Status, Step, StoredDevice, Watch, step_channel,
 };
 use crate::style::tone_style;
 
@@ -652,16 +652,13 @@ impl<T: Transport> Session<T> {
             ),
             PairingWindow::PasskeyAwaited(a) => {
                 let prompt = passkey_prompt(a);
-                let entered = usize::from(a.entered);
                 let next = tone_style(Tone::Passkey).add_modifier(Modifier::REVERSED);
-                let style = |i: usize| {
-                    if !a.clicked || i > entered {
-                        tone_style(Tone::Passkey)
-                    } else if i < entered {
+                let style = |i: usize| match a.entry {
+                    PasskeyEntry::Clicked { entered } if i < usize::from(entered) => {
                         Style::new().add_modifier(Modifier::DIM)
-                    } else {
-                        next
                     }
+                    PasskeyEntry::Clicked { entered } if i == usize::from(entered) => next,
+                    _ => tone_style(Tone::Passkey),
                 };
                 let close = prompt.close.map(|c| {
                     if a.clicks_done() {

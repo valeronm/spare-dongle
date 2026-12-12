@@ -554,38 +554,46 @@ pub struct AwaitedPasskey {
     pub passkey: u32,
     /// The name it advertised.
     pub name: Option<String>,
-    /// Entered by clicks, one per bit.
-    pub clicked: bool,
-    /// The clicks the device reports made, at most `CLICK_PASSKEY_BITS`; 0 for a typed passkey.
-    pub entered: u8,
+    pub entry: PasskeyEntry,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasskeyEntry {
+    Typed,
+    /// One click per bit.
+    Clicked {
+        /// The clicks the device reports made, at most `CLICK_PASSKEY_BITS`.
+        entered: u8,
+    },
 }
 
 impl AwaitedPasskey {
     /// Every click is in, and the device waits for both buttons.
     pub fn clicks_done(&self) -> bool {
-        self.clicked && u32::from(self.entered) == diagwire::CLICK_PASSKEY_BITS
+        matches!(self.entry, PasskeyEntry::Clicked { entered }
+            if u32::from(entered) == diagwire::CLICK_PASSKEY_BITS)
     }
 }
 
 impl PairingWindow {
     fn from_wire(window: u8, passkey: u32, name: Option<String>, entered: u8) -> Result<Self> {
-        let awaited = |clicked, name| {
+        let awaited = |entry, name| {
             Self::PasskeyAwaited(AwaitedPasskey {
                 passkey,
                 name,
-                clicked,
-                entered: if clicked {
-                    entered.min(diagwire::CLICK_PASSKEY_BITS as u8)
-                } else {
-                    0
-                },
+                entry,
             })
         };
         match Window::from_code(window) {
             Some(Window::Closed) => Ok(Self::Closed),
             Some(Window::Open) => Ok(Self::Open),
-            Some(Window::PasskeyAwaited) => Ok(awaited(false, name)),
-            Some(Window::PasskeyClicked) => Ok(awaited(true, name)),
+            Some(Window::PasskeyAwaited) => Ok(awaited(PasskeyEntry::Typed, name)),
+            Some(Window::PasskeyClicked) => Ok(awaited(
+                PasskeyEntry::Clicked {
+                    entered: entered.min(diagwire::CLICK_PASSKEY_BITS as u8),
+                },
+                name,
+            )),
             Some(Window::Picking) => Ok(Self::Picking),
             Some(Window::Picked) => Ok(Self::Picked { name }),
             Some(Window::Pairing) => Ok(Self::Pairing),
@@ -1080,22 +1088,16 @@ pub(crate) mod tests {
         parse_hex(&fixture_text(name))
     }
 
-    fn passkey_window(
-        passkey: u32,
-        name: Option<&str>,
-        clicked: bool,
-        entered: u8,
-    ) -> PairingWindow {
+    fn passkey_window(passkey: u32, name: Option<&str>, entry: PasskeyEntry) -> PairingWindow {
         PairingWindow::PasskeyAwaited(AwaitedPasskey {
             passkey,
             name: name.map(str::to_string),
-            clicked,
-            entered,
+            entry,
         })
     }
 
     pub(crate) fn awaited(passkey: u32, name: Option<&str>) -> PairingWindow {
-        passkey_window(passkey, name, false, 0)
+        passkey_window(passkey, name, PasskeyEntry::Typed)
     }
 
     pub(crate) fn clicked(passkey: u32, name: Option<&str>) -> PairingWindow {
@@ -1103,7 +1105,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn clicked_entered(passkey: u32, name: Option<&str>, entered: u8) -> PairingWindow {
-        passkey_window(passkey, name, true, entered)
+        passkey_window(passkey, name, PasskeyEntry::Clicked { entered })
     }
 
     /// `payload`, a status reply, with `edit` applied to its fields.
@@ -1192,16 +1194,13 @@ pub(crate) mod tests {
                 PairingWindow::Picking => (Window::Picking, 0, None, 0),
                 PairingWindow::Picked { name } => (Window::Picked, 0, name, 0),
                 PairingWindow::Pairing => (Window::Pairing, 0, None, 0),
-                PairingWindow::PasskeyAwaited(a) => (
-                    if a.clicked {
-                        Window::PasskeyClicked
-                    } else {
-                        Window::PasskeyAwaited
-                    },
-                    a.passkey,
-                    a.name,
-                    a.entered,
-                ),
+                PairingWindow::PasskeyAwaited(a) => {
+                    let (code, entered) = match a.entry {
+                        PasskeyEntry::Typed => (Window::PasskeyAwaited, 0),
+                        PasskeyEntry::Clicked { entered } => (Window::PasskeyClicked, entered),
+                    };
+                    (code, a.passkey, a.name, entered)
+                }
             };
             s.passkey_entered = entered;
             s.pairing_window = code as u8;
@@ -1789,7 +1788,7 @@ pub(crate) mod tests {
         else {
             panic!("no passkey awaited");
         };
-        assert_eq!(a.entered, 10);
+        assert_eq!(a.entry, PasskeyEntry::Clicked { entered: 10 });
         assert!(a.clicks_done());
     }
 

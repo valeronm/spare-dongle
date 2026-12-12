@@ -6,8 +6,8 @@ use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState, Detail,
     DeviceKind, Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice, Latency, Link, LinkParams,
-    Moved, Noise, Pairing, Phy, Protocol, Running, STRONG_DBM, Slot, SoftDevice, Status,
-    StoredDevice, Up, VersionMismatch, Watch, Wheel, bucket_floor,
+    Moved, Noise, Pairing, PasskeyEntry, Phy, Protocol, Running, STRONG_DBM, Slot, SoftDevice,
+    Status, StoredDevice, Up, VersionMismatch, Watch, Wheel, bucket_floor,
 };
 use crate::uf2::Release;
 
@@ -272,7 +272,7 @@ pub fn passkey_entry(a: &AwaitedPasskey) -> String {
 
 /// The six digits as one entry, or one entry per click, each but the last with its comma.
 fn passkey_entries(a: &AwaitedPasskey) -> Vec<String> {
-    if !a.clicked {
+    if a.entry == PasskeyEntry::Typed {
         return vec![format!("{:06}", a.passkey)];
     }
     (0..diagwire::CLICK_PASSKEY_BITS)
@@ -294,9 +294,10 @@ fn passkey_entries(a: &AwaitedPasskey) -> Vec<String> {
 
 /// The device's advertised name, or a word for it where it gave none.
 pub fn waiting_device(a: &AwaitedPasskey) -> &str {
-    a.name
-        .as_deref()
-        .unwrap_or(if a.clicked { "device" } else { "keyboard" })
+    a.name.as_deref().unwrap_or(match a.entry {
+        PasskeyEntry::Typed => "keyboard",
+        PasskeyEntry::Clicked { .. } => "device",
+    })
 }
 
 /// The words asking for the passkey a device waits for.
@@ -325,14 +326,13 @@ const BOTH_BUTTONS: &str = "both buttons together";
 
 pub fn passkey_prompt(a: &AwaitedPasskey) -> PasskeyPrompt {
     let device = waiting_device(a);
-    let (verb, after, close) = if a.clicked {
-        (
+    let (verb, after, close) = match a.entry {
+        PasskeyEntry::Typed => ("type", format!("on the {device} and press Enter"), None),
+        PasskeyEntry::Clicked { .. } => (
             "click",
             format!("on the {device}, then"),
             Some(BOTH_BUTTONS),
-        )
-    } else {
-        ("type", format!("on the {device} and press Enter"), None)
+        ),
     };
     PasskeyPrompt {
         verb,
@@ -344,13 +344,14 @@ pub fn passkey_prompt(a: &AwaitedPasskey) -> PasskeyPrompt {
 
 /// How far the device got through a passkey entered by clicks.
 pub fn passkey_progress(a: &AwaitedPasskey) -> Option<String> {
-    a.clicked.then(|| {
-        let clicks = format!("{} of {} clicks", a.entered, diagwire::CLICK_PASSKEY_BITS);
-        if a.clicks_done() {
-            format!("{clicks}, now {BOTH_BUTTONS}")
-        } else {
-            clicks
-        }
+    let PasskeyEntry::Clicked { entered } = a.entry else {
+        return None;
+    };
+    let clicks = format!("{entered} of {} clicks", diagwire::CLICK_PASSKEY_BITS);
+    Some(if a.clicks_done() {
+        format!("{clicks}, now {BOTH_BUTTONS}")
+    } else {
+        clicks
     })
 }
 
@@ -2141,8 +2142,7 @@ mod tests {
         let a = AwaitedPasskey {
             passkey: 1234,
             name: None,
-            clicked: false,
-            entered: 0,
+            entry: PasskeyEntry::Typed,
         };
         assert_eq!(
             joined(&passkey_prompt(&a).parts()),
@@ -2156,8 +2156,7 @@ mod tests {
         let a = AwaitedPasskey {
             passkey: 1234,
             name: Some("MX Keys".into()),
-            clicked: false,
-            entered: 0,
+            entry: PasskeyEntry::Typed,
         };
         assert_eq!(
             joined(&passkey_prompt(&a).parts()),
@@ -2170,8 +2169,7 @@ mod tests {
         let a = AwaitedPasskey {
             passkey: 623,
             name: Some("MX Master".into()),
-            clicked: true,
-            entered: 0,
+            entry: PasskeyEntry::Clicked { entered: 0 },
         };
         assert_eq!(
             joined(&passkey_prompt(&a).parts()),
@@ -2189,12 +2187,11 @@ mod tests {
         let a = AwaitedPasskey {
             passkey: 623,
             name: None,
-            clicked: true,
-            entered: 3,
+            entry: PasskeyEntry::Clicked { entered: 3 },
         };
         assert_eq!(passkey_progress(&a).as_deref(), Some("3 of 10 clicks"));
         let clicked = AwaitedPasskey {
-            entered: 10,
+            entry: PasskeyEntry::Clicked { entered: 10 },
             ..a.clone()
         };
         assert_eq!(
@@ -2202,7 +2199,7 @@ mod tests {
             Some("10 of 10 clicks, now both buttons together")
         );
         let typed = AwaitedPasskey {
-            clicked: false,
+            entry: PasskeyEntry::Typed,
             ..a
         };
         assert_eq!(passkey_progress(&typed), None);
