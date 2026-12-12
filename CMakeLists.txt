@@ -23,13 +23,11 @@ set_property(SOURCE src/core.c APPEND PROPERTY COMPILE_DEFINITIONS
   FIRMWARE_VERSION_MAJOR=${CMAKE_MATCH_1} FIRMWARE_VERSION_MINOR=${CMAKE_MATCH_2}
   FIRMWARE_VERSION_PATCH=${CMAKE_MATCH_3})
 
+include(cmake/portable_sources.cmake)
 target_sources(app PRIVATE
-  src/main.c src/core.c src/nuphy_main.c src/unifying_main.c src/radio.c src/noise.c src/usb.c
-  src/indicator.c src/nuphy.c src/unifying.c src/unifying_pairing.c src/protocol.c src/reports.c src/chanpick.c
-  src/link.c src/store.c src/diag.c src/history.c src/pairwin.c src/chanwatch.c
-  src/ble.c src/bluetooth_main.c src/hidchan.c src/hidpp.c
-  src/btpolicy.c src/btpair.c src/hostpair.c src/btlist.c src/btseen.c src/bootinfo.c src/blink.c
-  src/receiver.c src/rcvtable.c src/radiogap.c src/survey.c src/boot.c src/bootcount.c)
+  src/main.c src/core.c src/nuphy_main.c src/unifying_main.c src/bluetooth_main.c
+  src/radio.c src/ble.c src/usb.c src/indicator.c src/store.c src/diag.c src/boot.c
+  ${SPARE_DONGLE_PORTABLE_SOURCES})
 
 # Runs on every build because the dirty flag follows edits that leave .git untouched.
 set(build_commit ${CMAKE_CURRENT_BINARY_DIR}/build_commit/build_commit.h)
