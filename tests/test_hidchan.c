@@ -11,6 +11,13 @@ static struct hidpp_msg host_request(uint8_t feature, uint8_t function)
 				  .function = (uint8_t)(function << 4 | HOST_SW), .is_long = true};
 }
 
+static struct hidpp_msg error_for(struct hidpp_msg request)
+{
+	return (struct hidpp_msg){.device = DEVICE, .feature = HIDPP_ERROR,
+				  .function = request.feature, .params = {request.function, 0x02},
+				  .is_long = true};
+}
+
 static struct hidpp_msg next(struct hidchan *c, uint64_t now)
 {
 	struct hidpp_msg m = {0};
@@ -143,8 +150,7 @@ static void test_an_error_for_the_host_request_frees_the_channel(void)
 	hidchan_init(&c, DEVICE_KIND_KEYBOARD, RETRY);
 	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	next(&c, 0);
-	rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = 0xff, .function = 0x05,
-				  .params = {(uint8_t)(1 << 4 | HOST_SW), 0x02}, .is_long = true});
+	rx(&c, error_for(h));
 	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	m = next(&c, 10);
 	CHECK(is_host(&m));
@@ -332,19 +338,6 @@ static void test_a_device_notice_is_given_for_the_host(void)
 	CHECK_EQ(out.host.params[0], 0x64);
 }
 
-static struct hidpp_msg host_reply(uint8_t feature, uint8_t function)
-{
-	return (struct hidpp_msg){.device = DEVICE, .feature = feature,
-				  .function = (uint8_t)(function << 4 | HOST_SW), .is_long = true};
-}
-
-static struct hidpp_msg host_error(uint8_t feature, uint8_t function)
-{
-	return (struct hidpp_msg){.device = DEVICE, .feature = HIDPP_ERROR, .function = feature,
-				  .params = {(uint8_t)(function << 4 | HOST_SW), 0x02},
-				  .is_long = true};
-}
-
 static void drop_out(struct hidchan *c, const struct hidpp_msg *h)
 {
 	struct hidpp_msg unanswered;
@@ -361,7 +354,7 @@ static void test_a_late_answer_to_a_dropped_host_request_is_kept_from_the_host(v
 	struct hidpp_msg h = host_request(0x05, 1);
 
 	drop_out(&c, &h);
-	CHECK(!rx(&c, host_reply(0x05, 1)).for_host);
+	CHECK(!rx(&c, host_request(0x05, 1)).for_host);
 }
 
 static void test_a_late_error_for_a_dropped_host_request_is_kept_from_the_host(void)
@@ -370,7 +363,7 @@ static void test_a_late_error_for_a_dropped_host_request_is_kept_from_the_host(v
 	struct hidpp_msg h = host_request(0x05, 1);
 
 	drop_out(&c, &h);
-	CHECK(!rx(&c, host_error(0x05, 1)).for_host);
+	CHECK(!rx(&c, error_for(host_request(0x05, 1))).for_host);
 }
 
 static void test_only_the_dropped_requests_answer_is_kept_from_the_host(void)
@@ -379,12 +372,12 @@ static void test_only_the_dropped_requests_answer_is_kept_from_the_host(void)
 	struct hidpp_msg h = host_request(0x05, 1);
 
 	drop_out(&c, &h);
-	CHECK(rx(&c, host_reply(0x06, 1)).for_host);
+	CHECK(rx(&c, host_request(0x06, 1)).for_host);
 	CHECK(rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = 0x05, .function = 0x00,
 					    .is_long = true})
 		      .for_host);
-	CHECK(!rx(&c, host_reply(0x05, 1)).for_host);
-	CHECK(rx(&c, host_reply(0x05, 1)).for_host);
+	CHECK(!rx(&c, host_request(0x05, 1)).for_host);
+	CHECK(rx(&c, host_request(0x05, 1)).for_host);
 }
 
 static void test_an_answer_to_the_same_request_sent_again_reaches_the_host(void)
@@ -395,7 +388,7 @@ static void test_an_answer_to_the_same_request_sent_again_reaches_the_host(void)
 	drop_out(&c, &h);
 	CHECK_EQ(from_host(&c, &h, 10), HIDCHAN_ACCEPTED);
 	next(&c, 10);
-	CHECK(rx(&c, host_reply(0x05, 1)).for_host);
+	CHECK(rx(&c, host_request(0x05, 1)).for_host);
 }
 
 static void test_a_drop_before_the_request_went_out_keeps_nothing_from_the_host(void)
@@ -408,7 +401,24 @@ static void test_a_drop_before_the_request_went_out_keeps_nothing_from_the_host(
 	next(&c, 0);
 	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
 	CHECK(hidchan_drop(&c, &unanswered));
-	CHECK(rx(&c, host_reply(0x05, 1)).for_host);
+	CHECK(rx(&c, host_request(0x05, 1)).for_host);
+}
+
+static void test_a_late_answer_does_not_free_the_channel_for_another_request_out(void)
+{
+	struct hidchan c;
+	struct hidpp_msg a = host_request(0x05, 1);
+	struct hidpp_msg b = host_request(0x06, 1);
+	struct hidpp_msg m;
+
+	drop_out(&c, &a);
+	CHECK_EQ(from_host(&c, &b, 10), HIDCHAN_ACCEPTED);
+	next(&c, 10);
+	CHECK(!rx(&c, host_request(0x05, 1)).for_host);
+	CHECK_EQ(from_host(&c, &a, 20), HIDCHAN_REFUSED);
+	CHECK(!hidchan_next(&c, DEVICE, 20, &m));
+	CHECK(rx(&c, host_request(0x06, 1)).for_host);
+	CHECK_EQ(from_host(&c, &a, 30), HIDCHAN_ACCEPTED);
 }
 
 static void test_replies_to_the_dongles_own_requests_stay_in_it(void)
@@ -421,10 +431,8 @@ static void test_replies_to_the_dongles_own_requests_stay_in_it(void)
 					     .function = HIDPP_SOFTWARE_ID, .params = {0x08},
 					     .is_long = true})
 		       .for_host);
-	CHECK(!rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = HIDPP_ERROR,
-					     .function = 0x05,
-					     .params = {0x10 | HIDPP_SOFTWARE_ID, 0x02},
-					     .is_long = true})
+	CHECK(!rx(&c, error_for((struct hidpp_msg){.feature = 0x05,
+						       .function = 0x10 | HIDPP_SOFTWARE_ID}))
 		       .for_host);
 }
 
@@ -452,6 +460,7 @@ int main(void)
 	RUN(test_only_the_dropped_requests_answer_is_kept_from_the_host);
 	RUN(test_an_answer_to_the_same_request_sent_again_reaches_the_host);
 	RUN(test_a_drop_before_the_request_went_out_keeps_nothing_from_the_host);
+	RUN(test_a_late_answer_does_not_free_the_channel_for_another_request_out);
 	RUN(test_replies_to_the_dongles_own_requests_stay_in_it);
 	return TEST_EXIT();
 }

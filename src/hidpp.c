@@ -452,7 +452,7 @@ static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct 
 
 static void follow_wheel_set(struct hidpp *x, const struct hidpp_msg *m)
 {
-	uint8_t software = m->function & 0x0f;
+	uint8_t software = hidpp_software_id(m);
 	enum hidpp_wheel_mode mode;
 	bool changed;
 

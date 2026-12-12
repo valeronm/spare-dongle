@@ -12,6 +12,11 @@ void hidchan_set_retry(struct hidchan *c, uint32_t retry_ms)
 	c->retry_ms = retry_ms;
 }
 
+static struct hidpp_request request_of(const struct hidpp_msg *m)
+{
+	return (struct hidpp_request){m->feature, m->function};
+}
+
 static bool same_request(struct hidpp_request a, struct hidpp_request b)
 {
 	return a.feature == b.feature && a.function == b.function;
@@ -35,8 +40,7 @@ enum hidchan_host_result hidchan_from_host(struct hidchan *c, const struct hidpp
 	if (c->host_state != HIDCHAN_HOST_NONE) {
 		return HIDCHAN_REFUSED;
 	}
-	if (c->has_abandoned &&
-	    same_request((struct hidpp_request){m->feature, m->function}, c->abandoned)) {
+	if (c->has_abandoned && same_request(request_of(m), c->abandoned)) {
 		c->has_abandoned = false;
 	}
 	c->host = *m;
@@ -90,16 +94,16 @@ void hidchan_untaken(struct hidchan *c)
 void hidchan_rx(struct hidchan *c, struct device_battery *b, const struct hidpp_msg *m,
 		struct hidchan_rx *out)
 {
-	uint8_t software = hidpp_software_id(m);
-	bool late = c->has_abandoned && same_request(hidpp_answers(m), c->abandoned);
+	struct hidpp_request answers = hidpp_answers(m);
+	bool late = c->has_abandoned && same_request(answers, c->abandoned);
 
 	*out = (struct hidchan_rx){.host = *m};
-	out->for_host = hidpp_shown(&c->run, &out->host) && software != HIDPP_SOFTWARE_ID && !late;
+	out->for_host =
+		hidpp_shown(&c->run, &out->host) && hidpp_software_id(m) != HIDPP_SOFTWARE_ID && !late;
 	if (late) {
 		c->has_abandoned = false;
 	}
-	if (c->host_state == HIDCHAN_HOST_OUT && software != 0 &&
-	    software == hidpp_software_id(&c->host)) {
+	if (c->host_state == HIDCHAN_HOST_OUT && same_request(answers, request_of(&c->host))) {
 		c->host_state = HIDCHAN_HOST_NONE;
 	}
 	out->diverted = hidpp_rx(&c->run, b, m, &out->usage);
@@ -114,7 +118,7 @@ bool hidchan_drop(struct hidchan *c, struct hidpp_msg *unanswered)
 	}
 	if (c->host_state == HIDCHAN_HOST_OUT) {
 		c->has_abandoned = true;
-		c->abandoned = (struct hidpp_request){c->host.feature, c->host.function};
+		c->abandoned = request_of(&c->host);
 	}
 	c->host_state = HIDCHAN_HOST_NONE;
 	c->handed = HIDCHAN_NONE;
