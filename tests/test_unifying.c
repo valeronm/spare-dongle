@@ -508,7 +508,7 @@ static void test_the_window_runs_30_s_from_opening(void)
 	CHECK(!unifying_pairing_window_open(&p, 5000 + 30000));
 }
 
-static void test_pairing_stays_active_while_an_attempt_outlasts_the_window(void)
+static void test_the_window_stays_open_while_an_attempt_outlasts_it(void)
 {
 	struct unifying_pairing p = open_pairing_with_device();
 	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
@@ -4288,7 +4288,7 @@ int main(void)
 	RUN(test_the_window_reads_pairing_while_a_keyboard_pairs);
 	RUN(test_request_1_before_pairing_opens_is_ignored);
 	RUN(test_the_window_runs_30_s_from_opening);
-	RUN(test_pairing_stays_active_while_an_attempt_outlasts_the_window);
+	RUN(test_the_window_stays_open_while_an_attempt_outlasts_it);
 	RUN(test_a_closed_window_ends_the_attempt_it_held);
 	RUN(test_pairing_closes_the_window);
 	RUN(test_a_paired_dongle_holds_its_channel_with_pairing_closed_or_open);

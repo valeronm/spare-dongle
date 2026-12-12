@@ -139,6 +139,10 @@ bool unifying_pairing_open(struct unifying_pairing *p, uint64_t now_ms);
 
 /* Closes the window and drops an attempt it held. */
 void unifying_pairing_close(struct unifying_pairing *p);
+/* Drops the attempt, closing the window it held; returns whether it closed one. */
+bool unifying_pairing_end_attempt(struct unifying_pairing *p);
+/* Returns true once when a window that was open has passed its length, and closes it. */
+bool unifying_pairing_ran_out(struct unifying_pairing *p, uint64_t now_ms);
 /* The window is open, or an attempt holds it past its time. */
 bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms);
 /* DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */

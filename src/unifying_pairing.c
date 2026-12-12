@@ -11,6 +11,7 @@
 #define REPORT_ENCRYPTED_KEYBOARD 0x13
 #define REPORT_LEDS 0x0e
 #define FINAL_LEN 10
+#define WINDOW_HOLDER 0
 #define FIRST_OCTET 0x07
 
 const uint8_t unifying_pairing_address[UNIFYING_ADDRESS_LEN] = {0xbb, 0x0a, 0xdc, 0xa5, 0x75};
@@ -128,6 +129,17 @@ void unifying_pairing_close(struct unifying_pairing *p)
 {
 	p->attempt = (struct unifying_attempt){0};
 	pairwin_close(&p->window);
+}
+
+bool unifying_pairing_end_attempt(struct unifying_pairing *p)
+{
+	p->attempt = (struct unifying_attempt){0};
+	return pairwin_end_attempt(&p->window, WINDOW_HOLDER);
+}
+
+bool unifying_pairing_ran_out(struct unifying_pairing *p, uint64_t now_ms)
+{
+	return pairwin_ran_out(&p->window, now_ms);
 }
 
 uint8_t unifying_listen_pipes(const struct unifying_pairing *p)
@@ -329,7 +341,7 @@ size_t unifying_pairing_rx(struct unifying_pairing *p, const struct unifying_rec
 		}
 		len = start(a, r, place, nonce, frame, now_ms, reply, event);
 		if (unifying_pairing_attempting(p)) {
-			pairwin_hold(&p->window, 0, now_ms);
+			pairwin_hold(&p->window, WINDOW_HOLDER, now_ms);
 		}
 		return len;
 	}
@@ -360,8 +372,7 @@ bool unifying_pairing_expired(struct unifying_pairing *p, uint64_t now_ms)
 {
 	if (unifying_pairing_attempting(p) &&
 	    now_ms - p->attempt.last_ms > UNIFYING_PAIRING_TIMEOUT_MS) {
-		p->attempt = (struct unifying_attempt){0};
-		pairwin_end_attempt(&p->window, 0);
+		unifying_pairing_end_attempt(p);
 		return true;
 	}
 	return false;

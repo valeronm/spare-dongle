@@ -386,7 +386,7 @@ void unifying_session_forget(struct unifying_session *s, uint8_t place,
 		unifying_session_init(s, &r);
 		s->pairing.window = window;
 		s->leds = leds;
-		out->window_closed = pairwin_end_attempt(&s->pairing.window, 0);
+		out->window_closed = unifying_pairing_end_attempt(&s->pairing);
 	}
 	out->set_channel = s->channel != channel;
 	out->channel = s->channel;
@@ -578,7 +578,7 @@ void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool led
 		out->expired_step = step;
 	}
 	out->window_closed =
-		out->attempt_expired || pairwin_ran_out(&s->pairing.window, now_ms);
+		out->attempt_expired || unifying_pairing_ran_out(&s->pairing, now_ms);
 	next = unifying_sweep_channel(&s->sweep, &s->pairing, s->channel, now_ms);
 	if (next != s->channel) {
 		out->set_channel = true;
