@@ -1,11 +1,6 @@
 #include "hidchan.h"
 #include "hidpp_transport.h"
 
-static uint8_t software_of(const struct hidpp_msg *m)
-{
-	return (m->feature == HIDPP_ERROR ? m->params[0] : m->function) & 0x0f;
-}
-
 void hidchan_init(struct hidchan *c, enum device_kind kind, uint32_t retry_ms)
 {
 	*c = (struct hidchan){.retry_ms = retry_ms};
@@ -15,6 +10,11 @@ void hidchan_init(struct hidchan *c, enum device_kind kind, uint32_t retry_ms)
 void hidchan_set_retry(struct hidchan *c, uint32_t retry_ms)
 {
 	c->retry_ms = retry_ms;
+}
+
+static bool same_request(struct hidpp_request a, struct hidpp_request b)
+{
+	return a.feature == b.feature && a.function == b.function;
 }
 
 /* The host times out on its own. */
@@ -34,6 +34,10 @@ enum hidchan_host_result hidchan_from_host(struct hidchan *c, const struct hidpp
 	expire_host(c, now_ms);
 	if (c->host_state != HIDCHAN_HOST_NONE) {
 		return HIDCHAN_REFUSED;
+	}
+	if (c->has_abandoned &&
+	    same_request((struct hidpp_request){m->feature, m->function}, c->abandoned)) {
+		c->has_abandoned = false;
 	}
 	c->host = *m;
 	c->host_state = HIDCHAN_HOST_WAITING;
@@ -86,12 +90,16 @@ void hidchan_untaken(struct hidchan *c)
 void hidchan_rx(struct hidchan *c, struct device_battery *b, const struct hidpp_msg *m,
 		struct hidchan_rx *out)
 {
-	uint8_t software = software_of(m);
+	uint8_t software = hidpp_software_id(m);
+	bool late = c->has_abandoned && same_request(hidpp_answers(m), c->abandoned);
 
 	*out = (struct hidchan_rx){.host = *m};
-	out->for_host = hidpp_shown(&c->run, &out->host);
+	out->for_host = hidpp_shown(&c->run, &out->host) && software != HIDPP_SOFTWARE_ID && !late;
+	if (late) {
+		c->has_abandoned = false;
+	}
 	if (c->host_state == HIDCHAN_HOST_OUT && software != 0 &&
-	    software == software_of(&c->host)) {
+	    software == hidpp_software_id(&c->host)) {
 		c->host_state = HIDCHAN_HOST_NONE;
 	}
 	out->diverted = hidpp_rx(&c->run, b, m, &out->usage);
@@ -103,6 +111,10 @@ bool hidchan_drop(struct hidchan *c, struct hidpp_msg *unanswered)
 
 	if (held) {
 		*unanswered = c->host;
+	}
+	if (c->host_state == HIDCHAN_HOST_OUT) {
+		c->has_abandoned = true;
+		c->abandoned = (struct hidpp_request){c->host.feature, c->host.function};
 	}
 	c->host_state = HIDCHAN_HOST_NONE;
 	c->handed = HIDCHAN_NONE;

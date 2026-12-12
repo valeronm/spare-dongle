@@ -57,6 +57,19 @@ void hidpp_msg_read(const uint8_t *bytes, size_t len, bool is_long, struct hidpp
 	memcpy(m->params, &bytes[HIDPP_HEADER_LEN], params_len(len));
 }
 
+struct hidpp_request hidpp_answers(const struct hidpp_msg *m)
+{
+	if (m->feature == HIDPP_ERROR) {
+		return (struct hidpp_request){m->function, m->params[0]};
+	}
+	return (struct hidpp_request){m->feature, m->function};
+}
+
+uint8_t hidpp_software_id(const struct hidpp_msg *m)
+{
+	return hidpp_answers(m).function & 0x0f;
+}
+
 void hidpp_msg_write(const struct hidpp_msg *m, uint8_t *bytes, size_t len)
 {
 	if (len < HIDPP_HEADER_LEN) {
@@ -360,8 +373,9 @@ static enum hidpp_wheel_mode wheel_mode_of(uint8_t mode)
 static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct hidpp_msg *m)
 {
 	bool error = m->feature == HIDPP_ERROR;
-	uint8_t feature = error ? m->function : m->feature;
-	uint8_t function = error ? m->params[0] : m->function;
+	struct hidpp_request answers = hidpp_answers(m);
+	uint8_t feature = answers.feature;
+	uint8_t function = answers.function;
 
 	bool find = feature == HIDPP_ROOT && function == HIDPP_GET_FEATURE;
 

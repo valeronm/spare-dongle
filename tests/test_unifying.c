@@ -3513,10 +3513,10 @@ static void test_a_keyboard_hidpp_frame_carries_its_message_for_the_host(void)
 
 	session_heard(&s);
 	tick_unqueued(&s, 20, &tick);
-	hidpp(f, 0x00, 0x01, 0x08, 0x00, 0x04);
+	hidpp(f, 0x05, 0x00, 0x08, 0x00, 0x04);
 	session_feed(&s, f, sizeof(f), 30, &out);
 	CHECK_EQ(out.for_host.number, 1);
-	CHECK_EQ(out.for_host.m.function & 0x0f, HIDPP_SOFTWARE_ID);
+	CHECK_EQ(out.for_host.m.feature, 0x05);
 	hear(&s, 40, &out);
 	CHECK_EQ(out.for_host.number, 0);
 }
@@ -3549,6 +3549,29 @@ static void test_a_held_host_request_is_answered_when_the_keyboard_goes_silent(v
 	CHECK(tick.went_silent);
 	CHECK_EQ(tick.unanswered[0].number, 1);
 	CHECK_EQ(tick.unanswered[0].m.function, 0x1b);
+}
+
+static void test_a_late_answer_to_a_request_dropped_at_silence_is_kept_from_the_host(void)
+{
+	struct unifying_session s;
+	struct tick_result tick;
+	struct unifying_frame_out out;
+	struct hidpp_msg reply;
+	uint8_t f[UNIFYING_FRAME_MAX];
+	uint32_t frames[UNIFYING_PLACES] = {3};
+
+	session_run_done(&s);
+	CHECK_EQ(unifying_session_from_host(&s, 1, &host_ping, 200, &reply), HIDCHAN_ACCEPTED);
+	tick_queue(&s, 210, frames, &tick);
+	CHECK(hidpp_sent(&tick));
+	two_packets(frames, 0);
+	unifying_session_taken(&s, 0, frames[0], 240);
+	tick_queue(&s, 100000, frames, &tick);
+	CHECK(tick.went_silent);
+	CHECK_EQ(tick.unanswered[0].number, 1);
+	hidpp(f, 0x00, 0x1b, 0x04, 0x05, 0x5a);
+	session_feed(&s, f, sizeof(f), 100010, &out);
+	CHECK_EQ(out.for_host.number, 0);
 }
 
 static void test_another_place_and_a_silent_keyboard_refuse_host_requests(void)
@@ -4173,7 +4196,7 @@ static void test_a_hidpp_reply_from_a_place_reaches_the_host_under_its_number(vo
 	hear_place(&s, 1, 1000, &out);
 	hear_place(&s, 0, 1001, &out);
 	tick_unqueued(&s, 1010, &tick);
-	hidpp(f, 0x00, 0x01, 0x08, 0x00, 0x04);
+	hidpp(f, 0x05, 0x00, 0x08, 0x00, 0x04);
 	send(&s, 1, f, sizeof(f), 1020, &out);
 	CHECK_EQ(out.for_host.number, 2);
 }
@@ -4426,6 +4449,7 @@ int main(void)
 	RUN(test_a_keyboard_hidpp_frame_carries_its_message_for_the_host);
 	RUN(test_a_held_host_request_is_answered_when_its_keyboard_is_forgotten);
 	RUN(test_a_held_host_request_is_answered_when_the_keyboard_goes_silent);
+	RUN(test_a_late_answer_to_a_request_dropped_at_silence_is_kept_from_the_host);
 	RUN(test_another_place_and_a_silent_keyboard_refuse_host_requests);
 	RUN(test_the_view_lists_stored_places_with_the_heard_ones_online);
 	RUN(test_the_view_shows_a_name_byte_outside_ascii_as_a_question_mark);

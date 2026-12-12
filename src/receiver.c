@@ -512,9 +512,7 @@ void receiver_sent(struct receiver *r, bool reached, struct receiver_out *out)
 bool receiver_from_device(const struct receiver *r, uint8_t number,
 			  const uint8_t data[RECEIVER_DATA_LEN], struct receiver_msg *out)
 {
-	uint8_t function = data[1] == HIDPP_ERROR ? data[3] : data[2];
-
-	if ((function & 0x0f) == HIDPP_SOFTWARE_ID || hidden(r, number)) {
+	if (hidden(r, number)) {
 		return false;
 	}
 	*out = (struct receiver_msg){.len = RECEIVER_LONG_LEN, .bytes = {HIDPP_LONG_REPORT_ID}};

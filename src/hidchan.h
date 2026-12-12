@@ -41,6 +41,10 @@ struct hidchan {
 	struct hidpp_msg host;
 	enum hidchan_host host_state;
 	uint64_t host_out_ms;
+	/* A request out when it was dropped, whose late answer the host was already told it would
+	 * not get. */
+	bool has_abandoned;
+	struct hidpp_request abandoned;
 	/* Given to the transport by hidchan_next and not yet taken or untaken. */
 	enum hidchan_client handed;
 	bool host_turn;
@@ -62,11 +66,12 @@ bool hidchan_next(struct hidchan *c, uint8_t device, uint64_t now_ms, struct hid
 void hidchan_taken(struct hidchan *c, uint64_t now_ms);
 /* The transport could not send the request hidchan_next last wrote, which is given again. */
 void hidchan_untaken(struct hidchan *c);
-/* Takes a message from the device, updating the battery it reports. */
+/* Takes a message from the device, updating the battery it reports. The host is not given a reply
+ * to the dongle's own request or the late answer to a dropped one. */
 void hidchan_rx(struct hidchan *c, struct device_battery *b, const struct hidpp_msg *m,
 		struct hidchan_rx *out);
-/* The device disconnected. Returns true, with the request in unanswered, when a host request was
- * waiting or out. */
+/* The device disconnected or went silent. Returns true, with the request in unanswered, when a
+ * host request was waiting or out; the answer to one out is kept from the host if it comes. */
 bool hidchan_drop(struct hidchan *c, struct hidpp_msg *unanswered);
 
 #endif

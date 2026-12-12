@@ -18,6 +18,12 @@
 #define HIDPP_BRIGHTNESS_UP 0x6f
 #define HIDPP_HELD_LEN 8
 
+/* A request's feature and its function byte, the software ID included. */
+struct hidpp_request {
+	uint8_t feature;
+	uint8_t function;
+};
+
 /* A HID++ 2.0 message without its report ID; a short one carries the first parameters only. */
 struct hidpp_msg {
 	uint8_t device;
@@ -108,6 +114,10 @@ struct hidpp {
 void hidpp_msg_read(const uint8_t *bytes, size_t len, bool is_long, struct hidpp_msg *m);
 /* Writes the message into the len bytes after its report ID, which the caller zeroed. */
 void hidpp_msg_write(const struct hidpp_msg *m, uint8_t *bytes, size_t len);
+/* The request a reply or an error reply answers; for an event, its own feature and function. */
+struct hidpp_request hidpp_answers(const struct hidpp_msg *m);
+/* The software ID of the request a message answers, or 0 for an event. */
+uint8_t hidpp_software_id(const struct hidpp_msg *m);
 
 /* Clears the run for a newly paired device: a keyboard has its controls diverted, a mouse its
  * wheel set to the resolution the host wants. */

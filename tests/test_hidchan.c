@@ -38,12 +38,13 @@ static enum hidchan_host_result from_host(struct hidchan *c, const struct hidpp_
 	return hidchan_from_host(c, h, now, &reply);
 }
 
-static void rx(struct hidchan *c, struct hidpp_msg m)
+static struct hidchan_rx rx(struct hidchan *c, struct hidpp_msg m)
 {
 	struct device_battery b = DEVICE_BATTERY_UNKNOWN;
 	struct hidchan_rx out;
 
 	hidchan_rx(c, &b, &m, &out);
+	return out;
 }
 
 static void keyboard(struct hidchan *c)
@@ -331,6 +332,102 @@ static void test_a_device_notice_is_given_for_the_host(void)
 	CHECK_EQ(out.host.params[0], 0x64);
 }
 
+static struct hidpp_msg host_reply(uint8_t feature, uint8_t function)
+{
+	return (struct hidpp_msg){.device = DEVICE, .feature = feature,
+				  .function = (uint8_t)(function << 4 | HOST_SW), .is_long = true};
+}
+
+static struct hidpp_msg host_error(uint8_t feature, uint8_t function)
+{
+	return (struct hidpp_msg){.device = DEVICE, .feature = HIDPP_ERROR, .function = feature,
+				  .params = {(uint8_t)(function << 4 | HOST_SW), 0x02},
+				  .is_long = true};
+}
+
+static void drop_out(struct hidchan *c, const struct hidpp_msg *h)
+{
+	struct hidpp_msg unanswered;
+
+	hidchan_init(c, DEVICE_KIND_KEYBOARD, RETRY);
+	CHECK_EQ(from_host(c, h, 0), HIDCHAN_ACCEPTED);
+	next(c, 0);
+	CHECK(hidchan_drop(c, &unanswered));
+}
+
+static void test_a_late_answer_to_a_dropped_host_request_is_kept_from_the_host(void)
+{
+	struct hidchan c;
+	struct hidpp_msg h = host_request(0x05, 1);
+
+	drop_out(&c, &h);
+	CHECK(!rx(&c, host_reply(0x05, 1)).for_host);
+}
+
+static void test_a_late_error_for_a_dropped_host_request_is_kept_from_the_host(void)
+{
+	struct hidchan c;
+	struct hidpp_msg h = host_request(0x05, 1);
+
+	drop_out(&c, &h);
+	CHECK(!rx(&c, host_error(0x05, 1)).for_host);
+}
+
+static void test_only_the_dropped_requests_answer_is_kept_from_the_host(void)
+{
+	struct hidchan c;
+	struct hidpp_msg h = host_request(0x05, 1);
+
+	drop_out(&c, &h);
+	CHECK(rx(&c, host_reply(0x06, 1)).for_host);
+	CHECK(rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = 0x05, .function = 0x00,
+					    .is_long = true})
+		      .for_host);
+	CHECK(!rx(&c, host_reply(0x05, 1)).for_host);
+	CHECK(rx(&c, host_reply(0x05, 1)).for_host);
+}
+
+static void test_an_answer_to_the_same_request_sent_again_reaches_the_host(void)
+{
+	struct hidchan c;
+	struct hidpp_msg h = host_request(0x05, 1);
+
+	drop_out(&c, &h);
+	CHECK_EQ(from_host(&c, &h, 10), HIDCHAN_ACCEPTED);
+	next(&c, 10);
+	CHECK(rx(&c, host_reply(0x05, 1)).for_host);
+}
+
+static void test_a_drop_before_the_request_went_out_keeps_nothing_from_the_host(void)
+{
+	struct hidchan c;
+	struct hidpp_msg h = host_request(0x05, 1);
+	struct hidpp_msg unanswered;
+
+	keyboard(&c);
+	next(&c, 0);
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
+	CHECK(hidchan_drop(&c, &unanswered));
+	CHECK(rx(&c, host_reply(0x05, 1)).for_host);
+}
+
+static void test_replies_to_the_dongles_own_requests_stay_in_it(void)
+{
+	struct hidchan c;
+
+	keyboard(&c);
+	next(&c, 0);
+	CHECK(!rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = 0x00,
+					     .function = HIDPP_SOFTWARE_ID, .params = {0x08},
+					     .is_long = true})
+		       .for_host);
+	CHECK(!rx(&c, (struct hidpp_msg){.device = DEVICE, .feature = HIDPP_ERROR,
+					     .function = 0x05,
+					     .params = {0x10 | HIDPP_SOFTWARE_ID, 0x02},
+					     .is_long = true})
+		       .for_host);
+}
+
 int main(void)
 {
 	RUN(test_a_host_request_goes_out_when_the_run_has_nothing);
@@ -350,5 +447,11 @@ int main(void)
 	RUN(test_a_changed_retry_time_applies_to_the_request_out);
 	RUN(test_an_undivert_of_a_diverted_key_is_answered_in_the_devices_place);
 	RUN(test_a_device_notice_is_given_for_the_host);
+	RUN(test_a_late_answer_to_a_dropped_host_request_is_kept_from_the_host);
+	RUN(test_a_late_error_for_a_dropped_host_request_is_kept_from_the_host);
+	RUN(test_only_the_dropped_requests_answer_is_kept_from_the_host);
+	RUN(test_an_answer_to_the_same_request_sent_again_reaches_the_host);
+	RUN(test_a_drop_before_the_request_went_out_keeps_nothing_from_the_host);
+	RUN(test_replies_to_the_dongles_own_requests_stay_in_it);
 	return TEST_EXIT();
 }

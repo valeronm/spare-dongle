@@ -145,7 +145,7 @@ void receiver_paired(struct receiver *r, uint8_t number, struct receiver_out *ou
 struct receiver_msg receiver_unanswered(uint8_t number, uint8_t feature, uint8_t function);
 /* Copies up to len bytes of name, ending at a zero, into a zeroed out. */
 void receiver_copy_name(char out[RECEIVER_NAME_MAX + 1], const char *name, size_t len);
-/* False for a reply to the dongle's own request, and for a device found but not yet paired. */
+/* False for a device found but not yet paired. */
 bool receiver_from_device(const struct receiver *r, uint8_t number,
 			  const uint8_t data[RECEIVER_DATA_LEN], struct receiver_msg *out);
 /* Writes a notice for each number that changed since the host was last told. */

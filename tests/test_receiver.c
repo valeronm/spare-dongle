@@ -160,19 +160,6 @@ static void test_a_device_reply_takes_its_number(void)
 	CHECK_LONG(&m, 0x11, 0x02, 0x00, 0x1b, 4, 5, 0x5a);
 }
 
-static void test_replies_to_the_dongle_stay_in_it(void)
-{
-	const uint8_t reply[RECEIVER_DATA_LEN] = {0xff, 0x05, 0x11, 50};
-	const uint8_t error[RECEIVER_DATA_LEN] = {0xff, 0xff, 0x05, 0x11, 2};
-	const uint8_t event[RECEIVER_DATA_LEN] = {0xff, 0x05, 0x00, 50};
-	struct receiver r = {0};
-	struct receiver_msg m;
-
-	CHECK(!receiver_from_device(&r, 2, reply, &m));
-	CHECK(!receiver_from_device(&r, 2, error, &m));
-	CHECK(receiver_from_device(&r, 2, event, &m));
-}
-
 static void test_sync_tells_only_changes_once_notices_are_on(void)
 {
 	struct receiver r = {0};
@@ -1045,7 +1032,6 @@ int main(void)
 	RUN(test_a_short_request_is_forwarded_as_a_long_one);
 	RUN(test_an_offline_device_is_unreachable);
 	RUN(test_a_device_reply_takes_its_number);
-	RUN(test_replies_to_the_dongle_stay_in_it);
 	RUN(test_sync_tells_only_changes_once_notices_are_on);
 	RUN(test_a_name_part_other_than_the_first_is_invalid);
 	RUN(test_the_firmware_registers_give_the_version);
