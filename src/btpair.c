@@ -19,15 +19,8 @@ void btpair_init(struct btpair *p)
 void btpair_open_to_pick(struct btpair *p, uint64_t now_ms)
 {
 	pairwin_open(&p->window, DIAG_PICK_WINDOW_MS, now_ms);
-	p->picked = (struct diag_heard){0};
+	p->has_pick = false;
 	btseen_clear(&p->seen);
-}
-
-static bool has_pick(const struct btpair *p)
-{
-	static const uint8_t none[BTPOLICY_ADDR_LEN];
-
-	return memcmp(p->picked.addr, none, BTPOLICY_ADDR_LEN) != 0;
 }
 
 static enum btpair_state btpair_state(const struct btpair *p, uint64_t now_ms)
@@ -38,7 +31,7 @@ static enum btpair_state btpair_state(const struct btpair *p, uint64_t now_ms)
 	if (pairwin_holder(&p->window) != DEVICE_NO_SLOT) {
 		return BTPAIR_PASSKEY;
 	}
-	return has_pick(p) ? BTPAIR_PICKED : BTPAIR_PICKING;
+	return p->has_pick ? BTPAIR_PICKED : BTPAIR_PICKING;
 }
 
 bool btpair_is_open(const struct btpair *p, uint64_t now_ms)
@@ -59,7 +52,7 @@ struct btpolicy_choice btpair_wants(struct btpair *p, const struct btpolicy *pol
 		btseen_heard(&p->seen, a, now_ms);
 		return BTPOLICY_CHOICE_IGNORE;
 	}
-	if (memcmp(p->picked.addr, a->addr, BTPOLICY_ADDR_LEN) != 0) {
+	if (!p->has_pick || memcmp(p->picked.addr, a->addr, BTPOLICY_ADDR_LEN) != 0) {
 		return BTPOLICY_CHOICE_IGNORE;
 	}
 	return choice;
@@ -78,6 +71,7 @@ bool btpair_pick(struct btpair *p, const uint8_t addr[BTPOLICY_ADDR_LEN], uint64
 		return false;
 	}
 	p->picked = *heard;
+	p->has_pick = true;
 	return true;
 }
 

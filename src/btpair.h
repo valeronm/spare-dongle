@@ -13,8 +13,8 @@ struct btpair {
 	/* A device holding it open waits for its passkey. */
 	struct pairwin window;
 	struct btseen seen;
-	/* Holds the picked device from the pick until the window opens again; all zero before a
-	 * pick. */
+	bool has_pick;
+	/* Holds the picked device from the pick until the window opens again. */
 	struct diag_heard picked;
 	struct {
 		uint32_t value;

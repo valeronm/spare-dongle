@@ -120,6 +120,30 @@ static void a_pick_names_the_device_and_wants_only_it(void)
 	CHECK_EQ(btpair_heard(&pair, 100, heard), 0);
 }
 
+static void a_device_with_an_all_zero_address_can_be_picked(void)
+{
+	struct btpolicy_advert mouse = new_mouse(0);
+
+	memset(mouse.addr, 0, sizeof(mouse.addr));
+	start();
+	pick(&mouse, 0);
+	CHECK_EQ(status(0).pairing_window, DIAG_WINDOW_PICKED);
+	CHECK(named(status(0).pairing_name, "MX Master 3S"));
+	CHECK_EQ(wants(&mouse, 0), BTPOLICY_CONNECT);
+}
+
+static void a_pick_from_an_earlier_window_is_not_wanted(void)
+{
+	struct btpolicy_advert keyboard = new_keyboard(1);
+
+	start();
+	pick(&keyboard, 0);
+	btpair_close(&pair);
+	btpair_open_to_pick(&pair, 0);
+	CHECK(btpair_passkey_awaited(&pair, 1, 123456, false, "MX Master 3S", 0));
+	CHECK_EQ(wants(&keyboard, 0), BTPOLICY_IGNORE);
+}
+
 static void only_a_device_heard_while_picking_can_be_picked(void)
 {
 	struct btpolicy_advert keyboard = new_keyboard(1);
@@ -295,6 +319,8 @@ int main(void)
 	RUN(a_window_opened_to_pick_lists_the_new_devices_it_hears);
 	RUN(a_stored_or_unconnectable_device_is_not_listed);
 	RUN(a_pick_names_the_device_and_wants_only_it);
+	RUN(a_device_with_an_all_zero_address_can_be_picked);
+	RUN(a_pick_from_an_earlier_window_is_not_wanted);
 	RUN(only_a_device_heard_while_picking_can_be_picked);
 	RUN(a_window_that_runs_out_reads_closed_and_forgets_the_pick);
 	RUN(a_clicked_passkey_holds_the_window_and_counts_the_clicks);
