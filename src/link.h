@@ -123,12 +123,10 @@ void link_replies_dropped(struct link *l, uint64_t now_ms);
 void link_set_host_leds(struct link *l, uint8_t leds);
 void link_set_host_suspended(struct link *l, bool suspended);
 void link_open_pairing(struct link *l, uint64_t now_ms);
-/* A pair request starts a pairing only while this is true. */
+/* True past the window's time while a keyboard holds it open. */
 bool link_pairing_open(const struct link *l, uint64_t now_ms);
 /* DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
 enum diag_window link_window(const struct link *l, uint64_t now_ms);
-/* Pairing is open or an attempt is in progress. */
-bool link_pairing(const struct link *l, uint64_t now_ms);
 bool link_connected(const struct link *l);
 
 /* Makes channel, one of the keyboard's non-pairing channels, the home of a paired link with

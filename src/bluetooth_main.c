@@ -852,7 +852,7 @@ static void run_hidpp(uint8_t slot, uint64_t now)
 static void close_pairing(uint64_t now_ms)
 {
 	if (btpair_is_open(&pair, now_ms)) {
-		pairwin_close(&pair.window);
+		btpair_close(&pair);
 		core_log_pairing_closed();
 	}
 }
@@ -944,7 +944,7 @@ FUNC_NORETURN void bluetooth_run(int store_err)
 		}
 		/* core_poll and on_request can open or pick pairing with their own time. */
 		now = (uint64_t)k_uptime_get();
-		if (pairwin_ran_out(&pair.window, now)) {
+		if (btpair_ran_out(&pair, now)) {
 			core_log_pairing_closed();
 			host_pairing_ended();
 		}

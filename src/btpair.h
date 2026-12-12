@@ -42,6 +42,9 @@ bool btpair_passkey_awaited(struct btpair *p, uint8_t slot, uint32_t passkey, bo
 			    const char *name, uint64_t now_ms);
 /* Counts a click of the device that waits for a clicked passkey, and returns whether it did. */
 bool btpair_keypress(struct btpair *p, uint8_t slot, enum btpolicy_keypress keypress);
+void btpair_close(struct btpair *p);
+/* Returns true once when a window that was open has passed its length, and closes it. */
+bool btpair_ran_out(struct btpair *p, uint64_t now_ms);
 /* Closes the window and tells the policy. */
 void btpair_paired(struct btpair *p, struct btpolicy *policy, uint8_t slot);
 /* Closes the window when the picked device refused or a device held it for its passkey; returns

@@ -353,11 +353,6 @@ bool link_pairing_open(const struct link *l, uint64_t now_ms)
 	return pairwin_is_open(&l->window, now_ms);
 }
 
-bool link_pairing(const struct link *l, uint64_t now_ms)
-{
-	return link_window(l, now_ms) != DIAG_WINDOW_CLOSED;
-}
-
 bool link_channels_allowed(const uint8_t channels[LINK_OWN_CHANNELS])
 {
 	for (int i = 0; i < LINK_OWN_CHANNELS; i++) {

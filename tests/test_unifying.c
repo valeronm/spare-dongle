@@ -513,13 +513,13 @@ static void test_pairing_stays_active_while_an_attempt_outlasts_the_window(void)
 	struct unifying_pairing p = open_pairing_with_device();
 	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
 
-	CHECK(unifying_pairing_active(&p, 0));
+	CHECK(unifying_pairing_window_open(&p, 0));
 	request_1(f, 0xe1, 0x05);
 	feed(&p, f, sizeof(f), 29990, reply);
 	CHECK_EQ(unifying_pairing_window(&p, 30000), DIAG_WINDOW_PAIRING);
-	CHECK(unifying_pairing_active(&p, 30000));
+	CHECK(unifying_pairing_window_open(&p, 30000));
 	CHECK(unifying_pairing_expired(&p, 29990 + UNIFYING_PAIRING_TIMEOUT_MS + 1));
-	CHECK(!unifying_pairing_active(&p, 29990 + UNIFYING_PAIRING_TIMEOUT_MS + 1));
+	CHECK(!unifying_pairing_window_open(&p, 29990 + UNIFYING_PAIRING_TIMEOUT_MS + 1));
 }
 
 static void test_a_closed_window_ends_the_attempt_it_held(void)
@@ -530,7 +530,7 @@ static void test_a_closed_window_ends_the_attempt_it_held(void)
 	request_1(f, 0xe1, 0x05);
 	feed(&p, f, sizeof(f), 0, reply);
 	unifying_pairing_close(&p);
-	CHECK(!unifying_pairing_active(&p, 10));
+	CHECK(!unifying_pairing_window_open(&p, 10));
 	CHECK_EQ(unifying_pairing_window(&p, 10), DIAG_WINDOW_CLOSED);
 	request_2(f, 0xe1);
 	CHECK_EQ(feed(&p, f, sizeof(f), 20, reply), 0);

@@ -142,11 +142,11 @@ static void a_window_that_runs_out_reads_closed_and_forgets_the_pick(void)
 
 	start();
 	pick(&keyboard, 0);
-	CHECK(!pairwin_ran_out(&pair.window, DIAG_PICK_WINDOW_MS - 1));
+	CHECK(!btpair_ran_out(&pair, DIAG_PICK_WINDOW_MS - 1));
 	CHECK_EQ(status(DIAG_PICK_WINDOW_MS).pairing_window, DIAG_WINDOW_CLOSED);
 	CHECK_EQ(wants(&keyboard, DIAG_PICK_WINDOW_MS), BTPOLICY_IGNORE);
-	CHECK(pairwin_ran_out(&pair.window, DIAG_PICK_WINDOW_MS));
-	CHECK(!pairwin_ran_out(&pair.window, DIAG_PICK_WINDOW_MS));
+	CHECK(btpair_ran_out(&pair, DIAG_PICK_WINDOW_MS));
+	CHECK(!btpair_ran_out(&pair, DIAG_PICK_WINDOW_MS));
 	btpair_open_to_pick(&pair, DIAG_PICK_WINDOW_MS);
 	CHECK_EQ(status(DIAG_PICK_WINDOW_MS).pairing_window, DIAG_WINDOW_PICKING);
 	CHECK_EQ(btpair_heard(&pair, DIAG_PICK_WINDOW_MS, heard), 0);

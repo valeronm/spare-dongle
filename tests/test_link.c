@@ -83,7 +83,7 @@ static void init_open(const uint8_t *own)
 static enum indicator_mode led(void)
 {
 	return blink_mode((struct blink_state){
-		.pairing_open = link_pairing(&l, last_ms),
+		.pairing_open = link_pairing_open(&l, last_ms),
 		.connected = link_connected(&l),
 		.stored = l.own_known,
 	});

@@ -330,7 +330,7 @@ static enum chanmove_result move_on_request(uint8_t channel, uint8_t *from, uint
 
 static bool pairing(uint64_t now_ms)
 {
-	return unifying_pairing_active(&session.pairing, now_ms);
+	return unifying_pairing_window_open(&session.pairing, now_ms);
 }
 
 _Static_assert(UNIFYING_PLACES <= DEVICE_SLOTS, "a slot per place");
@@ -491,7 +491,7 @@ static bool receiver_act(enum receiver_action action, uint64_t now_ms)
 	case RECEIVER_ACT_DISCOVER:
 		return open_pairing(now_ms);
 	case RECEIVER_ACT_STOP_DISCOVERY:
-		if (unifying_pairing_active(&session.pairing, now_ms)) {
+		if (unifying_pairing_window_open(&session.pairing, now_ms)) {
 			unifying_pairing_close(&session.pairing);
 			core_log_pairing_closed();
 		}

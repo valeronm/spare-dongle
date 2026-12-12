@@ -139,12 +139,11 @@ bool unifying_pairing_open(struct unifying_pairing *p, uint64_t now_ms);
 
 /* Closes the window and drops an attempt it held. */
 void unifying_pairing_close(struct unifying_pairing *p);
+/* The window is open, or an attempt holds it past its time. */
 bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms);
 /* DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
 enum diag_window unifying_pairing_window(const struct unifying_pairing *p, uint64_t now_ms);
 
-/* The window is open or an attempt is in progress, which may outlast the window. */
-bool unifying_pairing_active(const struct unifying_pairing *p, uint64_t now_ms);
 bool unifying_pairing_attempting(const struct unifying_pairing *p);
 
 bool unifying_has_device(const struct unifying_pairing *p);

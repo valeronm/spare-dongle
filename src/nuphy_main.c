@@ -37,7 +37,7 @@ static int home(void)
 
 static bool pairing(uint64_t now_ms)
 {
-	return link_pairing(&link, now_ms);
+	return link_pairing_open(&link, now_ms);
 }
 
 static int movable(uint64_t now_ms)

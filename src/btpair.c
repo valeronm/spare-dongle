@@ -120,16 +120,26 @@ bool btpair_keypress(struct btpair *p, uint8_t slot, enum btpolicy_keypress keyp
 	return true;
 }
 
-void btpair_paired(struct btpair *p, struct btpolicy *policy, uint8_t slot)
+void btpair_close(struct btpair *p)
 {
 	pairwin_close(&p->window);
+}
+
+bool btpair_ran_out(struct btpair *p, uint64_t now_ms)
+{
+	return pairwin_ran_out(&p->window, now_ms);
+}
+
+void btpair_paired(struct btpair *p, struct btpolicy *policy, uint8_t slot)
+{
+	btpair_close(p);
 	btpolicy_paired(policy, slot);
 }
 
 bool btpair_attempt_failed(struct btpair *p, uint8_t slot, bool refused, uint64_t now_ms)
 {
 	if (refused && pairwin_is_open(&p->window, now_ms)) {
-		pairwin_close(&p->window);
+		btpair_close(p);
 		return true;
 	}
 	return pairwin_end_attempt(&p->window, slot);
