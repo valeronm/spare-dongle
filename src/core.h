@@ -98,7 +98,7 @@ void core_release_device(uint8_t slot);
 /* Returns true once after each host LED change; *leds always receives the current LEDs. */
 bool core_take_leds(uint8_t *leds);
 void core_watchdog_feed(void);
-/* A ready slot counts as a connected device. */
+/* A ready slot counts as a connected device, and a stored one as a paired device. */
 void core_show_state(void);
 /* A radio that failed to start shows on the LED from then on. */
 void core_mark_radio_failed(void);

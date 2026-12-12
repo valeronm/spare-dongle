@@ -85,6 +85,7 @@ static enum indicator_mode led(void)
 	return blink_mode((struct blink_state){
 		.pairing_open = link_pairing(&l, last_ms),
 		.connected = link_connected(&l),
+		.stored = l.own_known,
 	});
 }
 
@@ -190,7 +191,7 @@ static void test_pairing_offers_surveyed_channels_and_moves_home_once_confirmed(
 	message(NUPHY_MSG_KEEPALIVE, 1, 2120);
 	CHECK(out.set_channel);
 	CHECK_EQ(out.channel, 30);
-	CHECK_EQ(led(), IND_CONNECTED);
+	CHECK_EQ(led(), IND_PAIRED);
 }
 
 static const uint8_t name_chunks[][NUPHY_NAME_CHUNK] = {
@@ -530,7 +531,7 @@ static void test_silence_for_1_s_loses_the_link(void)
 	tick(1010);
 	CHECK(out.lost);
 	CHECK_EQ(out.channel, 26);
-	CHECK_EQ(led(), IND_IDLE);
+	CHECK_EQ(led(), IND_PAIRED);
 }
 
 static void test_the_link_is_connected_from_its_first_packet_until_it_is_lost(void)
@@ -588,7 +589,7 @@ static void test_a_confirmed_pairing_does_not_report_the_link_up(void)
 	message(NUPHY_MSG_KEEPALIVE, 1, 40);
 	CHECK(!out.up);
 	CHECK(!out.moved);
-	CHECK_EQ(led(), IND_CONNECTED);
+	CHECK_EQ(led(), IND_PAIRED);
 }
 
 static void hear_keyboard_on_the_pairing_channel(const uint8_t *own)
@@ -1113,7 +1114,7 @@ static void test_a_confirmed_pairing_is_not_reported_as_running_out(void)
 static void test_the_led_shows_pairing_while_it_is_open(void)
 {
 	init(home);
-	CHECK_EQ(led(), IND_IDLE);
+	CHECK_EQ(led(), IND_PAIRED);
 	open_pairing(0);
 	CHECK_EQ(led(), IND_PAIRING);
 	message(NUPHY_MSG_KEEPALIVE, 1, 10);

@@ -23,11 +23,11 @@ static uint32_t flashes(enum indicator_mode mode, uint32_t from_ms, uint32_t ms)
 	return n;
 }
 
-static void test_nothing_connected_is_a_short_flash_every_second(void)
+static void test_nothing_paired_is_a_short_flash_every_second(void)
 {
 	for (uint32_t second = 0; second < 5; second++) {
-		CHECK_EQ(flashes(IND_IDLE, second * 1000, 1000), 1);
-		CHECK_EQ(lit_ms(IND_IDLE, second * 1000, 1000), BLINK_STEP_MS);
+		CHECK_EQ(flashes(IND_UNPAIRED, second * 1000, 1000), 1);
+		CHECK_EQ(lit_ms(IND_UNPAIRED, second * 1000, 1000), BLINK_STEP_MS);
 	}
 }
 
@@ -39,9 +39,9 @@ static void test_pairing_open_is_a_fast_blink(void)
 	}
 }
 
-static void test_connected_is_solid(void)
+static void test_paired_is_off(void)
 {
-	CHECK_EQ(lit_ms(IND_CONNECTED, 0, 5000), 5000);
+	CHECK_EQ(lit_ms(IND_PAIRED, 0, 5000), 0);
 }
 
 static void test_a_suspended_pc_is_off(void)
@@ -58,8 +58,9 @@ static void test_a_failed_radio_is_three_flashes_every_two_seconds(void)
 
 static void test_the_mode_follows_the_dongles_state(void)
 {
-	CHECK_EQ(blink_mode((struct blink_state){0}), IND_IDLE);
-	CHECK_EQ(blink_mode((struct blink_state){.connected = true}), IND_CONNECTED);
+	CHECK_EQ(blink_mode((struct blink_state){0}), IND_UNPAIRED);
+	CHECK_EQ(blink_mode((struct blink_state){.connected = true}), IND_PAIRED);
+	CHECK_EQ(blink_mode((struct blink_state){.stored = true}), IND_PAIRED);
 	CHECK_EQ(blink_mode((struct blink_state){.pairing_open = true}), IND_PAIRING);
 	CHECK_EQ(blink_mode((struct blink_state){.usb_suspended = true}), IND_SLEEP);
 	CHECK_EQ(blink_mode((struct blink_state){.radio_failed = true}), IND_ERROR);
@@ -86,9 +87,9 @@ static void test_a_failed_radio_shows_even_with_the_pc_suspended(void)
 
 int main(void)
 {
-	RUN(test_nothing_connected_is_a_short_flash_every_second);
+	RUN(test_nothing_paired_is_a_short_flash_every_second);
 	RUN(test_pairing_open_is_a_fast_blink);
-	RUN(test_connected_is_solid);
+	RUN(test_paired_is_off);
 	RUN(test_a_suspended_pc_is_off);
 	RUN(test_a_failed_radio_is_three_flashes_every_two_seconds);
 	RUN(test_the_mode_follows_the_dongles_state);

@@ -7,9 +7,9 @@
 #define BLINK_STEP_MS 50
 
 enum indicator_mode {
-	IND_IDLE,
+	IND_UNPAIRED,
 	IND_PAIRING,
-	IND_CONNECTED,
+	IND_PAIRED,
 	IND_SLEEP,
 	IND_ERROR,
 };
@@ -19,6 +19,7 @@ struct blink_state {
 	bool usb_suspended;
 	bool pairing_open;
 	bool connected;
+	bool stored;
 };
 
 enum indicator_mode blink_mode(struct blink_state s);

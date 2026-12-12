@@ -882,28 +882,22 @@ bool core_take_leds(uint8_t *leds)
 	return changed;
 }
 
-static bool any_ready(uint64_t now_ms)
-{
-	struct diag_slot slots[DEVICE_SLOTS] = {0};
-	bool ready = false;
-
-	loop->slots(slots, now_ms);
-	for (uint8_t i = 0; i < loop->slot_count; i++) {
-		ready |= slots[i].ready;
-	}
-	return ready;
-}
-
 void core_show_state(void)
 {
 	uint64_t now = (uint64_t)k_uptime_get();
-
-	indicator_set(blink_mode((struct blink_state){
+	struct diag_slot slots[DEVICE_SLOTS] = {0};
+	struct blink_state s = {
 		.radio_failed = radio_failed,
 		.usb_suspended = usb_suspended(),
 		.pairing_open = loop->pairing(now),
-		.connected = any_ready(now),
-	}));
+	};
+
+	loop->slots(slots, now);
+	for (uint8_t i = 0; i < loop->slot_count; i++) {
+		s.connected |= slots[i].ready;
+		s.stored |= slots[i].stored;
+	}
+	indicator_set(blink_mode(s));
 }
 
 void core_mark_radio_failed(void)

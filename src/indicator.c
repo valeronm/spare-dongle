@@ -3,7 +3,7 @@
 #include "indicator.h"
 
 static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
-static atomic_t mode = ATOMIC_INIT(IND_IDLE);
+static atomic_t mode = ATOMIC_INIT(IND_UNPAIRED);
 
 void indicator_set(enum indicator_mode m)
 {

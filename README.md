@@ -153,10 +153,9 @@ place of the one used longest ago, never the keyboard or mouse used last.
 
 | LED | Meaning |
 |-----|---------|
-| short flash every second | nothing connected |
+| short flash every second | no keyboard or mouse is paired |
 | fast blink | pairing is open |
-| solid | a keyboard or a mouse is connected |
-| off | the PC has suspended USB |
+| off | a device is paired, or the PC has suspended USB |
 | three flashes every two seconds | the radio failed to start |
 
 ## Diagnostics

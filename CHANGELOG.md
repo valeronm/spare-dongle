@@ -6,6 +6,11 @@
 
 - A keyboard's All Applications key and its keys for picking input method candidates reach the PC.
 
+### Changed
+
+- The LED stays off while a keyboard or a mouse is paired, where it was solid while one was
+  connected, and gives the short flash only while nothing is paired.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added
