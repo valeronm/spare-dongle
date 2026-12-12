@@ -41,7 +41,7 @@ static bool setting_up(const struct btpolicy *p)
 static bool dropping(const struct btpolicy *p)
 {
 	for (int s = 0; s < BT_LINKS; s++) {
-		if (p->slots[s].dropping) {
+		if (p->slots[s].state == BTPOLICY_DROPPING) {
 			return true;
 		}
 	}
@@ -56,7 +56,8 @@ static bool waited(const struct btpolicy_slot *s, uint64_t now_ms)
 uint8_t btpolicy_slot_of(const struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN])
 {
 	for (uint8_t s = 0; s < BT_LINKS; s++) {
-		if (p->slots[s].used && memcmp(p->slots[s].peer, addr, BTPOLICY_ADDR_LEN) == 0) {
+		if (p->slots[s].state != BTPOLICY_UNUSED &&
+		    memcmp(p->slots[s].peer, addr, BTPOLICY_ADDR_LEN) == 0) {
 			return s;
 		}
 	}
@@ -71,13 +72,10 @@ static uint8_t free_slot(const struct btpolicy *p, uint64_t now_ms)
 	for (uint8_t s = 0; s < BT_LINKS; s++) {
 		const struct btpolicy_slot *x = &p->slots[s];
 
-		if (x->state != BTPOLICY_IDLE) {
-			continue;
-		}
-		if (!x->used) {
+		if (x->state == BTPOLICY_UNUSED) {
 			return s;
 		}
-		if (!waited(x, now_ms)) {
+		if (x->state != BTPOLICY_IDLE || !waited(x, now_ms)) {
 			continue;
 		}
 		if (best == DEVICE_NO_SLOT || x->order < p->slots[best].order) {
@@ -152,13 +150,12 @@ void btpolicy_connecting(struct btpolicy *p, uint8_t slot, const struct btpolicy
 {
 	struct btpolicy_slot *s = &p->slots[slot];
 
-	if (!s->used || memcmp(s->peer, a->addr, BTPOLICY_ADDR_LEN) != 0) {
+	if (s->state == BTPOLICY_UNUSED || memcmp(s->peer, a->addr, BTPOLICY_ADDR_LEN) != 0) {
 		s->quick_retries = 0;
 		s->retry_pending = false;
 		s->pressed_order = 0;
 	}
 	s->state = BTPOLICY_CONNECTING;
-	s->used = true;
 	s->kind = a->kind;
 	memcpy(s->peer, a->addr, BTPOLICY_ADDR_LEN);
 	s->peer_stored = a->stored;
@@ -166,7 +163,7 @@ void btpolicy_connecting(struct btpolicy *p, uint8_t slot, const struct btpolicy
 
 void btpolicy_dropping(struct btpolicy *p, uint8_t slot)
 {
-	p->slots[slot].dropping = true;
+	p->slots[slot].state = BTPOLICY_DROPPING;
 }
 
 void btpolicy_connected(struct btpolicy *p, uint8_t slot)
@@ -186,17 +183,19 @@ void btpolicy_reconnected(struct btpolicy *p, uint8_t slot,
 
 const uint8_t *btpolicy_peer(const struct btpolicy *p, uint8_t slot)
 {
-	return p->slots[slot].state == BTPOLICY_IDLE ? NULL : p->slots[slot].peer;
+	enum btpolicy_state state = p->slots[slot].state;
+
+	return state == BTPOLICY_UNUSED || state == BTPOLICY_IDLE ? NULL : p->slots[slot].peer;
 }
 
 const uint8_t *btpolicy_last_peer(const struct btpolicy *p, uint8_t slot)
 {
-	return p->slots[slot].used ? p->slots[slot].peer : NULL;
+	return p->slots[slot].state != BTPOLICY_UNUSED ? p->slots[slot].peer : NULL;
 }
 
 enum device_kind btpolicy_slot_kind(const struct btpolicy *p, uint8_t slot)
 {
-	return p->slots[slot].used ? p->slots[slot].kind : DEVICE_NO_KIND;
+	return p->slots[slot].state != BTPOLICY_UNUSED ? p->slots[slot].kind : DEVICE_NO_KIND;
 }
 
 void btpolicy_paired(struct btpolicy *p, uint8_t slot)
@@ -246,18 +245,14 @@ bool btpolicy_used_last(const struct btpolicy *p, uint8_t slot)
 void btpolicy_disconnected(struct btpolicy *p, uint8_t slot, uint64_t now_ms, bool never_joined)
 {
 	struct btpolicy_slot *s = &p->slots[slot];
-	bool failed = s->state != BTPOLICY_READY && s->peer_stored;
+	bool failed = s->state != BTPOLICY_READY && s->state != BTPOLICY_DROPPING && s->peer_stored;
 	bool quick = failed && never_joined && s->quick_retries < BTPOLICY_QUICK_RETRIES;
 
 	s->quick_retries = quick ? s->quick_retries + 1 : 0;
 	s->retry_pending = failed && !quick;
 	s->failed_at_ms = now_ms;
 	s->order = ++p->events;
-	s->state = BTPOLICY_IDLE;
-	s->dropping = false;
-	if (!s->peer_stored) {
-		s->used = false;
-	}
+	s->state = s->peer_stored ? BTPOLICY_IDLE : BTPOLICY_UNUSED;
 }
 
 enum btpolicy_security btpolicy_security_failed(struct btpolicy *p, uint8_t slot,
@@ -319,8 +314,8 @@ uint8_t btpolicy_seed(struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN],
 	for (uint8_t slot = 0; slot < BT_LINKS; slot++) {
 		struct btpolicy_slot *s = &p->slots[slot];
 
-		if (!s->used) {
-			s->used = true;
+		if (s->state == BTPOLICY_UNUSED) {
+			s->state = BTPOLICY_IDLE;
 			s->kind = kind;
 			s->order = BT_LINKS - slot;
 			memcpy(s->peer, addr, BTPOLICY_ADDR_LEN);
@@ -341,7 +336,7 @@ void btpolicy_forgotten(struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN
 	s = &p->slots[slot];
 	s->peer_stored = false;
 	if (s->state == BTPOLICY_IDLE) {
-		s->used = false;
+		s->state = BTPOLICY_UNUSED;
 	}
 }
 

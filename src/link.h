@@ -21,7 +21,6 @@ enum link_state {
 	LINK_STATE_MOVING_HOME,
 };
 
-/* What the caller must do after a link call; zero it before each call. */
 struct link_out {
 	bool set_channel;
 	uint8_t channel;

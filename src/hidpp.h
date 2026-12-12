@@ -65,21 +65,17 @@ struct hidpp_event {
 struct hidpp {
 	enum device_kind kind;
 	enum hidpp_step step;
-	/* The index of feature 0x1B04; 0 until the device names it. */
+	/* Feature indices: HIDPP_ERROR while unknown, 0 when absent. Fixed by the device's
+	 * firmware, so kept until another device pairs. */
+	/* Feature 0x1B04. */
 	uint8_t controls;
 	uint8_t control_index;
-	/* The index of feature 0x1000, or of 0x1004 on a device without it; 0 until the device names
-	 * one. */
+	/* Feature 0x1000, or 0x1004 on a device without it. */
 	uint8_t battery;
-	/* A feature index is fixed by the device's firmware, so it is kept until another device
-	 * pairs. */
-	bool controls_known;
-	bool battery_known;
 	/* The device answered that it has no feature 0x1000. */
 	bool no_battery_status;
-	/* The index of feature 0x2121; 0 until the mouse names it. */
+	/* Feature 0x2121. */
 	uint8_t wheel;
-	bool wheel_known;
 	/* High-resolution steps per notch; 0 until the mouse reports it. */
 	uint8_t wheel_multiplier;
 	bool hires_wanted;
@@ -98,9 +94,7 @@ struct hidpp {
 	uint8_t refused;
 	/* Feature 0x0003 is looked up once, then read at each start until a read succeeds. */
 	bool ids_wanted;
-	bool info_known;
 	bool ids_known;
-	/* The index of feature 0x0003; 0 while unknown or absent. */
 	uint8_t info;
 	uint16_t product;
 	uint8_t unit_id[4];

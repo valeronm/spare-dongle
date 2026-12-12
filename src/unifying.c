@@ -298,14 +298,14 @@ bool unifying_link_silent(struct unifying_link *l, uint64_t now_ms)
 /* A keyboard heard after the last move, which search_until_ms dates, has found the receiver. */
 static bool found_after_move(const struct unifying_session *s, const struct unifying_keyboard *k)
 {
-	return k->heard_ms + UNIFYING_MOVE_SEARCH_MS > s->search_until_ms;
+	return k->link.last_ms + UNIFYING_MOVE_SEARCH_MS > s->search_until_ms;
 }
 
 /* A busy keyboard shortens its keep-alive to tens of milliseconds, too short to judge silence by. */
 static bool quiet_too_long(const struct unifying_session *s, uint8_t place, uint64_t now_ms)
 {
 	const struct unifying_keyboard *k = &s->keyboards[place];
-	uint64_t since = k->heard_ms;
+	uint64_t since = k->link.last_ms;
 	uint16_t keepalive = k->link.keepalive_ms;
 
 	if (keepalive < UNIFYING_KEEPALIVE_DEFAULT_MS) {
@@ -421,7 +421,6 @@ static void mark_heard(struct unifying_session *s, uint8_t place, int8_t rssi, u
 	k->silent = false;
 	k->connect_in_silence = false;
 	k->heard = true;
-	k->heard_ms = now_ms;
 	k->rssi = rssi;
 }
 
@@ -605,7 +604,7 @@ void unifying_session_tick_place(struct unifying_session *s, uint8_t place, uint
 			k->silent = true;
 			k->silent_since_ms = now_ms;
 			out->went_silent = true;
-			out->silent_ms = (uint32_t)(now_ms - k->heard_ms);
+			out->silent_ms = (uint32_t)(now_ms - k->link.last_ms);
 			drop_host(k, place, &out->unanswered);
 		}
 		out->release = (found_after_move(s, k) || now_ms >= s->search_until_ms) &&
@@ -730,7 +729,8 @@ bool unifying_session_place_connected(const struct unifying_session *s, uint8_t 
 
 static bool used_after(const struct unifying_keyboard *a, const struct unifying_keyboard *b)
 {
-	return a->pressed != b->pressed ? a->pressed > b->pressed : a->heard_ms > b->heard_ms;
+	return a->pressed != b->pressed ? a->pressed > b->pressed
+					: a->link.last_ms > b->link.last_ms;
 }
 
 /* The lowest place breaks a tie. */

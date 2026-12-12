@@ -90,6 +90,7 @@ static void reply_pairing(struct link *l, struct link_out *out)
 void link_init(struct link *l, const uint8_t dongle_id[NUPHY_ID_LEN],
 	       const struct link_record *record, uint64_t now_ms, struct link_out *out)
 {
+	*out = (struct link_out){0};
 	memset(l, 0, sizeof(*l));
 	memcpy(l->dongle_id, dongle_id, NUPHY_ID_LEN);
 	if (record != NULL && link_channels_allowed(record->own)) {
@@ -204,6 +205,7 @@ static void move_home(struct link *l, uint64_t now_ms, struct link_out *out)
 bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, uint64_t now_ms,
 		     struct link_out *out)
 {
+	*out = (struct link_out){0};
 	if (m->tag == NUPHY_MSG_INVALID) {
 		return false;
 	}
@@ -262,6 +264,7 @@ bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, ui
 void link_on_survey(struct link *l, const uint8_t channels[LINK_OWN_CHANNELS], uint64_t now_ms,
 		    struct link_out *out)
 {
+	*out = (struct link_out){0};
 	if (l->state != LINK_STATE_SURVEY) {
 		return;
 	}
@@ -277,6 +280,7 @@ void link_on_survey(struct link *l, const uint8_t channels[LINK_OWN_CHANNELS], u
 
 void link_survey_failed(struct link *l, uint64_t now_ms, struct link_out *out)
 {
+	*out = (struct link_out){0};
 	if (l->state == LINK_STATE_SURVEY) {
 		go_idle(l, now_ms, out);
 	}
@@ -284,6 +288,7 @@ void link_survey_failed(struct link *l, uint64_t now_ms, struct link_out *out)
 
 void link_tick(struct link *l, uint64_t now_ms, struct link_out *out)
 {
+	*out = (struct link_out){0};
 	switch (l->state) {
 	case LINK_STATE_CONNECTED:
 	case LINK_STATE_CONFIRMED:

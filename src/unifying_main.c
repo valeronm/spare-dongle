@@ -355,7 +355,7 @@ static void fill_status(struct diag_status *st, uint8_t slot, uint64_t now_ms)
 	st->channel = session.channel;
 	if (k->heard) {
 		st->last_rssi = k->rssi;
-		st->last_rx_age_ms = core_rx_age_ms(now_ms, k->heard_ms);
+		st->last_rx_age_ms = core_rx_age_ms(now_ms, k->link.last_ms);
 	}
 	if (session.pairing.stored[slot]) {
 		const struct unifying_device *d = &session.pairing.devices[slot];

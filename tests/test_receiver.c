@@ -981,6 +981,56 @@ static void test_a_cancelled_pairing_is_told_closed(void)
 	CHECK_EQ(out.count, 0);
 }
 
+static void test_a_second_forward_while_one_waits_is_busy(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_mouse(true);
+	struct receiver_out out;
+	const struct receiver_forward *w;
+
+	out = ASK(&r, &v, 0x10, 0x02, 0x00, 0x1b, 0, 0, 0x5a);
+	CHECK_EQ(out.count, 0);
+	out = ASK(&r, &v, 0x10, 0x02, 0x01, 0x2b, 0, 0, 0);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0x02, 0x8f, 0x01, 0x2b, 0x07, 0);
+	w = receiver_waiting(&r);
+	CHECK(w != NULL);
+	CHECK_EQ(w->data[1], 0x00);
+	CHECK_EQ(w->data[2], 0x1b);
+}
+
+static void test_a_second_unpair_while_one_waits_is_busy(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = view_with_mouse(true);
+	struct receiver_out out;
+
+	v.devices[0] = (struct receiver_device){.listed = true, .kind = DEVICE_KIND_KEYBOARD};
+	out = ASK(&r, &v, 0x11, 0xff, 0x82, 0xc1, 0x03, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		  0, 0);
+	CHECK_EQ(out.count, 0);
+	CHECK_EQ(receiver_unpairing(&r), 0x02);
+	out = ASK(&r, &v, 0x11, 0xff, 0x82, 0xc1, 0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		  0, 0);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x82, 0xc1, 0x07, 0);
+	CHECK_EQ(receiver_unpairing(&r), 0x02);
+}
+
+static void test_a_second_pairing_action_while_one_waits_is_busy(void)
+{
+	struct receiver r = {0};
+	struct receiver_out out;
+
+	out = discover(&r, 0x01);
+	CHECK_EQ(out.count, 0);
+	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_DISCOVER);
+	out = discover(&r, 0x02);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x8f, 0x80, 0xc0, 0x07, 0);
+	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_DISCOVER);
+}
+
 int main(void)
 {
 	RUN(test_the_unique_id_is_the_serial);
@@ -1048,5 +1098,8 @@ int main(void)
 	RUN(test_a_paired_device_ends_the_pairing_with_its_number);
 	RUN(test_a_failed_pairing_is_told_failed);
 	RUN(test_a_cancelled_pairing_is_told_closed);
+	RUN(test_a_second_forward_while_one_waits_is_busy);
+	RUN(test_a_second_unpair_while_one_waits_is_busy);
+	RUN(test_a_second_pairing_action_while_one_waits_is_busy);
 	return TEST_EXIT();
 }

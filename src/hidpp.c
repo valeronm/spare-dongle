@@ -90,31 +90,41 @@ static void hidpp_step(struct hidpp *x, enum hidpp_step step)
 	x->awaiting = false;
 }
 
-/* A run takes the steps in their enum order and skips each one this device does not need. */
+static bool feature_present(uint8_t index)
+{
+	return index != 0 && index != HIDPP_ERROR;
+}
+
+static uint8_t found_feature(bool error, uint8_t index)
+{
+	return error || index == HIDPP_ERROR ? 0 : index;
+}
+
 static bool wanted(const struct hidpp *x, enum hidpp_step step)
 {
 	switch (step) {
 	case HIDPP_FIND_CONTROLS:
-		return x->kind == DEVICE_KIND_KEYBOARD && !x->controls_known;
+		return x->kind == DEVICE_KIND_KEYBOARD && x->controls == HIDPP_ERROR;
 	case HIDPP_DIVERT:
-		return x->controls != 0;
+		return feature_present(x->controls);
 	case HIDPP_FIND_BATTERY:
-		return !x->battery_known && !x->no_battery_status;
+		return x->battery == HIDPP_ERROR && !x->no_battery_status;
 	case HIDPP_FIND_UNIFIED_BATTERY:
-		return !x->battery_known && x->no_battery_status;
+		return x->battery == HIDPP_ERROR && x->no_battery_status;
 	case HIDPP_READ_BATTERY:
-		return x->battery != 0;
+		return feature_present(x->battery);
 	case HIDPP_FIND_WHEEL:
-		return x->kind == DEVICE_KIND_MOUSE && !x->wheel_known;
+		return x->kind == DEVICE_KIND_MOUSE && x->wheel == HIDPP_ERROR;
 	case HIDPP_READ_WHEEL:
-		return x->wheel != 0 && x->wheel_multiplier == 0;
+		return feature_present(x->wheel) && x->wheel_multiplier == 0;
 	case HIDPP_SET_WHEEL:
-		return x->wheel != 0 && x->wheel_multiplier != 0 && !x->wheel_set_by_other &&
+		return feature_present(x->wheel) && x->wheel_multiplier != 0 &&
+		       !x->wheel_set_by_other &&
 		       x->wheel_mode != (x->hires_wanted ? HIDPP_WHEEL_HIRES : HIDPP_WHEEL_NOTCHES);
 	case HIDPP_FIND_INFO:
-		return x->ids_wanted && !x->info_known;
+		return x->ids_wanted && x->info == HIDPP_ERROR;
 	case HIDPP_READ_INFO:
-		return x->info != 0 && !x->ids_known;
+		return feature_present(x->info) && !x->ids_known;
 	default:
 		return false;
 	}
@@ -160,7 +170,13 @@ static void wheel_end_confirmed(struct hidpp *x)
 
 void hidpp_init(struct hidpp *x, enum device_kind kind)
 {
-	*x = (struct hidpp){.kind = kind};
+	*x = (struct hidpp){
+		.kind = kind,
+		.controls = HIDPP_ERROR,
+		.battery = HIDPP_ERROR,
+		.wheel = HIDPP_ERROR,
+		.info = HIDPP_ERROR,
+	};
 }
 
 void hidpp_start(struct hidpp *x)
@@ -174,10 +190,10 @@ void hidpp_start(struct hidpp *x)
 	x->wheel_mode = HIDPP_WHEEL_UNKNOWN;
 	x->wheel_set_by_other = false;
 	x->step = HIDPP_IDLE;
-	if (x->controls_known && x->controls == 0) {
+	if (x->controls == 0) {
 		divert_end(x, HISTORY_DIVERT_NO_FEATURE, 0);
 	}
-	if (x->wheel_known && x->wheel == 0) {
+	if (x->wheel == 0) {
 		wheel_end(x, HISTORY_WHEEL_NO_FEATURE);
 	}
 	hidpp_advance(x);
@@ -350,23 +366,24 @@ static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct 
 	bool find = feature == HIDPP_ROOT && function == HIDPP_GET_FEATURE;
 
 	if (x->step == HIDPP_FIND_CONTROLS && find) {
-		x->controls = error ? 0 : m->params[0];
-		x->controls_known = true;
+		x->controls = found_feature(error, m->params[0]);
 	} else if (x->step == HIDPP_FIND_BATTERY && find) {
-		x->battery = error ? 0 : m->params[0];
-		x->no_battery_status = x->battery == 0;
-		x->battery_known = !x->no_battery_status;
+		uint8_t index = found_feature(error, m->params[0]);
+
+		if (index == 0) {
+			x->no_battery_status = true;
+		} else {
+			x->battery = index;
+		}
 	} else if (x->step == HIDPP_FIND_UNIFIED_BATTERY && find) {
-		x->battery = error ? 0 : m->params[0];
-		x->battery_known = true;
+		x->battery = found_feature(error, m->params[0]);
 	} else if (x->step == HIDPP_READ_BATTERY && feature == x->battery &&
 		   function == battery_function(x)) {
 		if (!error) {
 			read_battery(b, m);
 		}
 	} else if (x->step == HIDPP_FIND_WHEEL && find) {
-		x->wheel = error ? 0 : m->params[0];
-		x->wheel_known = true;
+		x->wheel = found_feature(error, m->params[0]);
 		if (x->wheel == 0) {
 			wheel_end(x, HISTORY_WHEEL_NO_FEATURE);
 		}
@@ -405,8 +422,7 @@ static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct 
 			x->diverted++;
 		}
 	} else if (x->step == HIDPP_FIND_INFO && find) {
-		x->info = error ? 0 : m->params[0];
-		x->info_known = true;
+		x->info = found_feature(error, m->params[0]);
 	} else if (x->step == HIDPP_READ_INFO && feature == x->info &&
 		   function == HIDPP_GET_DEVICE_INFO) {
 		if (!error) {
@@ -426,7 +442,7 @@ static void follow_wheel_set(struct hidpp *x, const struct hidpp_msg *m)
 	enum hidpp_wheel_mode mode;
 	bool changed;
 
-	if (x->wheel == 0 || m->feature != x->wheel ||
+	if (!feature_present(x->wheel) || m->feature != x->wheel ||
 	    HIDPP_FUNCTION(m->function) != HIDPP_FUNCTION(HIDPP_SET_WHEEL_MODE) || software == 0 ||
 	    software == HIDPP_SOFTWARE_ID) {
 		return;
@@ -451,8 +467,8 @@ static void follow_wheel_set(struct hidpp *x, const struct hidpp_msg *m)
 
 static bool diverted_event(const struct hidpp *x, const struct hidpp_msg *m)
 {
-	return x->controls != 0 && m->feature == x->controls && m->function == HIDPP_DIVERTED_EVENT &&
-	       m->is_long;
+	return feature_present(x->controls) && m->feature == x->controls &&
+	       m->function == HIDPP_DIVERTED_EVENT && m->is_long;
 }
 
 bool hidpp_rx(struct hidpp *x, struct device_battery *b, const struct hidpp_msg *m,
@@ -462,7 +478,8 @@ bool hidpp_rx(struct hidpp *x, struct device_battery *b, const struct hidpp_msg 
 		return false;
 	}
 	follow_wheel_set(x, m);
-	if (x->battery != 0 && m->feature == x->battery && m->function == HIDPP_BATTERY_EVENT) {
+	if (feature_present(x->battery) && m->feature == x->battery &&
+	    m->function == HIDPP_BATTERY_EVENT) {
 		read_battery(b, m);
 		return false;
 	}
@@ -511,7 +528,7 @@ bool hidpp_answered(const struct hidpp *x, const struct hidpp_msg *request, stru
 {
 	uint8_t flags = request->params[2];
 
-	if (x->controls == 0 || request->feature != x->controls ||
+	if (!feature_present(x->controls) || request->feature != x->controls ||
 	    HIDPP_FUNCTION(request->function) != HIDPP_FUNCTION(HIDPP_SET_CID_REPORTING) ||
 	    diverted_usage(be16(request->params)) == 0 ||
 	    (flags & HIDPP_DIVERT_FLAGS) != HIDPP_DIVERT_VALID) {

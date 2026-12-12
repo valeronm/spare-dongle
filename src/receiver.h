@@ -118,8 +118,8 @@ struct receiver_out {
 	size_t count;
 };
 
-/* A request for a device that is online starts waiting, and an unpair of a listed one waits for
- * its forget; not called while either waits. */
+/* A request for an online device, an unpair of a listed one, or a pairing action starts waiting;
+ * a second of the same kind while one waits is answered with ERR_BUSY in out. */
 void receiver_from_host(struct receiver *r, const struct receiver_view *v, const uint8_t *report,
 			size_t len, struct receiver_out *out);
 /* The request to send to its device, or NULL when none waits. */

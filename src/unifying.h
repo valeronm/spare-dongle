@@ -130,7 +130,6 @@ struct unifying_host_msg {
 struct unifying_keyboard {
 	struct unifying_link link;
 	bool heard;
-	uint64_t heard_ms;
 	int8_t rssi;
 	bool silent;
 	uint64_t silent_since_ms;

@@ -533,7 +533,7 @@ static void test_a_wheel_change_during_the_id_steps_sets_the_wheel_before_the_id
 	CHECK_EQ(m.function, 0x21);
 	CHECK_EQ(m.params[0], 0x02);
 	reply(&x, &b, 0x00, 0x01, 0x02, 0x00, 0x00);
-	CHECK_EQ(x.info, 0);
+	CHECK_EQ(x.info, HIDPP_ERROR);
 	reply(&x, &b, WHEEL_AT, 0x21, 0x02, 0x00, 0x00);
 	CHECK_EQ(hidpp_wheel_steps(&x), 8);
 	m = request(&x, 70);

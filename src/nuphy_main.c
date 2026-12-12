@@ -130,7 +130,7 @@ static void apply(const struct link_out *out, uint64_t now_ms)
 static void surveyed(const struct chan_survey *survey, uint64_t now_ms)
 {
 	uint8_t picked[LINK_OWN_CHANNELS];
-	struct link_out out = {0};
+	struct link_out out;
 
 	if (survey == NULL) {
 		link_survey_failed(&link, now_ms, &out);
@@ -149,7 +149,7 @@ static void surveyed(const struct chan_survey *survey, uint64_t now_ms)
 static void handle(const struct rx_item *item)
 {
 	struct nuphy_msg m = nuphy_parse(item->data, item->len);
-	struct link_out out = {0};
+	struct link_out out;
 	int8_t rssi_before = keyboard_rssi;
 	uint64_t now = (uint64_t)k_uptime_get();
 	struct report next;
@@ -296,7 +296,7 @@ static void send_devices(const struct diag_request *req)
 static void forget_keyboard(const struct diag_request *req, uint64_t now_ms)
 {
 	struct diag_device keyboard;
-	struct link_out out = {0};
+	struct link_out out;
 
 	if (!listed_keyboard(&keyboard) ||
 	    memcmp(req->data, keyboard.addr, sizeof(keyboard.addr)) != 0) {
@@ -370,7 +370,7 @@ FUNC_NORETURN void nuphy_run(int store_err)
 	uint8_t id[4];
 	struct link_record record;
 	uint8_t forced[LINK_OWN_CHANNELS];
-	struct link_out out = {0};
+	struct link_out out;
 	bool stored;
 
 	core_start_history(&loop);
@@ -410,7 +410,6 @@ FUNC_NORETURN void nuphy_run(int store_err)
 		core_poll();
 		/* A survey that ends in core_poll calls link_on_survey with its own time. */
 		now = (uint64_t)k_uptime_get();
-		out = (struct link_out){0};
 		link_tick(&link, now, &out);
 		apply(&out, now);
 		while (core_take_request(&req)) {

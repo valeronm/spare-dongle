@@ -29,7 +29,6 @@ static void init(const uint8_t *own)
 {
 	struct link_record record = {0};
 
-	out = (struct link_out){0};
 	last_ms = 0;
 	if (own != NULL) {
 		memcpy(record.own, own, LINK_OWN_CHANNELS);
@@ -40,7 +39,6 @@ static void init(const uint8_t *own)
 
 static void deliver(const struct nuphy_msg *m, uint8_t pipe, uint64_t now)
 {
-	out = (struct link_out){0};
 	last_ms = now;
 	accepted = link_on_message(&l, m, pipe, now, &out);
 }
@@ -54,21 +52,18 @@ static void message(nuphy_msg_Tag kind, uint8_t pipe, uint64_t now)
 
 static void survey(const uint8_t channels[3], uint64_t now)
 {
-	out = (struct link_out){0};
 	last_ms = now;
 	link_on_survey(&l, channels, now, &out);
 }
 
 static void survey_failed(uint64_t now)
 {
-	out = (struct link_out){0};
 	last_ms = now;
 	link_survey_failed(&l, now, &out);
 }
 
 static void tick(uint64_t now)
 {
-	out = (struct link_out){0};
 	last_ms = now;
 	link_tick(&l, now, &out);
 }
@@ -330,7 +325,6 @@ static void test_an_unconfirmed_pairing_keeps_the_paired_keyboard(void)
 
 static void forget(uint64_t now)
 {
-	out = (struct link_out){0};
 	last_ms = now;
 	link_forget(&l, now, &out);
 }

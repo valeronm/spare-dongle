@@ -207,6 +207,16 @@ static void push_done(struct receiver_out *out, uint8_t number)
 	push(out, pairing_notice(PAIRING_DONE, 0, number));
 }
 
+static void queue_action(struct receiver *r, enum receiver_action action, uint8_t subid,
+			 uint8_t address, struct receiver_out *out)
+{
+	if (r->action != RECEIVER_ACT_NONE) {
+		push(out, error(RECEIVER_INDEX, subid, address, ERR_BUSY));
+		return;
+	}
+	r->action = action;
+}
+
 /* Solaar asks to pair a found device on each of its checks while it sees discovery on. */
 static void pair(struct receiver *r, const uint8_t *addr, struct receiver_out *out)
 {
@@ -215,7 +225,7 @@ static void pair(struct receiver *r, const uint8_t *addr, struct receiver_out *o
 		return;
 	}
 	if (r->found.number == 0) {
-		r->action = RECEIVER_ACT_PAIR;
+		queue_action(r, RECEIVER_ACT_PAIR, SET_LONG, REG_PAIRING, out);
 		return;
 	}
 	push(out, message(HIDPP_SHORT_REPORT_ID, RECEIVER_INDEX, SET_LONG, REG_PAIRING));
@@ -272,21 +282,26 @@ static void receiver_register(struct receiver *r, const struct receiver_view *v,
 		return;
 	} else if (subid == SET_SHORT && address == REG_DISCOVERY &&
 		   (params[1] == DISCOVERY_START || params[1] == DISCOVERY_CANCEL)) {
-		r->action = params[1] == DISCOVERY_START ? RECEIVER_ACT_DISCOVER
-							 : RECEIVER_ACT_STOP_DISCOVERY;
+		queue_action(r,
+			     params[1] == DISCOVERY_START ? RECEIVER_ACT_DISCOVER
+							  : RECEIVER_ACT_STOP_DISCOVERY,
+			     subid, address, out);
 		return;
 	} else if (subid == SET_LONG && address == REG_PAIRING && params[0] == PAIRING_PAIR) {
 		pair(r, &params[2], out);
 		return;
 	} else if (subid == SET_LONG && address == REG_PAIRING && params[0] == PAIRING_CANCEL) {
-		r->action = RECEIVER_ACT_STOP_PAIRING;
+		queue_action(r, RECEIVER_ACT_STOP_PAIRING, subid, address, out);
 		return;
 	} else if (subid == SET_LONG && address == REG_PAIRING && params[0] == PAIRING_UNPAIR) {
-		if (listed(r, v, params[1]) != NULL) {
+		if (r->unpairing != 0) {
+			m = error(RECEIVER_INDEX, subid, address, ERR_BUSY);
+		} else if (listed(r, v, params[1]) != NULL) {
 			r->unpairing = params[1];
 			return;
+		} else {
+			m = error(RECEIVER_INDEX, subid, address, ERR_UNKNOWN_DEVICE);
 		}
-		m = error(RECEIVER_INDEX, subid, address, ERR_UNKNOWN_DEVICE);
 	} else {
 		m = error(RECEIVER_INDEX, subid, address,
 			  subid < SET_SHORT ? ERR_INVALID_SUBID : ERR_INVALID_ADDRESS);
@@ -323,6 +338,10 @@ void receiver_from_host(struct receiver *r, const struct receiver_view *v, const
 	}
 	if ((data[2] & 0x0f) == HIDPP_SOFTWARE_ID || (data[2] & 0x0f) == 0) {
 		push(out, error(number, data[1], data[2], ERR_INVALID_VALUE));
+		return;
+	}
+	if (r->waiting.number != 0) {
+		push(out, error(number, data[1], data[2], ERR_BUSY));
 		return;
 	}
 	r->waiting.number = number;

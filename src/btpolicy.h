@@ -37,11 +37,13 @@ struct btpolicy_advert {
 };
 
 enum btpolicy_state {
+	BTPOLICY_UNUSED,
 	BTPOLICY_IDLE,
 	BTPOLICY_CONNECTING,
 	BTPOLICY_CONNECTED,
 	/* The device's report map is read and its reports are forwarded. */
 	BTPOLICY_READY,
+	BTPOLICY_DROPPING,
 };
 
 enum btpolicy_want {
@@ -75,10 +77,8 @@ struct btpolicy_slot {
 	enum btpolicy_state state;
 	/* The device connecting or connected, and once idle the last device the slot held. */
 	uint8_t peer[BTPOLICY_ADDR_LEN];
-	bool used;
 	enum device_kind kind;
 	bool peer_stored;
-	bool dropping;
 	bool retry_pending;
 	uint8_t quick_retries;
 	uint64_t failed_at_ms;
