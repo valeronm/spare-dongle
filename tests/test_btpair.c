@@ -120,6 +120,85 @@ static void a_pick_names_the_device_and_wants_only_it(void)
 	CHECK_EQ(btpair_heard(&pair, 100, heard), 0);
 }
 
+static void the_only_device_heard_counts_down_then_is_picked(void)
+{
+	struct btpolicy_advert keyboard = new_keyboard(1);
+	struct diag_status st;
+
+	start();
+	btpair_open_to_pick(&pair, 0);
+	wants(&keyboard, 0);
+	st = status(1000);
+	CHECK_EQ(st.pairing_window, DIAG_WINDOW_PICKING);
+	CHECK_EQ(st.sole_left_ms, DIAG_SOLE_PICK_MS - 1000);
+	CHECK(named(st.pairing_name, "MX Keys"));
+	wants(&keyboard, DIAG_SOLE_PICK_MS - 1);
+	CHECK(!btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS - 1));
+	CHECK(btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS));
+	st = status(DIAG_SOLE_PICK_MS);
+	CHECK_EQ(st.pairing_window, DIAG_WINDOW_PICKED);
+	CHECK_EQ(st.sole_left_ms, 0);
+	CHECK(named(st.pairing_name, "MX Keys"));
+	CHECK_EQ(wants(&keyboard, DIAG_SOLE_PICK_MS), BTPOLICY_CONNECT);
+	CHECK(!btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS));
+}
+
+static void a_device_whose_count_has_run_out_still_shows_a_count(void)
+{
+	struct btpolicy_advert keyboard = new_keyboard(1);
+
+	start();
+	btpair_open_to_pick(&pair, 0);
+	wants(&keyboard, 0);
+	wants(&keyboard, DIAG_SOLE_PICK_MS - 1);
+	CHECK_EQ(status(DIAG_SOLE_PICK_MS).sole_left_ms, 1);
+}
+
+static void two_devices_heard_are_not_counted_down(void)
+{
+	struct btpolicy_advert keyboard = new_keyboard(1);
+	struct btpolicy_advert mouse = new_mouse(2);
+	struct diag_status st;
+
+	start();
+	btpair_open_to_pick(&pair, 0);
+	for (uint64_t t = 0; t <= DIAG_SOLE_PICK_MS; t += 1000) {
+		wants(&keyboard, t);
+		wants(&mouse, t);
+	}
+	CHECK(!btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS));
+	st = status(DIAG_SOLE_PICK_MS);
+	CHECK_EQ(st.pairing_window, DIAG_WINDOW_PICKING);
+	CHECK_EQ(st.sole_left_ms, 0);
+	CHECK(named(st.pairing_name, ""));
+}
+
+static void a_pick_of_the_device_already_picked_is_taken(void)
+{
+	struct btpolicy_advert keyboard = new_keyboard(1);
+	struct btpolicy_advert mouse = new_mouse(2);
+
+	start();
+	btpair_open_to_pick(&pair, 0);
+	wants(&keyboard, 0);
+	wants(&keyboard, DIAG_SOLE_PICK_MS - 1);
+	CHECK(btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS));
+	CHECK(btpair_pick(&pair, keyboard.addr, DIAG_SOLE_PICK_MS));
+	CHECK(!btpair_pick(&pair, mouse.addr, DIAG_SOLE_PICK_MS));
+}
+
+static void no_device_is_picked_unasked_outside_picking(void)
+{
+	struct btpolicy_advert keyboard = new_keyboard(1);
+
+	start();
+	CHECK(!btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS));
+	btpair_open_to_pick(&pair, 0);
+	wants(&keyboard, DIAG_PICK_WINDOW_MS - DIAG_SOLE_PICK_MS + 1);
+	CHECK(!btpair_pick_sole(&pair, DIAG_PICK_WINDOW_MS));
+	CHECK_EQ(status(DIAG_PICK_WINDOW_MS).sole_left_ms, 0);
+}
+
 static void a_device_with_an_all_zero_address_can_be_picked(void)
 {
 	struct btpolicy_advert mouse = new_mouse(0);
@@ -156,7 +235,7 @@ static void only_a_device_heard_while_picking_can_be_picked(void)
 	CHECK(!btpair_pick(&pair, mouse.addr, 0));
 	CHECK(!btpair_pick(&pair, keyboard.addr, BTSEEN_FRESH_MS));
 	CHECK(btpair_pick(&pair, keyboard.addr, 100));
-	CHECK(!btpair_pick(&pair, keyboard.addr, 100));
+	CHECK(!btpair_pick(&pair, mouse.addr, 100));
 }
 
 static void a_window_that_runs_out_reads_closed_and_forgets_the_pick(void)
@@ -319,6 +398,11 @@ int main(void)
 	RUN(a_window_opened_to_pick_lists_the_new_devices_it_hears);
 	RUN(a_stored_or_unconnectable_device_is_not_listed);
 	RUN(a_pick_names_the_device_and_wants_only_it);
+	RUN(the_only_device_heard_counts_down_then_is_picked);
+	RUN(a_device_whose_count_has_run_out_still_shows_a_count);
+	RUN(two_devices_heard_are_not_counted_down);
+	RUN(a_pick_of_the_device_already_picked_is_taken);
+	RUN(no_device_is_picked_unasked_outside_picking);
 	RUN(a_device_with_an_all_zero_address_can_be_picked);
 	RUN(a_pick_from_an_earlier_window_is_not_wanted);
 	RUN(only_a_device_heard_while_picking_can_be_picked);

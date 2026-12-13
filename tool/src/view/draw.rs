@@ -436,7 +436,7 @@ pub(super) fn dongle_lines(status: Option<&Status>) -> Vec<Line<'static>> {
     ))];
     let pairing = match &s.pairing_window {
         PairingWindow::Closed => None,
-        PairingWindow::Open | PairingWindow::Picking => Some("pairing open".to_string()),
+        PairingWindow::Open | PairingWindow::Picking { .. } => Some("pairing open".to_string()),
         PairingWindow::Pairing => Some(KEYBOARD_PAIRING.to_string()),
         PairingWindow::Picked { name } => Some(pairing_picked(name.as_deref())),
         PairingWindow::PasskeyAwaited(a) => Some(waits_for_passkey(waiting_device(a))),

@@ -120,6 +120,49 @@ static void a_device_is_found_only_while_fresh(void)
 	CHECK(btseen_find(&s, a.addr, BTSEEN_FRESH_MS) == NULL);
 }
 
+static void a_lone_device_is_alone_from_when_it_was_first_heard(void)
+{
+	struct btseen s = {0};
+	struct btpolicy_advert a = advert(1, DEVICE_KIND_KEYBOARD, "MX Keys");
+	const struct diag_heard *found;
+	uint64_t alone_ms;
+
+	CHECK(btseen_sole(&s, 0, &alone_ms) == NULL);
+	btseen_heard(&s, &a, 1000);
+	btseen_heard(&s, &a, 3000);
+	found = btseen_sole(&s, 4000, &alone_ms);
+	CHECK(found != NULL && has_name(found, "MX Keys"));
+	CHECK_EQ(alone_ms, 3000);
+}
+
+static void a_device_is_alone_only_from_when_the_last_other_dropped_out(void)
+{
+	struct btseen s = {0};
+	struct btpolicy_advert a = advert(1, DEVICE_KIND_KEYBOARD, "");
+	struct btpolicy_advert b = advert(2, DEVICE_KIND_MOUSE, "");
+	uint64_t alone_ms;
+
+	btseen_heard(&s, &a, 0);
+	btseen_heard(&s, &b, 1000);
+	btseen_heard(&s, &a, 4000);
+	CHECK(btseen_sole(&s, 4000, &alone_ms) == NULL);
+	btseen_heard(&s, &a, 6500);
+	CHECK(btseen_sole(&s, 7000, &alone_ms) != NULL);
+	CHECK_EQ(alone_ms, 7000 - (1000 + BTSEEN_FRESH_MS));
+}
+
+static void a_device_that_drops_out_and_returns_is_alone_from_its_return(void)
+{
+	struct btseen s = {0};
+	struct btpolicy_advert a = advert(1, DEVICE_KIND_KEYBOARD, "");
+	uint64_t alone_ms;
+
+	btseen_heard(&s, &a, 0);
+	btseen_heard(&s, &a, BTSEEN_FRESH_MS + 2000);
+	CHECK(btseen_sole(&s, BTSEEN_FRESH_MS + 3000, &alone_ms) != NULL);
+	CHECK_EQ(alone_ms, 1000);
+}
+
 static void clearing_empties_the_list(void)
 {
 	struct btseen s = {0};
@@ -140,6 +183,9 @@ int main(void)
 	RUN(devices_keep_the_order_they_were_first_heard_in);
 	RUN(a_full_table_replaces_the_device_heard_longest_ago);
 	RUN(a_device_is_found_only_while_fresh);
+	RUN(a_lone_device_is_alone_from_when_it_was_first_heard);
+	RUN(a_device_is_alone_only_from_when_the_last_other_dropped_out);
+	RUN(a_device_that_drops_out_and_returns_is_alone_from_its_return);
 	RUN(clearing_empties_the_list);
 	return TEST_EXIT();
 }

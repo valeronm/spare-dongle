@@ -128,11 +128,12 @@ link drop by jamming the radio, whatever the way, and the device reconnects once
 at the latest when it is next used.
 
 Outside pairing, only a stored device connects. Pairing opens only from the tool and pairs only the
-device picked from the list of those heard, so a device nearby cannot slip in; a device that spoofs
-the picked one's name and address can. The dongle offers every picked device a passkey, which a
-device that asks for one has to type, and offers each passkey to one attempt only, since a failed
-attempt can reveal it. A keyboard that cannot take a passkey pairs without one. Each pairing shows
-in the events and in `spare-dongle devices`.
+device picked from the list of those heard, or the only one heard for 5 seconds, so a device nearby
+cannot slip in while another is listed. A device that is alone in pairing mode while pairing is
+open, or that spoofs the picked one's name and address, can. The dongle offers every picked device a
+passkey, which a device that asks for one has to type, and offers each passkey to one attempt only,
+since a failed attempt can reveal it. A keyboard that cannot take a passkey pairs without one. Each
+pairing shows in the events and in `spare-dongle devices`.
 
 The MX Master 3S, a Logi Bolt mouse, pairs with LE Secure Connections and a passkey of ten clicks,
 one of only 1024 ([Logi Bolt](bolt.md#security)). The Air75 V2 pairs legacy with no passkey step,

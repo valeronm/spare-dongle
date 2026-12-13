@@ -1618,7 +1618,7 @@ fn keys_act_as_usual_under_the_pairing_box_and_a_question_covers_it() {
 fn refreshed_with_pairing(app: &mut App<Fake>, protocol: Protocol, open: bool) {
     let mut s = status_of(protocol);
     s.pairing_window = if open && protocol == Protocol::Bluetooth {
-        PairingWindow::Picking
+        PairingWindow::Picking { sole: None }
     } else if open {
         PairingWindow::Open
     } else {
@@ -1629,16 +1629,17 @@ fn refreshed_with_pairing(app: &mut App<Fake>, protocol: Protocol, open: bool) {
     app.refresh(Ok(s));
 }
 
-#[test]
-fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
-    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+type Sent = std::rc::Rc<std::cell::RefCell<Vec<(u8, Vec<u8>)>>>;
+
+fn app_hearing(heard: Vec<u8>) -> (App<Fake>, Sent) {
+    let sent = Sent::default();
     let seen = sent.clone();
-    let mut app = app_on(
+    let app = app_on(
         Device::new(
             Fake::new(move |req| {
                 seen.borrow_mut().push((req[0], req[6..13].to_vec()));
                 let payload = if req[0] == Command::Heard as u8 {
-                    crate::protocol::tests::fixture("heard.hex")
+                    heard.clone()
                 } else {
                     vec![0]
                 };
@@ -1648,8 +1649,14 @@ fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
         ),
         status_of(Protocol::Bluetooth),
     );
+    (app, sent)
+}
+
+#[test]
+fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
+    let (mut app, sent) = app_hearing(crate::protocol::tests::fixture("heard.hex"));
     let mut s = status_of(Protocol::Bluetooth);
-    s.pairing_window = PairingWindow::Picking;
+    s.pairing_window = PairingWindow::Picking { sole: None };
     s.minute_next = s.minute_oldest;
     s.events_total = s.events_oldest;
     app.refresh(Ok(s));
@@ -1658,7 +1665,7 @@ fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
         [
             "Pairing open",
             "Put the keyboard or mouse in Bluetooth pairing mode, then",
-            "pick it",
+            "pick it, or wait if it is the only one listed",
             "1  mouse     MX Master 3S · Bolt  -60 dBm",
             "2  keyboard  MX Keys              -80 dBm",
             "",
@@ -1680,6 +1687,39 @@ fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
 }
 
 #[test]
+fn the_bluetooth_pairing_box_counts_down_to_pairing_the_only_device() {
+    let (mut app, sent) = app_hearing(crate::protocol::tests::one_heard());
+    let mut s = status_of(Protocol::Bluetooth);
+    s.pairing_window = PairingWindow::Picking {
+        sole: Some(crate::protocol::SoleCountdown {
+            name: Some("MX Master 3S".into()),
+            left: Duration::from_millis(4200),
+        }),
+    };
+    s.minute_next = s.minute_oldest;
+    s.events_total = s.events_oldest;
+    app.refresh(Ok(s));
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Pairing open",
+            "Put the keyboard or mouse in Bluetooth pairing mode, then",
+            "pick it, or wait if it is the only one listed",
+            "1  mouse  MX Master 3S · Bolt  -60 dBm",
+            "MX Master 3S pairs in 5 s unless another device is heard",
+            "",
+            "1 pick  esc hides"
+        ]
+    );
+    assert!(
+        !sent
+            .borrow()
+            .iter()
+            .any(|(c, _)| *c == Command::PairWith as u8)
+    );
+}
+
+#[test]
 fn the_bluetooth_pairing_box_names_the_picked_device() {
     let mut s = status_of(Protocol::Bluetooth);
     s.pairing_window = PairingWindow::Picked {
@@ -1695,7 +1735,7 @@ fn the_bluetooth_pairing_box_names_the_picked_device() {
 #[test]
 fn the_status_is_polled_faster_while_a_device_is_picked() {
     let mut s = status_of(Protocol::Bluetooth);
-    s.pairing_window = PairingWindow::Picking;
+    s.pairing_window = PairingWindow::Picking { sole: None };
     assert_eq!(app_with(s.clone()).poll_every(), crate::cli::PAIRING_POLL);
     s.pairing_window = PairingWindow::Picked { name: None };
     assert_eq!(app_with(s.clone()).poll_every(), crate::cli::PAIRING_POLL);

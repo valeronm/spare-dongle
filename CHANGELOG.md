@@ -4,10 +4,13 @@
 
 ### Added
 
+- In Bluetooth mode, pairing pairs a device heard alone for 5 seconds without its number being
+  typed, and shows the seconds left, so a keyboard paired again pairs while it cannot type.
 - A keyboard's All Applications key and its keys for picking input method candidates reach the PC.
 
 ### Changed
 
+- The diagnostic protocol is now 10, so the 0.13.0 tool and earlier can only `flash` new firmware.
 - The LED stays off while a keyboard or a mouse is paired, where it was solid while one was
   connected, and gives the short flash only while nothing is paired.
 

@@ -39,7 +39,7 @@ pub use image::{
 /// `tool/fixtures/frozen` hold it: the request, data part and error part headers, the numbers of
 /// `Status`, `Bootloader` and `Board`, the code of `UnknownCommand`, this version as a status's
 /// first byte, `Board`'s format 1 and 2 replies, and the first format of an image's `ImageIdent`.
-pub const VERSION: u8 = 9;
+pub const VERSION: u8 = 10;
 pub const REPORT_LEN: usize = 64;
 pub const HEADER_LEN: usize = 4;
 pub const CHUNK: usize = REPORT_LEN - HEADER_LEN;
@@ -73,6 +73,8 @@ pub const PAIR_WINDOW_MS: u32 = 30_000;
 /// A Bluetooth pairing window stays open this long, to read the devices heard and pick one, unless a
 /// device holds it for its passkey.
 pub const PICK_WINDOW_MS: u32 = 60_000;
+/// A device that stays the only one heard this long while picking is picked without being asked.
+pub const SOLE_PICK_MS: u16 = 5_000;
 /// A passkey under `Window::PasskeyClicked` has this many bits, one click each.
 pub const CLICK_PASSKEY_BITS: u32 = 10;
 pub const ADDR_LEN: usize = 7;

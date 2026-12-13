@@ -124,11 +124,14 @@ held on any of them stay held together.
 
 - `pair` opens pairing for 60 seconds and lists the new devices in pairing mode, in the order it
   hears them, each with its kind, a Bolt mark and its signal; typing a device's number pairs that
-  device only. It then prints the passkey if the device asks for one, and once pairing closes says
-  whether the device paired. A Logi Bolt mouse takes its passkey as ten left and right clicks, which
-  `pair` prints in their place, then counts the clicks made. In the live view `a` opens pairing, the
-  pairing box lists the devices and a number picks one, the footer shows the passkey once the device
-  waits for it, and for a Bolt mouse the pairing box dims the clicks made and highlights the next.
+  device only. A device heard alone for 5 seconds pairs without a number, with the seconds left
+  shown, so a keyboard paired again can pair while it cannot type. It then prints the passkey if the
+  device asks for one, and once pairing closes says whether the device paired. A Logi Bolt mouse
+  takes its passkey as ten left and right clicks, which `pair` prints in their place, then counts
+  the clicks made. In the live view `a` opens pairing, the pairing box lists the devices and a
+  number picks one or counts down to the one heard alone, the footer shows the passkey once the
+  device waits for it, and for a Bolt mouse the pairing box dims the clicks made and highlights the
+  next.
 - `devices` lists the stored keyboards and mice, the most recently connected first. The dongle
   stores up to eight, and a full list refuses a new pairing, a device paired again included, until
   one is forgotten. A device paired again under a new address replaces its old entry once it

@@ -209,6 +209,15 @@ pub fn pairing_picked(name: Option<&str>) -> String {
     format!("pairing {}", shown_name(name))
 }
 
+/// Rounds `left` up to whole seconds.
+pub fn sole_pairs_in(name: Option<&str>, left: std::time::Duration) -> String {
+    format!(
+        "{} pairs in {} s unless another device is heard",
+        shown_name(name),
+        left.as_millis().div_ceil(1000)
+    )
+}
+
 /// One numbered line per device heard in pairing mode, in the order a number picks them.
 pub fn heard_lines(heard: &[HeardDevice]) -> Vec<Vec<(String, Tone)>> {
     numbered_lines(heard.iter().map(|h| {
@@ -253,7 +262,9 @@ pub fn pairing_how(protocol: Protocol) -> &'static str {
         Protocol::Unifying => {
             "switch the keyboard off and on, after holding an Easy-Switch key until it blinks fast if it has them"
         }
-        Protocol::Bluetooth => "put the keyboard or mouse in Bluetooth pairing mode, then pick it",
+        Protocol::Bluetooth => {
+            "put the keyboard or mouse in Bluetooth pairing mode, then pick it, or wait if it is the only one listed"
+        }
     }
 }
 
@@ -1596,10 +1607,10 @@ mod tests {
     #[test]
     fn a_flash_of_firmware_in_a_newer_protocol_says_to_update_the_tool() {
         assert_eq!(
-            flashed(Err(read_status(&status_in_protocol(10))
+            flashed(Err(read_status(&status_in_protocol(11))
                 .unwrap()
                 .unwrap_err())),
-            "flashed; the dongle speaks diagnostic protocol 10, this tool 9; install the \
+            "flashed; the dongle speaks diagnostic protocol 11, this tool 10; install the \
              spare-dongle tool from the firmware's release"
         );
     }
@@ -1824,6 +1835,24 @@ mod tests {
             describe_event(&noisy, &nuphy(), &[]),
             "gap of 340 ms on channel 38, signal -82 dBm before, -79 dBm after, \
              noise -50 dBm, 25.00% at -85, 3.00% at -60"
+        );
+    }
+
+    #[test]
+    fn the_sole_countdown_rounds_up_to_whole_seconds() {
+        let at = |ms| sole_pairs_in(Some("MX Keys"), std::time::Duration::from_millis(ms));
+        assert_eq!(
+            at(5000),
+            "MX Keys pairs in 5 s unless another device is heard"
+        );
+        assert_eq!(
+            at(4001),
+            "MX Keys pairs in 5 s unless another device is heard"
+        );
+        assert_eq!(at(1), "MX Keys pairs in 1 s unless another device is heard");
+        assert_eq!(
+            sole_pairs_in(None, std::time::Duration::from_secs(2)),
+            "unnamed pairs in 2 s unless another device is heard"
         );
     }
 
@@ -2141,7 +2170,7 @@ mod tests {
     fn a_bluetooth_pairing_opens_for_a_pick() {
         assert_eq!(
             pairing_open(Protocol::Bluetooth),
-            "within 60 s, put the keyboard or mouse in Bluetooth pairing mode, then pick it"
+            "within 60 s, put the keyboard or mouse in Bluetooth pairing mode, then pick it, or wait if it is the only one listed"
         );
         assert_eq!(
             pairing_open(Protocol::Nuphy),

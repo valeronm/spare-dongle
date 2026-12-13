@@ -35,8 +35,12 @@ struct btpolicy_choice btpair_wants(struct btpair *p, const struct btpolicy *pol
 /* Writes the devices listed while picking, in the order they were first heard, and returns how
  * many. */
 size_t btpair_heard(const struct btpair *p, uint64_t now_ms, struct diag_heard out[BTSEEN_MAX]);
-/* Picks a device listed within BTSEEN_FRESH_MS; false outside picking or for any other device. */
+/* Picks a device listed within BTSEEN_FRESH_MS, or takes the one already picked; false outside
+ * picking and for any other device. */
 bool btpair_pick(struct btpair *p, const uint8_t addr[BTPOLICY_ADDR_LEN], uint64_t now_ms);
+/* Picks the only device listed once it has been alone for DIAG_SOLE_PICK_MS, and returns whether
+ * it picked. */
+bool btpair_pick_sole(struct btpair *p, uint64_t now_ms);
 /* Returns false and does nothing in a closed window. */
 bool btpair_passkey_awaited(struct btpair *p, uint8_t slot, uint32_t passkey, bool clicked,
 			    const char *name, uint64_t now_ms);

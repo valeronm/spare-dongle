@@ -462,6 +462,18 @@ fn a_slot_used_last_sets_its_flag_bit() {
 }
 
 #[test]
+fn a_status_carries_the_time_before_the_only_device_heard_pairs() {
+    let want = fixture("status.hex");
+    let mut status = Status::decode(&want).unwrap();
+    assert_eq!(status.sole_left_ms, 0);
+    status.sole_left_ms = 0x0101;
+    let mut out = [0; PAYLOAD_MAX];
+    let n = status.encode(&mut out);
+    assert_eq!(changed_bits(&want, &out[..n]), [0x01, 0x01]);
+    assert_eq!(Status::decode(&out[..n]).unwrap(), status);
+}
+
+#[test]
 fn a_suspended_usb_sets_its_bit_beside_live() {
     let want = fixture("status.hex");
     let mut status = Status::decode(&want).unwrap();

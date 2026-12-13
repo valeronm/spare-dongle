@@ -63,16 +63,46 @@ size_t btpair_heard(const struct btpair *p, uint64_t now_ms, struct diag_heard o
 	return btpair_state(p, now_ms) == BTPAIR_PICKING ? btseen_fresh(&p->seen, now_ms, out) : 0;
 }
 
+static const struct diag_heard *sole_heard(const struct btpair *p, uint64_t now_ms,
+					   uint64_t *left_ms)
+{
+	const struct diag_heard *heard;
+	uint64_t alone_ms;
+
+	if (btpair_state(p, now_ms) != BTPAIR_PICKING) {
+		return NULL;
+	}
+	heard = btseen_sole(&p->seen, now_ms, &alone_ms);
+	if (heard != NULL) {
+		*left_ms = alone_ms < DIAG_SOLE_PICK_MS ? DIAG_SOLE_PICK_MS - alone_ms : 0;
+	}
+	return heard;
+}
+
 bool btpair_pick(struct btpair *p, const uint8_t addr[BTPOLICY_ADDR_LEN], uint64_t now_ms)
 {
-	const struct diag_heard *heard = btseen_find(&p->seen, addr, now_ms);
+	enum btpair_state state = btpair_state(p, now_ms);
+	const struct diag_heard *heard;
 
-	if (btpair_state(p, now_ms) != BTPAIR_PICKING || heard == NULL) {
+	/* The dongle may have picked it on its own before a host that was told of it asks. */
+	if (state == BTPAIR_PICKED) {
+		return memcmp(p->picked.addr, addr, BTPOLICY_ADDR_LEN) == 0;
+	}
+	heard = btseen_find(&p->seen, addr, now_ms);
+	if (state != BTPAIR_PICKING || heard == NULL) {
 		return false;
 	}
 	p->picked = *heard;
 	p->has_pick = true;
 	return true;
+}
+
+bool btpair_pick_sole(struct btpair *p, uint64_t now_ms)
+{
+	uint64_t left_ms;
+	const struct diag_heard *heard = sole_heard(p, now_ms, &left_ms);
+
+	return heard != NULL && left_ms == 0 && btpair_pick(p, heard->addr, now_ms);
 }
 
 bool btpair_passkey_awaited(struct btpair *p, uint8_t slot, uint32_t passkey, bool clicked,
@@ -141,8 +171,12 @@ bool btpair_attempt_failed(struct btpair *p, uint8_t slot, bool refused, uint64_
 
 void btpair_status(const struct btpair *p, uint64_t now_ms, struct diag_status *st)
 {
+	const struct diag_heard *sole;
+	uint64_t left_ms;
+
 	st->passkey = 0;
 	st->passkey_entered = 0;
+	st->sole_left_ms = 0;
 	memset(st->pairing_name, 0, sizeof(st->pairing_name));
 	switch (btpair_state(p, now_ms)) {
 	case BTPAIR_CLOSED:
@@ -150,6 +184,12 @@ void btpair_status(const struct btpair *p, uint64_t now_ms, struct diag_status *
 		break;
 	case BTPAIR_PICKING:
 		st->pairing_window = DIAG_WINDOW_PICKING;
+		sole = sole_heard(p, now_ms, &left_ms);
+		if (sole != NULL) {
+			/* The pick runs after the status is built, and zero reads as no count. */
+			st->sole_left_ms = left_ms > 0 ? (uint16_t)left_ms : 1;
+			memcpy(st->pairing_name, sole->name, sizeof(st->pairing_name));
+		}
 		break;
 	case BTPAIR_PICKED:
 		st->pairing_window = DIAG_WINDOW_PICKED;

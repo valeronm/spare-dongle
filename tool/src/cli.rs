@@ -18,8 +18,8 @@ use crate::format::{
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, Counter, Detail, DeviceKind, ErrorCode, Link, Loader, Minute, NOISE_BUCKETS,
-    NoiseChannel, PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, Status,
-    StoredDevice, Watch, ZephyrBoard, shown_slots,
+    NoiseChannel, PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown,
+    Status, StoredDevice, Watch, ZephyrBoard, shown_slots,
 };
 use crate::{dfu, format, sdfu, style, uf2};
 use ratatui::style::Style;
@@ -181,7 +181,10 @@ fn window_state(window: &PairingWindow) -> String {
         PairingWindow::Closed => "closed".into(),
         PairingWindow::Pairing => format::KEYBOARD_PAIRING.into(),
         PairingWindow::Open => "open".into(),
-        PairingWindow::Picking => "open, waiting for a device to be picked".into(),
+        PairingWindow::Picking { sole: None } => "open, waiting for a device to be picked".into(),
+        PairingWindow::Picking { sole: Some(c) } => {
+            format!("open, {}", format::sole_pairs_in(c.name.as_deref(), c.left))
+        }
         PairingWindow::Picked { name } => {
             format!("open, {}", format::pairing_picked(name.as_deref()))
         }
@@ -209,38 +212,82 @@ pub fn typed_lines() -> std::sync::mpsc::Receiver<String> {
     receive
 }
 
-/// Lists the devices heard whenever they change and pairs the one a typed number names.
+/// A line rewritten in place on a terminal and ended before anything else is written; elsewhere
+/// each new line is written whole.
+struct Progress {
+    line: Option<String>,
+    terminal: bool,
+}
+
+impl Progress {
+    fn show(&mut self, out: &mut impl Write, line: String) -> std::io::Result<()> {
+        if self.line.as_ref() == Some(&line) {
+            return Ok(());
+        }
+        if self.terminal {
+            write!(out, "\r{line}\x1b[K")?;
+            out.flush()?;
+        } else {
+            writeln!(out, "{line}")?;
+        }
+        self.line = Some(line);
+        Ok(())
+    }
+
+    fn end(&mut self, out: &mut impl Write) -> std::io::Result<()> {
+        if self.line.take().is_some() && self.terminal {
+            writeln!(out)?;
+        }
+        Ok(())
+    }
+}
+
+/// Lists the devices heard whenever they change and pairs the one a typed number names, showing
+/// the dongle's count down to picking the only one heard; returns whether a number picked one.
 fn pick_heard<T: Transport>(
     dev: &mut Device<T>,
     picks: &std::sync::mpsc::Receiver<String>,
     listed: &mut Vec<[u8; ADDR_LEN]>,
+    sole: Option<&SoleCountdown>,
+    progress: &mut Progress,
     out: &mut impl Write,
-) -> Result<()> {
+) -> Result<bool> {
     let heard = dev.heard()?;
     let addrs: Vec<[u8; ADDR_LEN]> = heard.iter().map(|h| h.addr).collect();
     if !heard.is_empty() && addrs != *listed {
+        progress.end(out)?;
         writeln!(out, "devices in pairing mode, type a number to pick one:")?;
         for line in format::heard_lines(&heard) {
             writeln!(out, "{}", format::joined(&line))?;
         }
         *listed = addrs;
     }
+    let mut picked = None;
     while let Ok(line) = picks.try_recv() {
-        let device = line
+        picked = line
             .trim()
             .parse()
             .ok()
             .and_then(|place| format::device_at(&heard, place));
-        match device {
-            Some(d) => {
-                dev.pair_with(d)?;
-                writeln!(out, "{}", format::pairing_picked(d.name.as_deref()))?;
-                return Ok(());
+        if picked.is_some() {
+            break;
+        }
+        progress.end(out)?;
+        writeln!(out, "type a number from the list")?;
+    }
+    match picked {
+        Some(d) => {
+            dev.pair_with(d)?;
+            progress.end(out)?;
+            writeln!(out, "{}", format::pairing_picked(d.name.as_deref()))?;
+        }
+        None => {
+            if let Some(c) = sole {
+                progress.show(out, format::sole_pairs_in(c.name.as_deref(), c.left))?;
             }
-            None => writeln!(out, "type a number from the list")?,
         }
     }
-    Ok(())
+    Ok(picked.is_some())
 }
 
 /// Follows the pairing window until it closes, writing the passkey once a keyboard waits for it,
@@ -255,37 +302,39 @@ pub fn follow_pairing<T: Transport>(
     picks: &std::sync::mpsc::Receiver<String>,
 ) -> Result<()> {
     let mut shown = None;
-    // Rewritten in place, so it is ended before anything else is written.
-    let mut progress: Option<String> = None;
+    let mut progress = Progress {
+        line: None,
+        terminal,
+    };
     let mut listed: Vec<[u8; ADDR_LEN]> = Vec::new();
+    let mut picked = false;
     let s = loop {
         let s = dev.status()?;
-        if s.pairing_window == PairingWindow::Picking {
-            pick_heard(dev, picks, &mut listed, out)?;
-        }
         let closed = match &s.pairing_window {
+            PairingWindow::Picking { sole } => {
+                picked |= pick_heard(dev, picks, &mut listed, sole.as_ref(), &mut progress, out)?;
+                false
+            }
+            PairingWindow::Picked { name } if !picked => {
+                progress.end(out)?;
+                writeln!(out, "{}", format::pairing_picked(name.as_deref()))?;
+                picked = true;
+                false
+            }
             PairingWindow::PasskeyAwaited(a) => {
                 if shown != Some(a.passkey) {
-                    if progress.take().is_some() {
-                        writeln!(out)?;
-                    }
+                    progress.end(out)?;
                     let prompt = format::passkey_prompt(a).parts();
                     writeln!(out, "{}", style::styled(&prompt, Style::new(), color))?;
                     shown = Some(a.passkey);
                 }
-                if let Some(line) = format::passkey_progress(a).filter(|_| terminal)
-                    && progress.as_ref() != Some(&line)
-                {
-                    write!(out, "\r{line}\x1b[K")?;
-                    out.flush()?;
-                    progress = Some(line);
+                if let Some(line) = format::passkey_progress(a).filter(|_| terminal) {
+                    progress.show(out, line)?;
                 }
                 false
             }
             window => {
-                if progress.take().is_some() {
-                    writeln!(out)?;
-                }
+                progress.end(out)?;
                 *window == PairingWindow::Closed
             }
         };
@@ -1273,6 +1322,17 @@ mod tests {
         }
     }
 
+    const PICKING: PairingWindow = PairingWindow::Picking { sole: None };
+
+    fn counting_down(left_ms: u64) -> PairingWindow {
+        PairingWindow::Picking {
+            sole: Some(SoleCountdown {
+                name: Some("MX Master 3S".into()),
+                left: Duration::from_millis(left_ms),
+            }),
+        }
+    }
+
     fn no_picks() -> std::sync::mpsc::Receiver<String> {
         std::sync::mpsc::channel().1
     }
@@ -1282,6 +1342,18 @@ mod tests {
     fn pairing_dongle(
         windows: Vec<(PairingWindow, u32)>,
         events: Vec<diagwire::Event>,
+    ) -> Device<Fake> {
+        pairing_dongle_hearing(
+            windows,
+            events,
+            crate::protocol::tests::fixture("heard.hex"),
+        )
+    }
+
+    fn pairing_dongle_hearing(
+        windows: Vec<(PairingWindow, u32)>,
+        events: Vec<diagwire::Event>,
+        heard: Vec<u8>,
     ) -> Device<Fake> {
         let mut windows = std::collections::VecDeque::from(windows);
         Device::new(
@@ -1298,7 +1370,7 @@ mod tests {
                     c if c == Command::Events as u8 => {
                         crate::protocol::tests::events_page(600, &events)
                     }
-                    c if c == Command::Heard as u8 => crate::protocol::tests::fixture("heard.hex"),
+                    c if c == Command::Heard as u8 => heard.clone(),
                     _ => vec![0],
                 };
                 parts(req[0], req[1], &payload)
@@ -1343,11 +1415,7 @@ mod tests {
     #[test]
     fn a_typed_number_picks_a_device_from_the_list() {
         let mut dev = pairing_dongle(
-            vec![
-                (PairingWindow::Picking, 600),
-                (PairingWindow::Picking, 600),
-                (PairingWindow::Closed, 600),
-            ],
+            vec![(PICKING, 600), (PICKING, 600), (PairingWindow::Closed, 600)],
             Vec::new(),
         );
         let (typed, picks) = std::sync::mpsc::channel();
@@ -1376,6 +1444,50 @@ mod tests {
             "{out}"
         );
         assert_eq!(out.matches("1  mouse").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn the_dongles_count_down_shows_under_the_only_device_until_it_picks() {
+        let mut dev = pairing_dongle_hearing(
+            vec![
+                (counting_down(3200), 600),
+                (counting_down(2200), 600),
+                (
+                    PairingWindow::Picked {
+                        name: Some("MX Master 3S".into()),
+                    },
+                    600,
+                ),
+                (PairingWindow::Closed, 600),
+            ],
+            Vec::new(),
+            crate::protocol::tests::one_heard(),
+        );
+        let mut out = Vec::new();
+        follow_pairing(
+            &mut dev,
+            600,
+            Duration::ZERO,
+            &mut out,
+            false,
+            false,
+            &no_picks(),
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "devices in pairing mode, type a number to pick one:",
+                "1  mouse  MX Master 3S · Bolt  -60 dBm",
+                "MX Master 3S pairs in 4 s unless another device is heard",
+                "MX Master 3S pairs in 3 s unless another device is heard",
+                "pairing MX Master 3S",
+                "pairing closed with no device paired",
+            ],
+            "{out}"
+        );
     }
 
     #[test]

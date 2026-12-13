@@ -460,14 +460,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_dongle_in_this_protocol_connects_with_its_status() {
-        let (_, status) = dongle_in_protocol(9).checked().unwrap();
+        let (_, status) = dongle_in_protocol(10).checked().unwrap();
         assert_eq!(status.channel, 26);
     }
 
     #[test]
     fn a_dongle_in_another_protocol_is_refused_on_connect() {
-        let err = dongle_in_protocol(8).checked().err().unwrap().to_string();
-        assert!(err.starts_with("the dongle speaks diagnostic protocol 8, this tool 9;"));
+        let err = dongle_in_protocol(9).checked().err().unwrap().to_string();
+        assert!(err.starts_with("the dongle speaks diagnostic protocol 9, this tool 10;"));
     }
 
     #[test]

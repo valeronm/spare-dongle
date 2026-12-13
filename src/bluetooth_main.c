@@ -948,6 +948,9 @@ FUNC_NORETURN void bluetooth_run(int store_err)
 			core_log_pairing_closed();
 			host_pairing_ended();
 		}
+		if (btpair_pick_sole(&pair, now)) {
+			printk("bluetooth pairing picked the only device heard\n");
+		}
 		report_heard(now);
 		if (!btpair_is_open(&pair, now)) {
 			ble_offer_passkey(false, 0);

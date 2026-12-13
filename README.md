@@ -141,7 +141,8 @@ Keys, first hold an Easy-Switch key until it blinks fast.
 
 **Bluetooth:** the dongle keeps up to four keyboards and mice connected at once and passes on the
 input of each. Run `spare-dongle pair` and put the keyboard or mouse in Bluetooth pairing mode. The
-tool lists the devices it hears in pairing mode, each keeping its number; type the number of yours.
+tool lists the devices it hears in pairing mode, each keeping its number; type the number of yours,
+or wait 5 seconds while it is the only one listed, as for a keyboard paired again.
 If the device asks for a passkey, the tool prints six digits to type on the keyboard and press
 Enter, or for a Logi Bolt mouse ten clicks. A keyboard with no passkey step, such as the Air75 V2,
 and most mice pair without one. Running `pair` again after a failed attempt gives a new passkey.

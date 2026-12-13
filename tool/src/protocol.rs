@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 pub use diagwire::{
@@ -544,7 +545,9 @@ pub enum PairingWindow {
     Closed,
     Open,
     /// Waiting for the user to pick a device the dongle heard.
-    Picking,
+    Picking {
+        sole: Option<SoleCountdown>,
+    },
     /// Waiting for the picked device to pair or ask for a passkey.
     Picked {
         name: Option<String>,
@@ -552,6 +555,13 @@ pub enum PairingWindow {
     PasskeyAwaited(AwaitedPasskey),
     /// A keyboard is pairing, which may go on after the window's time has run out.
     Pairing,
+}
+
+/// The only device heard while picking, which the dongle picks once `left` runs out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SoleCountdown {
+    pub name: Option<String>,
+    pub left: Duration,
 }
 
 /// A device waiting for its passkey to be entered on it.
@@ -582,7 +592,13 @@ impl AwaitedPasskey {
 }
 
 impl PairingWindow {
-    fn from_wire(window: u8, passkey: u32, name: Option<String>, entered: u8) -> Result<Self> {
+    fn from_wire(
+        window: u8,
+        passkey: u32,
+        name: Option<String>,
+        entered: u8,
+        sole_left_ms: u16,
+    ) -> Result<Self> {
         let awaited = |entry, name| {
             Self::PasskeyAwaited(AwaitedPasskey {
                 passkey,
@@ -600,7 +616,12 @@ impl PairingWindow {
                 },
                 name,
             )),
-            Some(Window::Picking) => Ok(Self::Picking),
+            Some(Window::Picking) => Ok(Self::Picking {
+                sole: (sole_left_ms > 0).then(|| SoleCountdown {
+                    name,
+                    left: Duration::from_millis(sole_left_ms.into()),
+                }),
+            }),
             Some(Window::Picked) => Ok(Self::Picked { name }),
             Some(Window::Pairing) => Ok(Self::Pairing),
             None => Err(unknown("pairing window")),
@@ -745,6 +766,7 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
             w.passkey,
             read_name(&w.pairing_name),
             w.passkey_entered,
+            w.sole_left_ms,
         )?,
         link: read_link(&w, protocol),
         slots,
@@ -1153,6 +1175,13 @@ pub(crate) mod tests {
         parse_hex(&fixture_text(name))
     }
 
+    pub(crate) fn one_heard() -> Vec<u8> {
+        let mut heard = fixture("heard.hex");
+        heard[0] = 1;
+        heard.truncate(1 + diagwire::HEARD_LEN);
+        heard
+    }
+
     fn passkey_window(passkey: u32, name: Option<&str>, entry: PasskeyEntry) -> PairingWindow {
         PairingWindow::PasskeyAwaited(AwaitedPasskey {
             passkey,
@@ -1256,7 +1285,10 @@ pub(crate) mod tests {
             let (code, passkey, name, entered) = match window {
                 PairingWindow::Closed => (Window::Closed, 0, None, 0),
                 PairingWindow::Open => (Window::Open, 0, None, 0),
-                PairingWindow::Picking => (Window::Picking, 0, None, 0),
+                PairingWindow::Picking { sole } => {
+                    s.sole_left_ms = sole.as_ref().map_or(0, |c| c.left.as_millis() as u16);
+                    (Window::Picking, 0, sole.and_then(|c| c.name), 0)
+                }
                 PairingWindow::Picked { name } => (Window::Picked, 0, name, 0),
                 PairingWindow::Pairing => (Window::Pairing, 0, None, 0),
                 PairingWindow::PasskeyAwaited(a) => {
@@ -1843,10 +1875,26 @@ pub(crate) mod tests {
 
     #[test]
     fn a_window_waiting_for_a_pick_reads_as_picking() {
-        let payload = status_with_window(Protocol::Bluetooth, PairingWindow::Picking, 0);
+        let picking = PairingWindow::Picking { sole: None };
+        let payload = status_with_window(Protocol::Bluetooth, picking.clone(), 0);
         assert_eq!(
             read_status(&payload).unwrap().unwrap().pairing_window,
-            PairingWindow::Picking
+            picking
+        );
+    }
+
+    #[test]
+    fn a_picking_window_carries_the_count_down_to_its_only_device() {
+        let picking = PairingWindow::Picking {
+            sole: Some(SoleCountdown {
+                name: Some("MX Keys".into()),
+                left: Duration::from_millis(3200),
+            }),
+        };
+        let payload = status_with_window(Protocol::Bluetooth, picking.clone(), 0);
+        assert_eq!(
+            read_status(&payload).unwrap().unwrap().pairing_window,
+            picking
         );
     }
 
@@ -2006,8 +2054,8 @@ pub(crate) mod tests {
     #[test]
     fn an_older_dongle_is_told_to_take_this_tools_firmware() {
         assert_eq!(
-            refusal(8),
-            "the dongle speaks diagnostic protocol 8, this tool 9; flash the firmware from this \
+            refusal(9),
+            "the dongle speaks diagnostic protocol 9, this tool 10; flash the firmware from this \
              tool's release with `spare-dongle flash`"
         );
     }
@@ -2015,8 +2063,8 @@ pub(crate) mod tests {
     #[test]
     fn a_newer_dongle_is_told_to_take_its_releases_tool() {
         assert_eq!(
-            refusal(10),
-            "the dongle speaks diagnostic protocol 10, this tool 9; install the spare-dongle tool \
+            refusal(11),
+            "the dongle speaks diagnostic protocol 11, this tool 10; install the spare-dongle tool \
              from the firmware's release"
         );
     }

@@ -23,7 +23,7 @@ use modal::*;
 use crate::device::{self, Device, Lost, Transport};
 use crate::format::{
     KEYBOARD_PAIRING, LinkHealth, Tone, device_at, heard_lines, pairing_how, pairing_picked,
-    passkey_prompt, sentence, slot_health,
+    passkey_prompt, sentence, slot_health, sole_pairs_in,
 };
 use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, PasskeyEntry, Protocol,
@@ -547,7 +547,10 @@ impl<T: Transport> Session<T> {
     }
 
     fn reread_heard(&mut self) -> Result<()> {
-        self.heard = if self.history.status.pairing_window == PairingWindow::Picking {
+        self.heard = if matches!(
+            self.history.status.pairing_window,
+            PairingWindow::Picking { .. }
+        ) {
             self.device.heard()?
         } else {
             Vec::new()
@@ -638,15 +641,27 @@ impl<T: Transport> Session<T> {
         let (title, body) = match &self.history.status.pairing_window {
             PairingWindow::Closed => return None,
             PairingWindow::Pairing => ("Pairing", vec![paragraph(&sentence(KEYBOARD_PAIRING))]),
-            PairingWindow::Open | PairingWindow::Picking => {
+            window @ (PairingWindow::Open | PairingWindow::Picking { .. }) => {
                 let how = paragraph(&sentence(pairing_how(self.protocol())));
                 let lines = heard_lines(&self.heard)
                     .into_iter()
                     .map(|line| vec![toned_line(line)]);
-                if !self.heard.is_empty() {
-                    keys.push((format!("1-{}", self.heard.len()), "pick".to_string()));
-                }
-                ("Pairing open", std::iter::once(how).chain(lines).collect())
+                let numbers = match self.heard.len() {
+                    0 => None,
+                    1 => Some("1".to_string()),
+                    n => Some(format!("1-{n}")),
+                };
+                keys.extend(numbers.map(|n| (n, "pick".to_string())));
+                let countdown = match window {
+                    PairingWindow::Picking { sole: Some(c) } => Some(paragraph(&sentence(
+                        &sole_pairs_in(c.name.as_deref(), c.left),
+                    ))),
+                    _ => None,
+                };
+                (
+                    "Pairing open",
+                    std::iter::once(how).chain(lines).chain(countdown).collect(),
+                )
             }
             PairingWindow::Picked { name } => (
                 "Pairing open",
@@ -781,7 +796,7 @@ impl<T: Transport> App<T> {
         };
         match session.history.status.pairing_window {
             PairingWindow::PasskeyAwaited(_)
-            | PairingWindow::Picking
+            | PairingWindow::Picking { .. }
             | PairingWindow::Picked { .. } => crate::cli::PAIRING_POLL,
             PairingWindow::Closed | PairingWindow::Open | PairingWindow::Pairing => POLL_EVERY,
         }
