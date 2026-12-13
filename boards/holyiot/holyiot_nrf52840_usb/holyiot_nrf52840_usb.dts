@@ -38,9 +38,17 @@
 	reg = <0x20000000 0x3ff00>;
 };
 
+/* Neither DCC nor DCCH has an inductor fitted, so REG0 and REG1 must stay in LDO mode. */
+&reg0 {
+	status = "disabled";
+};
+
+&reg1 {
+	regulator-initial-mode = <NRF5X_REG_MODE_LDO>;
+};
+
 &uicr {
 	nfct-pins-as-gpios;
-	gpio-as-nreset;
 };
 
 &gpiote {
