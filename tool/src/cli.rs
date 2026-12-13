@@ -177,25 +177,28 @@ pub fn open_nuphy(
 }
 
 fn window_state(window: &PairingWindow) -> String {
-    match window {
-        PairingWindow::Closed => "closed".into(),
-        PairingWindow::Pairing => format::KEYBOARD_PAIRING.into(),
-        PairingWindow::Open { .. } => "open".into(),
+    let detail = match window {
+        PairingWindow::Closed => return "closed".into(),
+        PairingWindow::Pairing => return format::KEYBOARD_PAIRING.into(),
+        PairingWindow::Open { .. } => None,
         PairingWindow::Picking { sole: None, .. } => {
-            "open, waiting for a device to be picked".into()
+            Some("waiting for a device to be picked".into())
         }
         PairingWindow::Picking { sole: Some(c), .. } => {
-            format!("open, {}", format::sole_pairs_in(c.name.as_deref(), c.left))
+            Some(format::sole_pairs_in(c.name.as_deref(), c.left))
         }
-        PairingWindow::Picked { name, .. } => {
-            format!("open, {}", format::pairing_picked(name.as_deref()))
-        }
-        PairingWindow::PasskeyAwaited(a) => format!(
-            "open, {}: {}",
+        PairingWindow::Picked { name, .. } => Some(format::pairing_picked(name.as_deref())),
+        PairingWindow::PasskeyAwaited(a) => Some(format!(
+            "{}: {}",
             format::waits_for_passkey(format::waiting_device(a)),
             format::passkey_entry(a)
-        ),
-    }
+        )),
+    };
+    std::iter::once("open".to_string())
+        .chain(window.closes_in().map(format::closes_in))
+        .chain(detail)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Often enough to follow each click of a passkey and the devices heard while pairing.
@@ -933,7 +936,15 @@ mod tests {
                 name: Some("MX Keys".into()),
                 closes_in: Duration::from_secs(42),
             }),
-            "open, pairing MX Keys"
+            "open, closes in 42 s, pairing MX Keys"
+        );
+    }
+
+    #[test]
+    fn the_pairing_row_puts_the_seconds_left_before_the_device_heard_alone() {
+        assert_eq!(
+            window_state(&counting_down(3)),
+            "open, closes in 42 s, MX Master 3S pairs in 3 s unless another device is heard"
         );
     }
 
@@ -1820,7 +1831,7 @@ mod tests {
                 "firmware  0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID 3b0bdcb98d22e021",
                 "protocol  NuPhy",
                 "link      connected on channel 26 (paired 26 30 34)",
-                "pairing   open, offers channels 62 52 44, set by hand",
+                "pairing   open, closes in 30 s, offers channels 62 52 44, set by hand",
                 "usb       live",
                 "uptime    50d 02:25:19, reset by pin",
                 "counters  invalid 1 dropped 2 usb-retries 5 merges 6 surveys 7",
@@ -1856,7 +1867,7 @@ mod tests {
                 "firmware  0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID 3b0bdcb98d22e021",
                 "protocol  Unifying",
                 "link      connected on channel 62",
-                "pairing   open",
+                "pairing   open, closes in 30 s",
                 "usb       live",
                 "uptime    50d 02:25:19, reset by pin",
                 "counters  invalid 1 dropped 2 usb-retries 5 merges 6",
