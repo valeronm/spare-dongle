@@ -176,7 +176,8 @@ void btpair_status(const struct btpair *p, uint64_t now_ms, struct diag_status *
 
 	st->passkey = 0;
 	st->passkey_entered = 0;
-	st->sole_left_ms = 0;
+	st->sole_left_s = 0;
+	pairwin_status(&p->window, now_ms, st);
 	memset(st->pairing_name, 0, sizeof(st->pairing_name));
 	switch (btpair_state(p, now_ms)) {
 	case BTPAIR_CLOSED:
@@ -187,7 +188,7 @@ void btpair_status(const struct btpair *p, uint64_t now_ms, struct diag_status *
 		sole = sole_heard(p, now_ms, &left_ms);
 		if (sole != NULL) {
 			/* The pick runs after the status is built, and zero reads as no count. */
-			st->sole_left_ms = left_ms > 0 ? (uint16_t)left_ms : 1;
+			st->sole_left_s = left_ms > 0 ? pairwin_seconds_up(left_ms) : 1;
 			memcpy(st->pairing_name, sole->name, sizeof(st->pairing_name));
 		}
 		break;

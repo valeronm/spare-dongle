@@ -130,14 +130,14 @@ static void the_only_device_heard_counts_down_then_is_picked(void)
 	wants(&keyboard, 0);
 	st = status(1000);
 	CHECK_EQ(st.pairing_window, DIAG_WINDOW_PICKING);
-	CHECK_EQ(st.sole_left_ms, DIAG_SOLE_PICK_MS - 1000);
+	CHECK_EQ(st.sole_left_s, DIAG_SOLE_PICK_MS / 1000 - 1);
 	CHECK(named(st.pairing_name, "MX Keys"));
 	wants(&keyboard, DIAG_SOLE_PICK_MS - 1);
 	CHECK(!btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS - 1));
 	CHECK(btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS));
 	st = status(DIAG_SOLE_PICK_MS);
 	CHECK_EQ(st.pairing_window, DIAG_WINDOW_PICKED);
-	CHECK_EQ(st.sole_left_ms, 0);
+	CHECK_EQ(st.sole_left_s, 0);
 	CHECK(named(st.pairing_name, "MX Keys"));
 	CHECK_EQ(wants(&keyboard, DIAG_SOLE_PICK_MS), BTPOLICY_CONNECT);
 	CHECK(!btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS));
@@ -151,7 +151,7 @@ static void a_device_whose_count_has_run_out_still_shows_a_count(void)
 	btpair_open_to_pick(&pair, 0);
 	wants(&keyboard, 0);
 	wants(&keyboard, DIAG_SOLE_PICK_MS - 1);
-	CHECK_EQ(status(DIAG_SOLE_PICK_MS).sole_left_ms, 1);
+	CHECK_EQ(status(DIAG_SOLE_PICK_MS).sole_left_s, 1);
 }
 
 static void two_devices_heard_are_not_counted_down(void)
@@ -169,7 +169,7 @@ static void two_devices_heard_are_not_counted_down(void)
 	CHECK(!btpair_pick_sole(&pair, DIAG_SOLE_PICK_MS));
 	st = status(DIAG_SOLE_PICK_MS);
 	CHECK_EQ(st.pairing_window, DIAG_WINDOW_PICKING);
-	CHECK_EQ(st.sole_left_ms, 0);
+	CHECK_EQ(st.sole_left_s, 0);
 	CHECK(named(st.pairing_name, ""));
 }
 
@@ -196,7 +196,7 @@ static void no_device_is_picked_unasked_outside_picking(void)
 	btpair_open_to_pick(&pair, 0);
 	wants(&keyboard, DIAG_PICK_WINDOW_MS - DIAG_SOLE_PICK_MS + 1);
 	CHECK(!btpair_pick_sole(&pair, DIAG_PICK_WINDOW_MS));
-	CHECK_EQ(status(DIAG_PICK_WINDOW_MS).sole_left_ms, 0);
+	CHECK_EQ(status(DIAG_PICK_WINDOW_MS).sole_left_s, 0);
 }
 
 static void a_device_with_an_all_zero_address_can_be_picked(void)
@@ -273,6 +273,21 @@ static void a_clicked_passkey_holds_the_window_and_counts_the_clicks(void)
 	CHECK(!btpair_attempt_failed(&pair, 1, false, 10 * DIAG_PICK_WINDOW_MS));
 	CHECK(btpair_attempt_failed(&pair, 0, false, 10 * DIAG_PICK_WINDOW_MS));
 	CHECK_EQ(status(10 * DIAG_PICK_WINDOW_MS).pairing_window, DIAG_WINDOW_CLOSED);
+}
+
+static void a_window_counts_its_seconds_left_until_a_passkey_holds_it(void)
+{
+	struct btpolicy_advert keyboard = new_keyboard(1);
+
+	start();
+	btpair_open_to_pick(&pair, 0);
+	CHECK_EQ(status(0).pairing_left_s, DIAG_PICK_WINDOW_MS / 1000);
+	wants(&keyboard, 0);
+	CHECK(btpair_pick(&pair, keyboard.addr, 1500));
+	CHECK_EQ(status(1500).pairing_left_s, DIAG_PICK_WINDOW_MS / 1000 - 1);
+	btpair_passkey_awaited(&pair, 0, 123456, false, "MX Keys", 2000);
+	CHECK_EQ(status(2000).pairing_left_s, 0);
+	CHECK_EQ(status(DIAG_PICK_WINDOW_MS + 1).pairing_left_s, 0);
 }
 
 static void the_pick_holds_while_the_picked_device_waits_for_its_passkey(void)
@@ -408,6 +423,7 @@ int main(void)
 	RUN(only_a_device_heard_while_picking_can_be_picked);
 	RUN(a_window_that_runs_out_reads_closed_and_forgets_the_pick);
 	RUN(a_clicked_passkey_holds_the_window_and_counts_the_clicks);
+	RUN(a_window_counts_its_seconds_left_until_a_passkey_holds_it);
 	RUN(the_pick_holds_while_the_picked_device_waits_for_its_passkey);
 	RUN(a_typed_passkey_counts_no_keypresses);
 	RUN(a_passkey_in_a_closed_window_is_not_held);

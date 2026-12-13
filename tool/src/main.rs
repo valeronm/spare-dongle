@@ -165,7 +165,11 @@ fn main() -> Result<()> {
         Cmd::Pair => {
             let (mut dev, s) = device::open(serial)?;
             dev.pair()?;
-            println!("{}", format::pairing_open(s.protocol()));
+            let opened = dev.status()?;
+            println!(
+                "{}",
+                format::pairing_open(s.protocol(), &opened.pairing_window)
+            );
             if s.protocol() == Protocol::Bluetooth {
                 let stdout = std::io::stdout();
                 let terminal = std::io::IsTerminal::is_terminal(&stdout);

@@ -217,7 +217,7 @@ static void fill_status(struct diag_status *s, uint8_t slot, uint64_t now_ms)
 	const uint8_t *forced;
 
 	ARG_UNUSED(slot);
-	s->pairing_window = link_window(&link, now_ms);
+	link_window_status(&link, now_ms, s);
 	s->channel = link.channel;
 	s->last_rssi = keyboard_rssi;
 	if (heard) {

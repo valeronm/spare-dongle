@@ -543,14 +543,18 @@ pub struct Status {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PairingWindow {
     Closed,
-    Open,
+    Open {
+        closes_in: Duration,
+    },
     /// Waiting for the user to pick a device the dongle heard.
     Picking {
+        closes_in: Duration,
         sole: Option<SoleCountdown>,
     },
     /// Waiting for the picked device to pair or ask for a passkey.
     Picked {
         name: Option<String>,
+        closes_in: Duration,
     },
     PasskeyAwaited(AwaitedPasskey),
     /// A keyboard is pairing, which may go on after the window's time has run out.
@@ -597,8 +601,10 @@ impl PairingWindow {
         passkey: u32,
         name: Option<String>,
         entered: u8,
-        sole_left_ms: u16,
+        sole_left_s: u16,
+        pairing_left_s: u16,
     ) -> Result<Self> {
+        let closes_in = Duration::from_secs(pairing_left_s.into());
         let awaited = |entry, name| {
             Self::PasskeyAwaited(AwaitedPasskey {
                 passkey,
@@ -608,7 +614,7 @@ impl PairingWindow {
         };
         match Window::from_code(window) {
             Some(Window::Closed) => Ok(Self::Closed),
-            Some(Window::Open) => Ok(Self::Open),
+            Some(Window::Open) => Ok(Self::Open { closes_in }),
             Some(Window::PasskeyAwaited) => Ok(awaited(PasskeyEntry::Typed, name)),
             Some(Window::PasskeyClicked) => Ok(awaited(
                 PasskeyEntry::Clicked {
@@ -617,14 +623,25 @@ impl PairingWindow {
                 name,
             )),
             Some(Window::Picking) => Ok(Self::Picking {
-                sole: (sole_left_ms > 0).then(|| SoleCountdown {
+                closes_in,
+                sole: (sole_left_s > 0).then(|| SoleCountdown {
                     name,
-                    left: Duration::from_millis(sole_left_ms.into()),
+                    left: Duration::from_secs(sole_left_s.into()),
                 }),
             }),
-            Some(Window::Picked) => Ok(Self::Picked { name }),
+            Some(Window::Picked) => Ok(Self::Picked { name, closes_in }),
             Some(Window::Pairing) => Ok(Self::Pairing),
             None => Err(unknown("pairing window")),
+        }
+    }
+
+    /// The time before a window that runs on the clock closes; `None` for one closed or held.
+    pub fn closes_in(&self) -> Option<Duration> {
+        match self {
+            Self::Open { closes_in }
+            | Self::Picking { closes_in, .. }
+            | Self::Picked { closes_in, .. } => Some(*closes_in),
+            Self::Closed | Self::PasskeyAwaited(_) | Self::Pairing => None,
         }
     }
 
@@ -766,7 +783,8 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
             w.passkey,
             read_name(&w.pairing_name),
             w.passkey_entered,
-            w.sole_left_ms,
+            w.sole_left_s,
+            w.pairing_left_s,
         )?,
         link: read_link(&w, protocol),
         slots,
@@ -1282,14 +1300,15 @@ pub(crate) mod tests {
     ) -> Vec<u8> {
         edited("status.hex", |s| {
             run(s, protocol as u8);
+            s.pairing_left_s = window.closes_in().map_or(0, |left| left.as_secs() as u16);
             let (code, passkey, name, entered) = match window {
                 PairingWindow::Closed => (Window::Closed, 0, None, 0),
-                PairingWindow::Open => (Window::Open, 0, None, 0),
-                PairingWindow::Picking { sole } => {
-                    s.sole_left_ms = sole.as_ref().map_or(0, |c| c.left.as_millis() as u16);
+                PairingWindow::Open { .. } => (Window::Open, 0, None, 0),
+                PairingWindow::Picking { sole, .. } => {
+                    s.sole_left_s = sole.as_ref().map_or(0, |c| c.left.as_secs() as u16);
                     (Window::Picking, 0, sole.and_then(|c| c.name), 0)
                 }
-                PairingWindow::Picked { name } => (Window::Picked, 0, name, 0),
+                PairingWindow::Picked { name, .. } => (Window::Picked, 0, name, 0),
                 PairingWindow::Pairing => (Window::Pairing, 0, None, 0),
                 PairingWindow::PasskeyAwaited(a) => {
                     let (code, entered) = match a.entry {
@@ -1344,7 +1363,9 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn opened(mut s: Status) -> Status {
-        s.pairing_window = PairingWindow::Open;
+        s.pairing_window = PairingWindow::Open {
+            closes_in: Duration::from_secs(30),
+        };
         s
     }
 
@@ -1584,7 +1605,9 @@ pub(crate) mod tests {
                 minute_oldest: 60,
                 events_total: 600,
                 events_oldest: 88,
-                pairing_window: PairingWindow::Open,
+                pairing_window: PairingWindow::Open {
+                    closes_in: Duration::ZERO,
+                },
                 link: Link::Nuphy(NuphyLink {
                     own: Some([26, 30, 34]),
                     forced: Some([62, 52, 44]),
@@ -1875,7 +1898,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_window_waiting_for_a_pick_reads_as_picking() {
-        let picking = PairingWindow::Picking { sole: None };
+        let picking = PairingWindow::Picking {
+            closes_in: Duration::from_secs(42),
+            sole: None,
+        };
         let payload = status_with_window(Protocol::Bluetooth, picking.clone(), 0);
         assert_eq!(
             read_status(&payload).unwrap().unwrap().pairing_window,
@@ -1886,9 +1912,10 @@ pub(crate) mod tests {
     #[test]
     fn a_picking_window_carries_the_count_down_to_its_only_device() {
         let picking = PairingWindow::Picking {
+            closes_in: Duration::from_secs(42),
             sole: Some(SoleCountdown {
                 name: Some("MX Keys".into()),
-                left: Duration::from_millis(3200),
+                left: Duration::from_secs(4),
             }),
         };
         let payload = status_with_window(Protocol::Bluetooth, picking.clone(), 0);
@@ -1899,6 +1926,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_open_window_carries_its_time_left() {
+        let open = PairingWindow::Open {
+            closes_in: Duration::from_secs(27),
+        };
+        let payload = status_with_window(Protocol::Nuphy, open.clone(), 0);
+        assert_eq!(read_status(&payload).unwrap().unwrap().pairing_window, open);
+    }
+
+    #[test]
     fn a_picked_window_carries_the_device_name() {
         let payload = edit(&fixture("status-slot1.hex"), |s| {
             s.pairing_window = Window::Picked as u8;
@@ -1906,7 +1942,8 @@ pub(crate) mod tests {
         assert_eq!(
             read_status(&payload).unwrap().unwrap().pairing_window,
             PairingWindow::Picked {
-                name: Some("MX Keys".into())
+                name: Some("MX Keys".into()),
+                closes_in: Duration::ZERO,
             }
         );
     }

@@ -125,8 +125,8 @@ void link_set_host_suspended(struct link *l, bool suspended);
 void link_open_pairing(struct link *l, uint64_t now_ms);
 /* True past the window's time while a keyboard holds it open. */
 bool link_pairing_open(const struct link *l, uint64_t now_ms);
-/* DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
-enum diag_window link_window(const struct link *l, uint64_t now_ms);
+/* The window is DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
+void link_window_status(const struct link *l, uint64_t now_ms, struct diag_status *st);
 bool link_connected(const struct link *l);
 
 /* Makes channel, one of the keyboard's non-pairing channels, the home of a paired link with

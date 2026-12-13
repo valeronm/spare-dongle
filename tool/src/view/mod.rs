@@ -22,8 +22,8 @@ use modal::*;
 
 use crate::device::{self, Device, Lost, Transport};
 use crate::format::{
-    KEYBOARD_PAIRING, LinkHealth, Tone, device_at, heard_lines, pairing_how, pairing_picked,
-    passkey_prompt, sentence, slot_health, sole_pairs_in,
+    KEYBOARD_PAIRING, LinkHealth, Tone, closes_in, device_at, heard_lines, pairing_how,
+    pairing_picked, passkey_prompt, sentence, slot_health, sole_pairs_in,
 };
 use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, PasskeyEntry, Protocol,
@@ -164,6 +164,15 @@ impl Dongles<device::HidTransport> for Usb {
     }
 }
 
+/// The box's sections with any empty one left out, set apart by blank lines.
+fn sections<const N: usize>(parts: [Vec<Vec<Line<'static>>>; N]) -> Vec<Vec<Line<'static>>> {
+    let shown: Vec<_> = parts
+        .into_iter()
+        .filter(|section| !section.is_empty())
+        .collect();
+    shown.join(&vec![Line::default()])
+}
+
 /// The dongle `tab` steps to: the one after `shown` among `found`, or the first while `shown` is
 /// not found; `None` while no other dongle is found.
 fn next_dongle<'a>(found: &'a [String], shown: Option<&str>) -> Option<&'a String> {
@@ -217,11 +226,16 @@ pub fn run(serial: Option<String>) -> Result<()> {
 impl<T: Transport> App<T> {
     fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         let mut last_poll: Option<Instant> = None;
+        let mut last_tick: Option<Instant> = None;
         let mut title = String::new();
         loop {
-            if last_poll.is_none_or(|t| t.elapsed() >= self.poll_every()) {
+            if last_poll.is_none_or(|t| t.elapsed() >= POLL_EVERY) {
                 self.poll();
                 last_poll = Some(Instant::now());
+                last_tick = last_poll;
+            } else if last_tick.is_none_or(|t| t.elapsed() >= self.poll_every()) {
+                self.tick_window();
+                last_tick = Some(Instant::now());
             }
             let now = terminal_title(self.connection.status());
             if now != title {
@@ -252,6 +266,15 @@ impl<T: Transport> App<T> {
                 }
                 None => {}
             }
+        }
+    }
+
+    /// Skips the reads only a full poll needs.
+    fn tick_window(&mut self) {
+        if let Some(session) = self.session_mut()
+            && let Err(e) = session.refresh_window()
+        {
+            self.disconnect(&e);
         }
     }
 
@@ -535,6 +558,20 @@ impl<T: Transport> Session<T> {
             .and_then(|s| self.history.refresh(&mut self.device, s))
             .and_then(|()| self.reread_pane())
             .and_then(|()| self.reread_heard());
+        self.settle(refreshed)
+    }
+
+    /// A restart shows in the uptime, which only a full refresh compares.
+    fn refresh_window(&mut self) -> Result<()> {
+        let read = self
+            .device
+            .status()
+            .map(|s| self.history.status.pairing_window = s.pairing_window)
+            .and_then(|()| self.reread_heard());
+        self.settle(read)
+    }
+
+    fn settle(&mut self, refreshed: Result<()>) -> Result<()> {
         match refreshed {
             Ok(()) => self.refresh_error = None,
             Err(e) if e.is::<Lost>() => return Err(e),
@@ -638,10 +675,15 @@ impl<T: Transport> Session<T> {
 
     fn pairing_modal(&self) -> Option<Modal> {
         let mut keys = Vec::new();
-        let (title, body) = match &self.history.status.pairing_window {
+        let window = &self.history.status.pairing_window;
+        let closing = |left: Duration| vec![paragraph(&sentence(&closes_in(left)))];
+        let (title, body) = match window {
             PairingWindow::Closed => return None,
             PairingWindow::Pairing => ("Pairing", vec![paragraph(&sentence(KEYBOARD_PAIRING))]),
-            window @ (PairingWindow::Open | PairingWindow::Picking { .. }) => {
+            PairingWindow::Open { closes_in: left }
+            | PairingWindow::Picking {
+                closes_in: left, ..
+            } => {
                 let how = paragraph(&sentence(pairing_how(self.protocol())));
                 let list: Vec<_> = heard_lines(&self.heard)
                     .into_iter()
@@ -654,21 +696,23 @@ impl<T: Transport> Session<T> {
                 };
                 keys.extend(numbers.map(|n| (n, "pick".to_string())));
                 let countdown = match window {
-                    PairingWindow::Picking { sole: Some(c) } => vec![paragraph(&sentence(
+                    PairingWindow::Picking { sole: Some(c), .. } => vec![paragraph(&sentence(
                         &sole_pairs_in(c.name.as_deref(), c.left),
                     ))],
                     _ => Vec::new(),
                 };
-                let sections: Vec<_> = [vec![how], list, countdown]
-                    .into_iter()
-                    .filter(|section| !section.is_empty())
-                    .collect();
-                ("Pairing open", sections.join(&vec![Line::default()]))
+                (
+                    "Pairing open",
+                    sections([vec![how], list, countdown, closing(*left)]),
+                )
             }
-            PairingWindow::Picked { name } => (
-                "Pairing open",
-                vec![paragraph(&sentence(&pairing_picked(name.as_deref())))],
-            ),
+            PairingWindow::Picked {
+                name,
+                closes_in: left,
+            } => {
+                let picked = vec![paragraph(&sentence(&pairing_picked(name.as_deref())))];
+                ("Pairing open", sections([picked, closing(*left)]))
+            }
             PairingWindow::PasskeyAwaited(a) => {
                 let prompt = passkey_prompt(a);
                 let next = tone_style(Tone::Passkey).add_modifier(Modifier::REVERSED);
@@ -798,9 +842,10 @@ impl<T: Transport> App<T> {
         };
         match session.history.status.pairing_window {
             PairingWindow::PasskeyAwaited(_)
+            | PairingWindow::Open { .. }
             | PairingWindow::Picking { .. }
             | PairingWindow::Picked { .. } => crate::cli::PAIRING_POLL,
-            PairingWindow::Closed | PairingWindow::Open | PairingWindow::Pairing => POLL_EVERY,
+            PairingWindow::Closed | PairingWindow::Pairing => POLL_EVERY,
         }
     }
 

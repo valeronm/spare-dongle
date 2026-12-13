@@ -19,6 +19,31 @@ static void test_a_window_runs_for_30_s(void)
 	CHECK(!pairwin_is_open(&w, 5000 + DIAG_PAIR_WINDOW_MS));
 }
 
+static void test_an_open_window_counts_its_seconds_left_rounded_up(void)
+{
+	struct pairwin w = {0};
+
+	pairwin_open(&w, DIAG_PAIR_WINDOW_MS, 5000);
+	CHECK_EQ(pairwin_left_s(&w, 5000), DIAG_PAIR_WINDOW_MS / 1000);
+	CHECK_EQ(pairwin_left_s(&w, 5001), DIAG_PAIR_WINDOW_MS / 1000);
+	CHECK_EQ(pairwin_left_s(&w, 6000), DIAG_PAIR_WINDOW_MS / 1000 - 1);
+	CHECK_EQ(pairwin_left_s(&w, 5000 + DIAG_PAIR_WINDOW_MS - 1), 1);
+	CHECK_EQ(pairwin_left_s(&w, 5000 + DIAG_PAIR_WINDOW_MS), 0);
+}
+
+static void test_a_closed_or_held_window_counts_nothing(void)
+{
+	struct pairwin w = {0};
+
+	CHECK_EQ(pairwin_left_s(&w, 0), 0);
+	pairwin_open(&w, DIAG_PAIR_WINDOW_MS, 0);
+	CHECK(pairwin_hold(&w, 1, 1000));
+	CHECK_EQ(pairwin_left_s(&w, 1000), 0);
+	pairwin_open(&w, DIAG_PAIR_WINDOW_MS, 0);
+	pairwin_close(&w);
+	CHECK_EQ(pairwin_left_s(&w, 1000), 0);
+}
+
 static void test_a_window_runs_across_a_clock_wrap(void)
 {
 	struct pairwin w = {0};
@@ -164,6 +189,8 @@ int main(void)
 	RUN(test_a_window_opened_for_a_length_runs_that_long);
 	RUN(test_a_window_is_closed_until_opened);
 	RUN(test_a_window_runs_for_30_s);
+	RUN(test_an_open_window_counts_its_seconds_left_rounded_up);
+	RUN(test_a_closed_or_held_window_counts_nothing);
 	RUN(test_a_window_runs_across_a_clock_wrap);
 	RUN(test_opening_again_restarts_the_30_s);
 	RUN(test_a_pairing_closes_a_timed_window);

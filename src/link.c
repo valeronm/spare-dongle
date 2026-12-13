@@ -343,9 +343,9 @@ void link_open_pairing(struct link *l, uint64_t now_ms)
 	pairwin_open(&l->window, DIAG_PAIR_WINDOW_MS, now_ms);
 }
 
-enum diag_window link_window(const struct link *l, uint64_t now_ms)
+void link_window_status(const struct link *l, uint64_t now_ms, struct diag_status *st)
 {
-	return pairwin_window(&l->window, now_ms);
+	pairwin_status(&l->window, now_ms, st);
 }
 
 bool link_pairing_open(const struct link *l, uint64_t now_ms)

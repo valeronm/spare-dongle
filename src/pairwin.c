@@ -49,6 +49,20 @@ enum diag_window pairwin_window(const struct pairwin *w, uint64_t now_ms)
 	return pairwin_is_open(w, now_ms) ? DIAG_WINDOW_OPEN : DIAG_WINDOW_CLOSED;
 }
 
+uint16_t pairwin_left_s(const struct pairwin *w, uint64_t now_ms)
+{
+	if (pairwin_window(w, now_ms) != DIAG_WINDOW_OPEN) {
+		return 0;
+	}
+	return pairwin_seconds_up(w->length_ms - (now_ms - w->opened_ms));
+}
+
+void pairwin_status(const struct pairwin *w, uint64_t now_ms, struct diag_status *st)
+{
+	st->pairing_window = pairwin_window(w, now_ms);
+	st->pairing_left_s = pairwin_left_s(w, now_ms);
+}
+
 bool pairwin_ran_out(struct pairwin *w, uint64_t now_ms)
 {
 	if (!w->open || pairwin_is_open(w, now_ms)) {

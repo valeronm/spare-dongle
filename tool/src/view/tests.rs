@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use super::*;
 use crate::device::tests::{Fake, error_part, parts};
-use crate::format::{ChannelRole, pairing_open, uptime};
+use crate::format::{ChannelRole, pairing_how, uptime};
 use crate::protocol::REPORT_LEN;
 use crate::protocol::tests::{
     FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, held, mouse_status, nuphy, opened,
@@ -366,8 +366,8 @@ fn text_that_fits_stays_on_one_line() {
 
 #[test]
 fn a_message_breaks_between_words() {
-    let message = pairing_open(Protocol::Unifying);
-    let lines = texts(&flow(words(&message), " ", 80));
+    let message = pairing_how(Protocol::Unifying);
+    let lines = texts(&flow(words(message), " ", 80));
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines.iter().all(|l| l.chars().count() <= 80), "{lines:?}");
     assert_eq!(lines.join(" "), message);
@@ -1305,6 +1305,8 @@ fn the_pair_key_opens_pairing_without_asking() {
             "Switch the keyboard off and on, after holding an Easy-Switch",
             "key until it blinks fast if it has them",
             "",
+            "Closes in 42 s",
+            "",
             "esc hides"
         ]
     );
@@ -1428,9 +1430,12 @@ fn i_shows_the_board_the_firmware_and_the_reset_cause_until_any_key() {
 #[test]
 fn the_status_shows_pairing_open_in_either_mode() {
     let dongle_row = |s: &Status| dongle_lines(Some(s))[0].to_string();
-    assert!(dongle_row(&opened(status_of(Protocol::Unifying))).ends_with("   ◉ pairing open"));
+    assert!(
+        dongle_row(&opened(status_of(Protocol::Unifying)))
+            .ends_with("   ◉ pairing open, closes in 30 s")
+    );
     let mut s = opened(status_of(Protocol::Nuphy));
-    assert!(dongle_row(&s).ends_with("   ◉ pairing open"));
+    assert!(dongle_row(&s).ends_with("   ◉ pairing open, closes in 30 s"));
     s.pairing_window = PairingWindow::Closed;
     assert!(!dongle_row(&s).contains("pairing"));
 }
@@ -1575,6 +1580,8 @@ fn the_pair_key_in_nuphy_mode_says_to_hold_fn_4() {
             "Pairing open",
             "Hold Fn+4 on the keyboard for 3 s",
             "",
+            "Closes in 42 s",
+            "",
             "esc hides"
         ]
     );
@@ -1618,9 +1625,14 @@ fn keys_act_as_usual_under_the_pairing_box_and_a_question_covers_it() {
 fn refreshed_with_pairing(app: &mut App<Fake>, protocol: Protocol, open: bool) {
     let mut s = status_of(protocol);
     s.pairing_window = if open && protocol == Protocol::Bluetooth {
-        PairingWindow::Picking { sole: None }
+        PairingWindow::Picking {
+            closes_in: Duration::from_secs(42),
+            sole: None,
+        }
     } else if open {
-        PairingWindow::Open
+        PairingWindow::Open {
+            closes_in: Duration::from_secs(42),
+        }
     } else {
         PairingWindow::Closed
     };
@@ -1656,7 +1668,10 @@ fn app_hearing(heard: Vec<u8>) -> (App<Fake>, Sent) {
 fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
     let (mut app, sent) = app_hearing(crate::protocol::tests::fixture("heard.hex"));
     let mut s = status_of(Protocol::Bluetooth);
-    s.pairing_window = PairingWindow::Picking { sole: None };
+    s.pairing_window = PairingWindow::Picking {
+        closes_in: Duration::from_secs(42),
+        sole: None,
+    };
     s.minute_next = s.minute_oldest;
     s.events_total = s.events_oldest;
     app.refresh(Ok(s));
@@ -1669,6 +1684,8 @@ fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
             "",
             "1  mouse     MX Master 3S · Bolt  -60 dBm",
             "2  keyboard  MX Keys              -80 dBm",
+            "",
+            "Closes in 42 s",
             "",
             "1-2 pick  esc hides"
         ]
@@ -1692,9 +1709,10 @@ fn the_bluetooth_pairing_box_counts_down_to_pairing_the_only_device() {
     let (mut app, sent) = app_hearing(crate::protocol::tests::one_heard());
     let mut s = status_of(Protocol::Bluetooth);
     s.pairing_window = PairingWindow::Picking {
+        closes_in: Duration::from_secs(42),
         sole: Some(crate::protocol::SoleCountdown {
             name: Some("MX Master 3S".into()),
-            left: Duration::from_millis(4200),
+            left: Duration::from_secs(5),
         }),
     };
     s.minute_next = s.minute_oldest;
@@ -1710,6 +1728,8 @@ fn the_bluetooth_pairing_box_counts_down_to_pairing_the_only_device() {
             "1  mouse  MX Master 3S · Bolt  -60 dBm",
             "",
             "MX Master 3S pairs in 5 s unless another device is heard",
+            "",
+            "Closes in 42 s",
             "",
             "1 pick  esc hides"
         ]
@@ -1727,20 +1747,69 @@ fn the_bluetooth_pairing_box_names_the_picked_device() {
     let mut s = status_of(Protocol::Bluetooth);
     s.pairing_window = PairingWindow::Picked {
         name: Some("MX Master 3S".into()),
+        closes_in: Duration::from_secs(42),
     };
     let mut app = app_with(s);
     assert_eq!(
         boxed(&mut app),
-        ["Pairing open", "Pairing MX Master 3S", "", "esc hides"]
+        [
+            "Pairing open",
+            "Pairing MX Master 3S",
+            "",
+            "Closes in 42 s",
+            "",
+            "esc hides"
+        ]
     );
 }
 
 #[test]
-fn the_status_is_polled_faster_while_a_device_is_picked() {
+fn a_tick_while_pairing_is_open_reads_only_the_status_for_its_window() {
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = sent.clone();
+    let closing = crate::protocol::tests::status_with_window(
+        Protocol::Nuphy,
+        PairingWindow::Open {
+            closes_in: Duration::from_secs(29),
+        },
+        0,
+    );
+    let mut app = app_on(
+        Device::new(
+            Fake::new(move |req| {
+                seen.borrow_mut().push(req[0]);
+                let payload = if req[0] == Command::Status as u8 {
+                    closing.clone()
+                } else {
+                    vec![0, 0, 0, 0, 0]
+                };
+                parts(req[0], req[1], &payload)
+            }),
+            0,
+        ),
+        opened(status_of(Protocol::Nuphy)),
+    );
+    app.tick_window();
+    assert_eq!(*sent.borrow(), [Command::Status as u8]);
+    let row = dongle_lines(app.connection.status())[0].to_string();
+    assert!(row.ends_with("◉ pairing open, closes in 29 s"), "{row}");
+}
+
+#[test]
+fn the_status_is_polled_faster_while_pairing_is_open() {
     let mut s = status_of(Protocol::Bluetooth);
-    s.pairing_window = PairingWindow::Picking { sole: None };
+    let closes_in = Duration::from_secs(42);
+    s.pairing_window = PairingWindow::Open { closes_in };
     assert_eq!(app_with(s.clone()).poll_every(), crate::cli::PAIRING_POLL);
-    s.pairing_window = PairingWindow::Picked { name: None };
+    s.pairing_window = PairingWindow::Picking {
+        closes_in,
+        sole: None,
+    };
+    assert_eq!(app_with(s.clone()).poll_every(), crate::cli::PAIRING_POLL);
+    s.pairing_window = PairingWindow::Picked {
+        name: None,
+        closes_in,
+    };
     assert_eq!(app_with(s.clone()).poll_every(), crate::cli::PAIRING_POLL);
     s.pairing_window = PairingWindow::Closed;
     assert_eq!(app_with(s).poll_every(), POLL_EVERY);
@@ -2375,7 +2444,7 @@ fn the_dongle_box_holds_the_dongle_and_channels_and_the_device_box_the_link_and_
     assert_eq!(
         inside_box(&rows[1]),
         format!(
-            "dongle    usb live   up {}   ◉ pairing open",
+            "dongle    usb live   up {}   ◉ pairing open, closes in 30 s",
             uptime(s.uptime_ms)
         )
     );
@@ -2600,7 +2669,10 @@ fn the_link_state_and_signal_are_colored_by_how_good_they_are() {
     let mut weak = status_of(Protocol::Nuphy);
     held(&mut weak.device).signal = Some(-80);
     assert_eq!(cell_at(&status_box(&weak), LINK, "-80 dBm").fg, Color::Red);
-    assert_eq!(cell_at(&terminal, 1, "◉ pairing open").fg, Color::Cyan);
+    assert_eq!(
+        cell_at(&terminal, 1, "◉ pairing open, closes in 30 s").fg,
+        Color::Cyan
+    );
     let terminal = status_box(&unpaired(Protocol::Unifying));
     assert_eq!(cell_at(&terminal, LINK, "· not paired").fg, Color::Red);
 }

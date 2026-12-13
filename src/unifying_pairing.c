@@ -179,9 +179,10 @@ bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now
 	return pairwin_is_open(&p->window, now_ms);
 }
 
-enum diag_window unifying_pairing_window(const struct unifying_pairing *p, uint64_t now_ms)
+void unifying_pairing_status(const struct unifying_pairing *p, uint64_t now_ms,
+			     struct diag_status *st)
 {
-	return pairwin_window(&p->window, now_ms);
+	pairwin_status(&p->window, now_ms, st);
 }
 
 uint8_t unifying_sweep_channel(struct unifying_sweep *s, const struct unifying_pairing *p,

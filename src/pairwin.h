@@ -26,6 +26,15 @@ uint8_t pairwin_holder(const struct pairwin *w);
 bool pairwin_end_attempt(struct pairwin *w, uint8_t holder);
 /* DIAG_WINDOW_PAIRING while a holder pairs, otherwise open or closed. */
 enum diag_window pairwin_window(const struct pairwin *w, uint64_t now_ms);
+/* Rounds up, so a countdown still running never reads 0. */
+static inline uint16_t pairwin_seconds_up(uint64_t ms)
+{
+	return (uint16_t)((ms + 999) / 1000);
+}
+
+/* Seconds before an open window closes; zero for a closed or held one. */
+uint16_t pairwin_left_s(const struct pairwin *w, uint64_t now_ms);
+void pairwin_status(const struct pairwin *w, uint64_t now_ms, struct diag_status *st);
 /* Returns true once when a window that was open has passed its length, and closes it. */
 bool pairwin_ran_out(struct pairwin *w, uint64_t now_ms);
 

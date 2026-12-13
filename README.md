@@ -126,8 +126,8 @@ Unifying link key or Bluetooth bond keys.
 ## Pairing
 
 `spare-dongle pair`, or `a` in the live view, opens pairing for 30 seconds, or 60 in Bluetooth
-mode. Plugging the dongle in opens nothing. A device that starts pairing keeps it open until it
-pairs or fails, and a failed attempt closes pairing.
+mode, and the live view counts down the seconds left. Plugging the dongle in opens nothing. A device
+that starts pairing keeps it open until it pairs or fails, and a failed attempt closes pairing.
 
 A connected NuPhy keyboard keeps `spare-dongle pair` from hearing another one, so switch it off
 first.

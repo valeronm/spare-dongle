@@ -180,12 +180,14 @@ fn window_state(window: &PairingWindow) -> String {
     match window {
         PairingWindow::Closed => "closed".into(),
         PairingWindow::Pairing => format::KEYBOARD_PAIRING.into(),
-        PairingWindow::Open => "open".into(),
-        PairingWindow::Picking { sole: None } => "open, waiting for a device to be picked".into(),
-        PairingWindow::Picking { sole: Some(c) } => {
+        PairingWindow::Open { .. } => "open".into(),
+        PairingWindow::Picking { sole: None, .. } => {
+            "open, waiting for a device to be picked".into()
+        }
+        PairingWindow::Picking { sole: Some(c), .. } => {
             format!("open, {}", format::sole_pairs_in(c.name.as_deref(), c.left))
         }
-        PairingWindow::Picked { name } => {
+        PairingWindow::Picked { name, .. } => {
             format!("open, {}", format::pairing_picked(name.as_deref()))
         }
         PairingWindow::PasskeyAwaited(a) => format!(
@@ -311,11 +313,11 @@ pub fn follow_pairing<T: Transport>(
     let s = loop {
         let s = dev.status()?;
         let closed = match &s.pairing_window {
-            PairingWindow::Picking { sole } => {
+            PairingWindow::Picking { sole, .. } => {
                 picked |= pick_heard(dev, picks, &mut listed, sole.as_ref(), &mut progress, out)?;
                 false
             }
-            PairingWindow::Picked { name } if !picked => {
+            PairingWindow::Picked { name, .. } if !picked => {
                 progress.end(out)?;
                 writeln!(out, "{}", format::pairing_picked(name.as_deref()))?;
                 picked = true;
@@ -928,7 +930,8 @@ mod tests {
     fn the_pairing_row_names_the_picked_device() {
         assert_eq!(
             window_state(&PairingWindow::Picked {
-                name: Some("MX Keys".into())
+                name: Some("MX Keys".into()),
+                closes_in: Duration::from_secs(42),
             }),
             "open, pairing MX Keys"
         );
@@ -1322,13 +1325,21 @@ mod tests {
         }
     }
 
-    const PICKING: PairingWindow = PairingWindow::Picking { sole: None };
+    const PICKING: PairingWindow = PairingWindow::Picking {
+        closes_in: Duration::from_secs(42),
+        sole: None,
+    };
 
-    fn counting_down(left_ms: u64) -> PairingWindow {
+    const OPEN: PairingWindow = PairingWindow::Open {
+        closes_in: Duration::from_secs(30),
+    };
+
+    fn counting_down(left_s: u64) -> PairingWindow {
         PairingWindow::Picking {
+            closes_in: Duration::from_secs(42),
             sole: Some(SoleCountdown {
                 name: Some("MX Master 3S".into()),
-                left: Duration::from_millis(left_ms),
+                left: Duration::from_secs(left_s),
             }),
         }
     }
@@ -1383,7 +1394,7 @@ mod tests {
     fn following_pairing_shows_the_passkey_once_then_the_pairing() {
         let mut dev = pairing_dongle(
             vec![
-                (PairingWindow::Open, 600),
+                (OPEN, 600),
                 (awaited(42, None), 601),
                 (awaited(42, None), 601),
                 (PairingWindow::Closed, 602),
@@ -1450,11 +1461,12 @@ mod tests {
     fn the_dongles_count_down_shows_under_the_only_device_until_it_picks() {
         let mut dev = pairing_dongle_hearing(
             vec![
-                (counting_down(3200), 600),
-                (counting_down(2200), 600),
+                (counting_down(4), 600),
+                (counting_down(3), 600),
                 (
                     PairingWindow::Picked {
                         name: Some("MX Master 3S".into()),
+                        closes_in: Duration::from_secs(40),
                     },
                     600,
                 ),
@@ -1492,10 +1504,7 @@ mod tests {
 
     #[test]
     fn following_pairing_says_when_it_closes_with_nothing_paired() {
-        let mut dev = pairing_dongle(
-            vec![(PairingWindow::Open, 600), (PairingWindow::Closed, 600)],
-            Vec::new(),
-        );
+        let mut dev = pairing_dongle(vec![(OPEN, 600), (PairingWindow::Closed, 600)], Vec::new());
         let mut out = Vec::new();
         follow_pairing(
             &mut dev,

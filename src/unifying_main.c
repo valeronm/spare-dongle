@@ -351,7 +351,7 @@ static void fill_status(struct diag_status *st, uint8_t slot, uint64_t now_ms)
 {
 	const struct unifying_keyboard *k = &session.keyboards[slot];
 
-	st->pairing_window = unifying_pairing_window(&session.pairing, now_ms);
+	unifying_pairing_status(&session.pairing, now_ms, st);
 	st->channel = session.channel;
 	if (k->heard) {
 		st->last_rssi = k->rssi;

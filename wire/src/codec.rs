@@ -105,9 +105,12 @@ pub struct Status {
     /// The clicks the device reports made of a passkey under `Window::PasskeyClicked`; zero
     /// otherwise.
     pub passkey_entered: u8,
-    /// Under `Window::Picking`, the time before the only device heard is picked, at least 1 while
-    /// there is one and zero while none or several are heard.
-    pub sole_left_ms: u16,
+    /// Under `Window::Picking`, the whole seconds before the only device heard is picked,
+    /// rounded up and at least 1 while there is one, and zero while none or several are heard.
+    pub sole_left_s: u16,
+    /// The whole seconds before the pairing window closes, rounded up, and zero while it is
+    /// closed or held open by a device pairing.
+    pub pairing_left_s: u16,
     pub keyboard_serial: [u8; 4],
     pub keyboard_type: u8,
     pub slot_count: u8,
@@ -257,7 +260,8 @@ impl Status {
         w.u32(self.passkey);
         w.bytes(&self.pairing_name);
         w.u8(self.passkey_entered);
-        w.u16(self.sole_left_ms);
+        w.u16(self.sole_left_s);
+        w.u16(self.pairing_left_s);
         w.bytes(&self.keyboard_serial);
         w.u8(self.keyboard_type);
         w.u8(self.slot_count);
@@ -309,7 +313,8 @@ impl Status {
         let (protocol, pairing_window, passkey) = (r.u8()?, r.u8()?, r.u32()?);
         let pairing_name = r.bytes()?;
         let passkey_entered = r.u8()?;
-        let sole_left_ms = r.u16()?;
+        let sole_left_s = r.u16()?;
+        let pairing_left_s = r.u16()?;
         let keyboard_serial = r.bytes()?;
         let (keyboard_type, slot_count) = (r.u8()?, r.u8()?);
         let mut slots = [Slot::default(); SLOTS];
@@ -369,7 +374,8 @@ impl Status {
             passkey,
             pairing_name,
             passkey_entered,
-            sole_left_ms,
+            sole_left_s,
+            pairing_left_s,
             keyboard_serial,
             keyboard_type,
             slot_count,

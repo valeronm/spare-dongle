@@ -145,8 +145,9 @@ bool unifying_pairing_end_attempt(struct unifying_pairing *p);
 bool unifying_pairing_ran_out(struct unifying_pairing *p, uint64_t now_ms);
 /* The window is open, or an attempt holds it past its time. */
 bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms);
-/* DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
-enum diag_window unifying_pairing_window(const struct unifying_pairing *p, uint64_t now_ms);
+/* The window is DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
+void unifying_pairing_status(const struct unifying_pairing *p, uint64_t now_ms,
+			     struct diag_status *st);
 
 bool unifying_pairing_attempting(const struct unifying_pairing *p);
 

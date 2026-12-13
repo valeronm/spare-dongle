@@ -6,8 +6,9 @@ use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, AddrParts, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState,
     Detail, DeviceKind, Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice, Latency, Link,
-    LinkParams, Moved, Noise, Pairing, PasskeyEntry, Phy, Protocol, Running, STRONG_DBM, Slot,
-    SoftDevice, Status, StoredDevice, Up, VersionMismatch, Watch, Wheel, bucket_floor,
+    LinkParams, Moved, Noise, Pairing, PairingWindow, PasskeyEntry, Phy, Protocol, Running,
+    STRONG_DBM, Slot, SoftDevice, Status, StoredDevice, Up, VersionMismatch, Watch, Wheel,
+    bucket_floor,
 };
 use crate::uf2::Release;
 
@@ -209,13 +210,16 @@ pub fn pairing_picked(name: Option<&str>) -> String {
     format!("pairing {}", shown_name(name))
 }
 
-/// Rounds `left` up to whole seconds.
 pub fn sole_pairs_in(name: Option<&str>, left: std::time::Duration) -> String {
     format!(
         "{} pairs in {} s unless another device is heard",
         shown_name(name),
-        left.as_millis().div_ceil(1000)
+        left.as_secs()
     )
+}
+
+pub fn closes_in(left: std::time::Duration) -> String {
+    format!("closes in {} s", left.as_secs())
 }
 
 /// One numbered line per device heard in pairing mode, in the order a number picks them.
@@ -248,12 +252,12 @@ pub fn switch_question(to: Protocol) -> Vec<(String, Tone)> {
     ]
 }
 
-pub fn pairing_open(protocol: Protocol) -> String {
-    let window_ms = match protocol {
-        Protocol::Bluetooth => diagwire::PICK_WINDOW_MS,
-        Protocol::Nuphy | Protocol::Unifying => diagwire::PAIR_WINDOW_MS,
-    };
-    format!("within {} s, {}", window_ms / 1000, pairing_how(protocol))
+pub fn pairing_open(protocol: Protocol, window: &PairingWindow) -> String {
+    let how = pairing_how(protocol);
+    match window.closes_in() {
+        Some(left) => format!("within {} s, {how}", left.as_secs()),
+        None => how.to_string(),
+    }
 }
 
 pub fn pairing_how(protocol: Protocol) -> &'static str {
@@ -1839,17 +1843,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sole_countdown_rounds_up_to_whole_seconds() {
-        let at = |ms| sole_pairs_in(Some("MX Keys"), std::time::Duration::from_millis(ms));
-        assert_eq!(
-            at(5000),
-            "MX Keys pairs in 5 s unless another device is heard"
-        );
-        assert_eq!(
-            at(4001),
-            "MX Keys pairs in 5 s unless another device is heard"
-        );
-        assert_eq!(at(1), "MX Keys pairs in 1 s unless another device is heard");
+    fn the_sole_countdown_calls_a_device_without_a_name_unnamed() {
         assert_eq!(
             sole_pairs_in(None, std::time::Duration::from_secs(2)),
             "unnamed pairs in 2 s unless another device is heard"
@@ -2168,13 +2162,24 @@ mod tests {
 
     #[test]
     fn a_bluetooth_pairing_opens_for_a_pick() {
+        let picking = PairingWindow::Picking {
+            closes_in: std::time::Duration::from_secs(59),
+            sole: None,
+        };
         assert_eq!(
-            pairing_open(Protocol::Bluetooth),
-            "within 60 s, put the keyboard or mouse in Bluetooth pairing mode, then pick it, or wait if it is the only one listed"
+            pairing_open(Protocol::Bluetooth, &picking),
+            "within 59 s, put the keyboard or mouse in Bluetooth pairing mode, then pick it, or wait if it is the only one listed"
+        );
+        let open = PairingWindow::Open {
+            closes_in: std::time::Duration::from_secs(30),
+        };
+        assert_eq!(
+            pairing_open(Protocol::Nuphy, &open),
+            "within 30 s, hold Fn+4 on the keyboard for 3 s"
         );
         assert_eq!(
-            pairing_open(Protocol::Nuphy),
-            "within 30 s, hold Fn+4 on the keyboard for 3 s"
+            pairing_open(Protocol::Nuphy, &PairingWindow::Pairing),
+            "hold Fn+4 on the keyboard for 3 s"
         );
     }
 

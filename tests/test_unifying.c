@@ -473,18 +473,28 @@ static void test_an_attempt_started_in_the_window_finishes_after_it(void)
 	CHECK(unifying_has_device(&p));
 }
 
+static struct diag_status window_of(const struct unifying_pairing *p, uint64_t now)
+{
+	struct diag_status st = {0};
+
+	unifying_pairing_status(p, now, &st);
+	return st;
+}
+
 static void test_the_window_reads_pairing_while_a_keyboard_pairs(void)
 {
 	struct unifying_pairing p = {0};
 	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
 	uint64_t t = DIAG_PAIR_WINDOW_MS - 10;
 
-	CHECK_EQ(unifying_pairing_window(&p, 0), DIAG_WINDOW_CLOSED);
+	CHECK_EQ(window_of(&p, 0).pairing_window, DIAG_WINDOW_CLOSED);
 	p = open_pairing();
-	CHECK_EQ(unifying_pairing_window(&p, 0), DIAG_WINDOW_OPEN);
+	CHECK_EQ(window_of(&p, 0).pairing_window, DIAG_WINDOW_OPEN);
+	CHECK_EQ(window_of(&p, 0).pairing_left_s, DIAG_PAIR_WINDOW_MS / 1000);
 	request_1(f, 0xe1, 0x05);
 	CHECK_EQ(feed(&p, f, sizeof(f), t, reply), UNIFYING_FRAME_MAX);
-	CHECK_EQ(unifying_pairing_window(&p, t + 20), DIAG_WINDOW_PAIRING);
+	CHECK_EQ(window_of(&p, t + 20).pairing_window, DIAG_WINDOW_PAIRING);
+	CHECK_EQ(window_of(&p, t + 20).pairing_left_s, 0);
 }
 
 static void test_request_1_before_pairing_opens_is_ignored(void)
@@ -516,7 +526,7 @@ static void test_the_window_stays_open_while_an_attempt_outlasts_it(void)
 	CHECK(unifying_pairing_window_open(&p, 0));
 	request_1(f, 0xe1, 0x05);
 	feed(&p, f, sizeof(f), 29990, reply);
-	CHECK_EQ(unifying_pairing_window(&p, 30000), DIAG_WINDOW_PAIRING);
+	CHECK_EQ(window_of(&p, 30000).pairing_window, DIAG_WINDOW_PAIRING);
 	CHECK(unifying_pairing_window_open(&p, 30000));
 	CHECK(unifying_pairing_expired(&p, 29990 + UNIFYING_PAIRING_TIMEOUT_MS + 1));
 	CHECK(!unifying_pairing_window_open(&p, 29990 + UNIFYING_PAIRING_TIMEOUT_MS + 1));
@@ -531,7 +541,7 @@ static void test_a_closed_window_ends_the_attempt_it_held(void)
 	feed(&p, f, sizeof(f), 0, reply);
 	unifying_pairing_close(&p);
 	CHECK(!unifying_pairing_window_open(&p, 10));
-	CHECK_EQ(unifying_pairing_window(&p, 10), DIAG_WINDOW_CLOSED);
+	CHECK_EQ(window_of(&p, 10).pairing_window, DIAG_WINDOW_CLOSED);
 	request_2(f, 0xe1);
 	CHECK_EQ(feed(&p, f, sizeof(f), 20, reply), 0);
 }

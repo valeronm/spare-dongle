@@ -1043,17 +1043,27 @@ static void test_a_never_paired_dongle_closes_pairing_after_30_s(void)
 	CHECK(!out.start_survey);
 }
 
+static struct diag_status window_at(uint64_t now)
+{
+	struct diag_status st = {0};
+
+	link_window_status(&l, now, &st);
+	return st;
+}
+
 static void test_the_window_reads_pairing_while_a_keyboard_pairs(void)
 {
 	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
 
 	init(NULL);
-	CHECK_EQ(link_window(&l, 0), DIAG_WINDOW_CLOSED);
+	CHECK_EQ(window_at(0).pairing_window, DIAG_WINDOW_CLOSED);
 	open_pairing(0);
-	CHECK_EQ(link_window(&l, 10), DIAG_WINDOW_OPEN);
+	CHECK_EQ(window_at(10).pairing_window, DIAG_WINDOW_OPEN);
+	CHECK_EQ(window_at(10).pairing_left_s, DIAG_PAIR_WINDOW_MS / 1000);
 	deliver(&request, 0, 20);
 	CHECK(out.start_survey);
-	CHECK_EQ(link_window(&l, DIAG_PAIR_WINDOW_MS + 10), DIAG_WINDOW_PAIRING);
+	CHECK_EQ(window_at(DIAG_PAIR_WINDOW_MS + 10).pairing_window, DIAG_WINDOW_PAIRING);
+	CHECK_EQ(window_at(DIAG_PAIR_WINDOW_MS + 10).pairing_left_s, 0);
 }
 
 static void test_a_confirmed_pairing_closes_pairing(void)
@@ -1065,9 +1075,9 @@ static void test_a_confirmed_pairing_closes_pairing(void)
 	deliver(&request, 0, 10);
 	survey(surveyed, 1600);
 	deliver(&confirm, 0, 1640);
-	CHECK_EQ(link_window(&l, 1650), DIAG_WINDOW_PAIRING);
+	CHECK_EQ(window_at(1650).pairing_window, DIAG_WINDOW_PAIRING);
 	message(NUPHY_MSG_KEEPALIVE, 1, 1680);
-	CHECK_EQ(link_window(&l, 1690), DIAG_WINDOW_CLOSED);
+	CHECK_EQ(window_at(1690).pairing_window, DIAG_WINDOW_CLOSED);
 	tick(2680);
 	deliver(&request, 0, 2700);
 	CHECK(!out.start_survey);

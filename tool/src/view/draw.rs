@@ -15,7 +15,7 @@ use ratatui::{
 use super::history::{History, SlotHistory, events_window};
 use crate::format::{
     ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
-    channel_role, counted_share, describe_event, device_lines, device_security, latency,
+    channel_role, closes_in, counted_share, describe_event, device_lines, device_security, latency,
     link_health, minute_latency_scale, name_parts, noise_level, noise_ruler, pairing_picked, share,
     slot_health, slot_state, state_name, status_label, uptime, usb_state, version, waiting_device,
     waits_for_passkey, watch_role, watch_summary,
@@ -436,11 +436,17 @@ pub(super) fn dongle_lines(status: Option<&Status>) -> Vec<Line<'static>> {
     ))];
     let pairing = match &s.pairing_window {
         PairingWindow::Closed => None,
-        PairingWindow::Open | PairingWindow::Picking { .. } => Some("pairing open".to_string()),
+        PairingWindow::Open { .. } | PairingWindow::Picking { .. } => {
+            Some("pairing open".to_string())
+        }
         PairingWindow::Pairing => Some(KEYBOARD_PAIRING.to_string()),
-        PairingWindow::Picked { name } => Some(pairing_picked(name.as_deref())),
+        PairingWindow::Picked { name, .. } => Some(pairing_picked(name.as_deref())),
         PairingWindow::PasskeyAwaited(a) => Some(waits_for_passkey(waiting_device(a))),
-    };
+    }
+    .map(|label| match s.pairing_window.closes_in() {
+        Some(left) => format!("{label}, {}", closes_in(left)),
+        None => label,
+    });
     if let Some(label) = pairing {
         dongle.push(Span::raw(SEPARATOR));
         dongle.push(Span::styled(

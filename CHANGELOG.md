@@ -6,6 +6,8 @@
 
 - In Bluetooth mode, pairing pairs a device heard alone for 5 seconds without its number being
   typed, and shows the seconds left, so a keyboard paired again pairs while it cannot type.
+- The live view counts down the seconds before pairing closes, in the pairing box and beside the
+  dongle.
 - A keyboard's All Applications key and its keys for picking input method candidates reach the PC.
 
 ### Changed
