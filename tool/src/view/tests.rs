@@ -1666,6 +1666,7 @@ fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
             "Pairing open",
             "Put the keyboard or mouse in Bluetooth pairing mode, then",
             "pick it, or wait if it is the only one listed",
+            "",
             "1  mouse     MX Master 3S · Bolt  -60 dBm",
             "2  keyboard  MX Keys              -80 dBm",
             "",
@@ -1705,7 +1706,9 @@ fn the_bluetooth_pairing_box_counts_down_to_pairing_the_only_device() {
             "Pairing open",
             "Put the keyboard or mouse in Bluetooth pairing mode, then",
             "pick it, or wait if it is the only one listed",
+            "",
             "1  mouse  MX Master 3S · Bolt  -60 dBm",
+            "",
             "MX Master 3S pairs in 5 s unless another device is heard",
             "",
             "1 pick  esc hides"

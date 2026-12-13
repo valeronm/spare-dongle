@@ -643,9 +643,10 @@ impl<T: Transport> Session<T> {
             PairingWindow::Pairing => ("Pairing", vec![paragraph(&sentence(KEYBOARD_PAIRING))]),
             window @ (PairingWindow::Open | PairingWindow::Picking { .. }) => {
                 let how = paragraph(&sentence(pairing_how(self.protocol())));
-                let lines = heard_lines(&self.heard)
+                let list: Vec<_> = heard_lines(&self.heard)
                     .into_iter()
-                    .map(|line| vec![toned_line(line)]);
+                    .map(|line| vec![toned_line(line)])
+                    .collect();
                 let numbers = match self.heard.len() {
                     0 => None,
                     1 => Some("1".to_string()),
@@ -653,15 +654,16 @@ impl<T: Transport> Session<T> {
                 };
                 keys.extend(numbers.map(|n| (n, "pick".to_string())));
                 let countdown = match window {
-                    PairingWindow::Picking { sole: Some(c) } => Some(paragraph(&sentence(
+                    PairingWindow::Picking { sole: Some(c) } => vec![paragraph(&sentence(
                         &sole_pairs_in(c.name.as_deref(), c.left),
-                    ))),
-                    _ => None,
+                    ))],
+                    _ => Vec::new(),
                 };
-                (
-                    "Pairing open",
-                    std::iter::once(how).chain(lines).chain(countdown).collect(),
-                )
+                let sections: Vec<_> = [vec![how], list, countdown]
+                    .into_iter()
+                    .filter(|section| !section.is_empty())
+                    .collect();
+                ("Pairing open", sections.join(&vec![Line::default()]))
             }
             PairingWindow::Picked { name } => (
                 "Pairing open",
