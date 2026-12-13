@@ -5,12 +5,12 @@ use crate::device::tests::{Fake, error_part, parts};
 use crate::format::{ChannelRole, pairing_open, uptime};
 use crate::protocol::REPORT_LEN;
 use crate::protocol::tests::{
-    FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, mouse_status, nuphy, opened, running,
-    six_unifying_keyboards, status_of, status_running, unpaired,
+    FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, held, mouse_status, nuphy, opened,
+    running, six_unifying_keyboards, status_of, status_running, unpaired,
 };
 use crate::protocol::{
     BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, Pairing, Protocol,
-    Rssi, Running, Slot, SlotMinute, SlotStatus,
+    Rssi, Running, Slot, SlotDevice, SlotMinute, SlotStatus,
 };
 use crate::style::BOLT_COLOR;
 use chrono::{DateTime, Local, TimeZone};
@@ -700,17 +700,19 @@ fn keyboard_and_mouse() -> App<Fake> {
     let mut s = mouse.clone();
     s.device = SlotStatus {
         slot: 0,
-        name: Some("MX Keys".into()),
-        signal: None,
-        last_packet_ms: None,
-        packets: 10,
-        gaps: None,
-        link_losses: None,
-        latency: None,
-        pairing: None,
-        battery: None,
-        link: None,
-        unifying: None,
+        held: Some(SlotDevice {
+            name: Some("MX Keys".into()),
+            signal: None,
+            last_packet_ms: None,
+            packets: 10,
+            gaps: None,
+            link_losses: None,
+            latency: None,
+            pairing: None,
+            battery: None,
+            link: None,
+            unifying: None,
+        }),
     };
     let mut app = app_with(s);
     history(&mut app).slots.push(SlotHistory {
@@ -785,7 +787,7 @@ fn a_slot_panel_is_as_wide_as_the_view_needs_for_one_slot() {
     let mut failed = status_of(Protocol::Nuphy);
     failed.radio_failed = true;
     let mut slow = status_of(Protocol::Nuphy);
-    slow.device.latency = Some(crate::protocol::Latency {
+    held(&mut slow.device).latency = Some(crate::protocol::Latency {
         average_us: 999_900,
         max_us: 999_900,
     });
@@ -852,7 +854,7 @@ fn the_pairing_is_colored_by_how_well_it_protects_the_link() {
             passkey,
             bolt: false,
         };
-        s.device.pairing = Some(p);
+        held(&mut s.device).pairing = Some(p);
         let words = crate::format::pairing(p);
         cell_at(&status_box(&s), DEVICE_TITLE_ROW as u16 + 2, &words).fg
     };
@@ -880,7 +882,7 @@ fn two_of_each() -> App<Fake> {
     for (slot, name) in [(2, "Air75 V2"), (3, "Mi Silent Mouse")] {
         let mut device = h.slots[1].device.clone();
         device.slot = slot;
-        device.name = Some(name.into());
+        held(&mut device).name = Some(name.into());
         h.slots.push(SlotHistory {
             device,
             minutes: Vec::new(),
@@ -926,7 +928,7 @@ fn the_keyboard_panel_opens_on_the_unifying_keyboard_used_last_in_slot_4() {
     let h = history(&mut app);
     let mut device = h.slots[0].device.clone();
     device.slot = 4;
-    device.name = Some("K780".into());
+    held(&mut device).name = Some("K780".into());
     h.slots.push(SlotHistory {
         device,
         minutes: Vec::new(),
@@ -944,7 +946,10 @@ fn the_keyboard_panel_sits_left_whatever_its_slot() {
     let [first, second] = &mut h.slots[..] else {
         panic!("two slots")
     };
-    std::mem::swap(&mut first.device.name, &mut second.device.name);
+    std::mem::swap(
+        &mut held(&mut first.device).name,
+        &mut held(&mut second.device).name,
+    );
     let row = wide(&mut app);
     let keyboard = row.find(KEYBOARD_TITLE);
     let mouse = row.find(MOUSE_TITLE);
@@ -2350,7 +2355,7 @@ fn the_dongle_box_holds_the_dongle_and_channels_and_the_device_box_the_link_and_
 #[test]
 fn a_connected_device_with_no_report_yet_says_so_on_the_latency_row() {
     let mut s = status_of(Protocol::Unifying);
-    s.device.latency = None;
+    held(&mut s.device).latency = None;
     let rows = screen(&status_box(&s));
     assert!(
         rows.iter()
@@ -2362,11 +2367,11 @@ fn a_connected_device_with_no_report_yet_says_so_on_the_latency_row() {
 #[test]
 fn a_bluetooth_status_box_shows_no_signal_or_channels() {
     let mut s = status_of(Protocol::Bluetooth);
-    s.device.signal = None;
+    held(&mut s.device).signal = None;
     let rows = screen(&status_box(&s));
     let rows = &rows[..CHART_ROW];
     assert!(rows.iter().any(|r| r.contains("not connected")));
-    assert!(s.device.latency.is_some());
+    assert!(s.device.held.as_ref().is_some_and(|d| d.latency.is_some()));
     for hidden in ["dBm", "channels", "latency"] {
         assert!(
             !rows.iter().any(|r| r.contains(hidden)),
@@ -2379,8 +2384,8 @@ fn a_bluetooth_status_box_shows_no_signal_or_channels() {
 fn a_connected_bluetooth_status_box_shows_the_signal_interval_and_phy() {
     let mut s = status_of(Protocol::Bluetooth);
     s.slots[0].connected = true;
-    s.device.signal = Some(-58);
-    s.device.link = Some(FIXTURE_LINK);
+    held(&mut s.device).signal = Some(-58);
+    held(&mut s.device).link = Some(FIXTURE_LINK);
     let rows = screen(&status_box(&s));
     assert!(rows[1].starts_with("│dongle"), "{}", rows[1]);
     assert_eq!(
@@ -2395,7 +2400,7 @@ fn a_connected_device_is_drawn_alike_whether_used_last_or_not() {
         let mut s = status_of(Protocol::Bluetooth);
         s.slots[0].connected = true;
         s.slots[0].used_last = used_last;
-        s.device.signal = None;
+        held(&mut s.device).signal = None;
         let terminal = status_box(&s);
         let link = cell_at(&terminal, DEVICE_TITLE_ROW as u16 + 1, "● connected");
         assert_eq!(link.fg, Color::Green);
@@ -2407,7 +2412,7 @@ fn a_connected_device_is_drawn_alike_whether_used_last_or_not() {
 fn a_device_not_connected_shows_no_signal() {
     let mut s = status_of(Protocol::Nuphy);
     s.slots[0].connected = false;
-    s.device.signal = Some(-85);
+    held(&mut s.device).signal = Some(-85);
     let rows = screen(&status_box(&s));
     assert_eq!(
         inside_box(&rows[CHANNELS_LINK_ROW]),
@@ -2417,8 +2422,12 @@ fn a_device_not_connected_shows_no_signal() {
 
 #[test]
 fn a_slot_with_nothing_paired_shows_no_signal() {
-    let mut s = unpaired(Protocol::Nuphy);
-    s.device.signal = Some(-73);
+    let payload = crate::protocol::tests::edit(&status_running(Protocol::Nuphy as u8), |w| {
+        w.slots[0].stored = false;
+        w.slots[0].ready = false;
+        w.last_rssi = -73;
+    });
+    let s = crate::protocol::read_status(&payload).unwrap().unwrap();
     let rows = screen(&status_box(&s));
     assert_eq!(
         inside_box(&rows[CHANNELS_LINK_ROW]),
@@ -2429,7 +2438,7 @@ fn a_slot_with_nothing_paired_shows_no_signal() {
 #[test]
 fn a_status_box_with_no_reading_shows_only_the_state() {
     let mut s = status_of(Protocol::Nuphy);
-    s.device.signal = None;
+    held(&mut s.device).signal = None;
     let rows = screen(&status_box(&s));
     assert_eq!(
         inside_box(&rows[CHANNELS_LINK_ROW]),
@@ -2460,7 +2469,7 @@ fn a_unifying_device_box_names_the_keyboard_in_its_title() {
 #[test]
 fn the_device_title_marks_a_bolt_device_after_its_name() {
     let mut s = mouse_status();
-    s.device.pairing = Some(Pairing {
+    held(&mut s.device).pairing = Some(Pairing {
         secure: true,
         passkey: true,
         bolt: true,
@@ -2477,8 +2486,8 @@ fn the_device_title_marks_a_bolt_device_after_its_name() {
 #[test]
 fn the_device_title_ends_at_the_kind_before_the_keyboard_sent_its_name() {
     let mut unnamed = status_of(Protocol::Nuphy);
-    unnamed.device.name = None;
-    unnamed.device.battery = None;
+    held(&mut unnamed.device).name = None;
+    held(&mut unnamed.device).battery = None;
     let rows = screen(&status_box(&unnamed));
     let title = &rows[CHANNELS_DEVICE_TITLE_ROW];
     assert!(title.starts_with("┌ ⌨ keyboard ─"), "{title}");
@@ -2546,7 +2555,7 @@ fn the_link_state_and_signal_are_colored_by_how_good_they_are() {
     assert_eq!(cell_at(&terminal, LINK, "● connected").fg, Color::Green);
     assert_eq!(cell_at(&terminal, LINK, "-71 dBm").fg, Color::Yellow);
     let mut weak = status_of(Protocol::Nuphy);
-    weak.device.signal = Some(-80);
+    held(&mut weak.device).signal = Some(-80);
     assert_eq!(cell_at(&status_box(&weak), LINK, "-80 dBm").fg, Color::Red);
     assert_eq!(cell_at(&terminal, 1, "◉ pairing open").fg, Color::Cyan);
     let terminal = status_box(&unpaired(Protocol::Unifying));

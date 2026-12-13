@@ -22,7 +22,7 @@ use crate::format::{
 };
 use crate::protocol::{
     BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow, Protocol,
-    ProtocolInfo as _, Running, Slot, SlotStatus, Status, StoredDevice, Watch,
+    ProtocolInfo as _, Running, SlotStatus, Status, StoredDevice, Watch,
 };
 use crate::style::{protocol_color, tone_style};
 
@@ -409,12 +409,14 @@ pub(super) fn device_title(
         kind.push_str(&format!(" {at} of {of}"));
     }
     let mut parts = vec![(kind, Tone::Plain)];
-    if let Some(name) = &d.name {
-        parts.push((TITLE_SEPARATOR.into(), Tone::Plain));
-        parts.extend(name_parts(name, d.pairing.is_some_and(|p| p.bolt)));
-    }
-    if let Some(b) = d.battery {
-        parts.push((format!("{TITLE_SEPARATOR}{}", battery(b)), Tone::Plain));
+    if let Some(dev) = &d.held {
+        if let Some(name) = &dev.name {
+            parts.push((TITLE_SEPARATOR.into(), Tone::Plain));
+            parts.extend(name_parts(name, dev.pairing.is_some_and(|p| p.bolt)));
+        }
+        if let Some(b) = dev.battery {
+            parts.push((format!("{TITLE_SEPARATOR}{}", battery(b)), Tone::Plain));
+        }
     }
     toned_line(parts)
 }
@@ -473,32 +475,26 @@ pub(super) fn slot_lines(
         format!("{} {state}", link_icon(health)),
         Style::new().fg(link_color(health)),
     )];
-    if let Some(d) = device
-        && let Some(dbm) = d.signal.filter(|_| s.connected(d.slot))
-    {
+    let held = device.and_then(|d| d.held.as_ref());
+    let connected = slot.is_some_and(|slot| slot.connected);
+    if let Some(dbm) = held.and_then(|dev| dev.signal).filter(|_| connected) {
         link.extend([
             Span::raw(SEPARATOR),
             Span::styled(format!("{dbm} dBm"), Style::new().fg(signal_color(dbm))),
         ]);
     }
-    if let Some(l) = device.and_then(|d| d.link) {
+    if let Some(l) = held.and_then(|dev| dev.link) {
         link.extend([
             Span::raw(SEPARATOR),
             Span::raw(crate::format::params_short(&l.params)),
         ]);
     }
     let mut rows = vec![status_row("link", link)];
-    if let Some((text, tone)) = device_security(
-        s.protocol(),
-        device.and_then(|d| d.pairing),
-        device
-            .and_then(|d| s.slot(d.slot))
-            .is_some_and(Slot::holds_device),
-    ) {
+    if let Some((text, tone)) = held.and_then(|dev| device_security(s.protocol(), dev.pairing)) {
         rows.push(status_row("security", [toned(text, tone)]));
     }
-    if let Some(d) = device.filter(|d| s.connected(d.slot)) {
-        rows.push(status_row("latency", vec![Span::raw(latency(d.latency))]));
+    if connected && let Some(dev) = held {
+        rows.push(status_row("latency", vec![Span::raw(latency(dev.latency))]));
     }
     rows
 }

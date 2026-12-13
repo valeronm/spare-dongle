@@ -723,14 +723,10 @@ fn protocol_security(protocol: Protocol) -> Option<&'static str> {
 pub fn device_security(
     protocol: Protocol,
     pairing_method: Option<Pairing>,
-    holds_device: bool,
 ) -> Option<(String, Tone)> {
-    if let Some(p) = pairing_method {
-        Some((pairing(p), Tone::Pairing(p)))
-    } else if holds_device {
-        protocol_security(protocol).map(|rating| (rating.into(), Tone::Weak))
-    } else {
-        None
+    match pairing_method {
+        Some(p) => Some((pairing(p), Tone::Pairing(p))),
+        None => protocol_security(protocol).map(|rating| (rating.into(), Tone::Weak)),
     }
 }
 

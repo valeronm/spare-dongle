@@ -97,8 +97,11 @@ fn labeled(rows: Vec<(&str, String)>) -> Vec<String> {
 }
 
 fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, String)> {
-    let (label, details) = match (&s.link, &d.unifying) {
-        (_, Some(k)) if slot.holds_device() => {
+    let Some(dev) = &d.held else {
+        return vec![(slot.kind.name(), "not paired".into())];
+    };
+    let (label, details) = match (&s.link, &dev.unifying) {
+        (_, Some(k)) => {
             let (label, kind) = match unifying_kind(k.kind) {
                 Some(kind) => (kind, String::new()),
                 None => ("device", format!(", type {:#04x}", k.kind)),
@@ -114,45 +117,40 @@ fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, Stri
         ),
         _ => (slot.kind.name(), String::new()),
     };
-    let device = if slot.holds_device() {
-        let state = format::slot_connection(slot);
-        let name = joined(&name_parts(
-            format::shown_name(d.name.as_deref()),
-            d.pairing.is_some_and(|p| p.bolt),
-        ));
-        format!("{name}{details}, {state}")
-    } else {
-        "not paired".into()
-    };
-    let mut rows = vec![(label, device)];
-    if s.signal_shown(d) {
-        let level = d.signal.map_or(String::new(), |dbm| format!("{dbm} dBm, "));
+    let state = format::slot_connection(slot);
+    let name = joined(&name_parts(
+        format::shown_name(dev.name.as_deref()),
+        dev.pairing.is_some_and(|p| p.bolt),
+    ));
+    let mut rows = vec![(label, format!("{name}{details}, {state}"))];
+    if s.signal_shown(dev) {
+        let level = dev
+            .signal
+            .map_or(String::new(), |dbm| format!("{dbm} dBm, "));
         rows.push((
             "signal",
-            format!("{level}{}", last_packet(d.last_packet_ms)),
+            format!("{level}{}", last_packet(dev.last_packet_ms)),
         ));
     }
-    if let Some(b) = d.battery {
+    if let Some(b) = dev.battery {
         rows.push(("battery", battery(b)));
     }
-    if let Some((text, _)) = device_security(s.protocol(), d.pairing, slot.holds_device()) {
+    if let Some((text, _)) = device_security(s.protocol(), dev.pairing) {
         rows.push(("security", text));
     }
-    if let Some(link) = d.link {
+    if let Some(link) = dev.link {
         rows.push(("params", format::params_text(&link.params)));
         rows.push(("asked", format::asked_text(link.asked.as_ref())));
     }
-    if slot.holds_device() {
-        let counters: Vec<String> = s
-            .protocol()
-            .counters()
-            .iter()
-            .filter_map(|&counter| Some(format!("{} {}", counter.name(), d.get(counter)?)))
-            .collect();
-        rows.push(("counters", counters.join(" ")));
-    }
+    let counters: Vec<String> = s
+        .protocol()
+        .counters()
+        .iter()
+        .filter_map(|&counter| Some(format!("{} {}", counter.name(), dev.get(counter)?)))
+        .collect();
+    rows.push(("counters", counters.join(" ")));
     if s.connected(d.slot) {
-        rows.push(("latency", latency(d.latency)));
+        rows.push(("latency", latency(dev.latency)));
     }
     rows
 }
@@ -872,10 +870,10 @@ mod tests {
     use super::*;
     use crate::device::tests::{Fake, error_part, parts};
     use crate::protocol::tests::{
-        awaited, clicked, clicked_entered, mouse_status, nuphy, opened, running, status_of,
+        awaited, clicked, clicked_entered, held, mouse_status, nuphy, opened, running, status_of,
         status_with_window, unifying, unpaired,
     };
-    use crate::protocol::{Command, DeviceKind, Pairing, Protocol};
+    use crate::protocol::{Command, DeviceKind, Pairing, Protocol, SlotDevice};
 
     #[test]
     fn the_pairing_row_names_the_picked_device() {
@@ -899,7 +897,7 @@ mod tests {
     #[test]
     fn a_bluetooth_status_shows_no_channel_or_signal() {
         let mut s = status_of(Protocol::Bluetooth);
-        s.device.signal = None;
+        held(&mut s.device).signal = None;
         let lines = lines(&s);
         let link = lines.iter().find(|l| l.starts_with("link")).unwrap();
         assert!(link.ends_with("not connected"), "{link}");
@@ -915,8 +913,8 @@ mod tests {
     fn a_connected_bluetooth_keyboard_shows_its_signal_and_last_packet() {
         let mut s = status_of(Protocol::Bluetooth);
         s.slots[0].connected = true;
-        s.device.signal = Some(-58);
-        s.device.last_packet_ms = Some(400);
+        held(&mut s.device).signal = Some(-58);
+        held(&mut s.device).last_packet_ms = Some(400);
         let lines = lines(&s);
         let signal = lines.iter().find(|l| l.starts_with("signal")).unwrap();
         assert!(
@@ -930,8 +928,8 @@ mod tests {
     #[test]
     fn a_nuphy_status_with_no_reading_shows_no_signal_level() {
         let mut s = status_of(Protocol::Nuphy);
-        s.device.signal = None;
-        s.device.last_packet_ms = None;
+        held(&mut s.device).signal = None;
+        held(&mut s.device).last_packet_ms = None;
         let lines = lines(&s);
         let signal = lines.iter().find(|l| l.starts_with("signal")).unwrap();
         assert!(signal.ends_with(" no packet since boot"), "{signal}");
@@ -952,7 +950,7 @@ mod tests {
     #[test]
     fn a_device_not_connected_shows_no_latency() {
         let s = status_of(Protocol::Bluetooth);
-        assert!(s.device.latency.is_some());
+        assert!(s.device.held.as_ref().is_some_and(|d| d.latency.is_some()));
         let lines = lines(&s);
         assert!(
             lines.iter().any(|l| l.contains("not connected")),
@@ -967,7 +965,7 @@ mod tests {
     #[test]
     fn a_device_that_asked_nothing_says_so() {
         let mut s = mouse_status();
-        if let Some(link) = &mut s.device.link {
+        if let Some(link) = &mut held(&mut s.device).link {
             link.asked = None;
         }
         let lines = status_lines(&s, &running(), std::slice::from_ref(&s.device));
@@ -980,7 +978,7 @@ mod tests {
     #[test]
     fn a_bolt_device_is_marked_after_its_name() {
         let mut s = mouse_status();
-        s.device.pairing = Some(Pairing {
+        held(&mut s.device).pairing = Some(Pairing {
             secure: true,
             passkey: true,
             bolt: true,
@@ -1048,17 +1046,19 @@ mod tests {
         let s = mouse_status();
         let keyboard = SlotStatus {
             slot: 0,
-            name: Some("MX Keys".into()),
-            signal: None,
-            last_packet_ms: None,
-            packets: 10,
-            gaps: None,
-            link_losses: None,
-            latency: None,
-            pairing: None,
-            battery: None,
-            link: None,
-            unifying: None,
+            held: Some(SlotDevice {
+                name: Some("MX Keys".into()),
+                signal: None,
+                last_packet_ms: None,
+                packets: 10,
+                gaps: None,
+                link_losses: None,
+                latency: None,
+                pairing: None,
+                battery: None,
+                link: None,
+                unifying: None,
+            }),
         };
         assert_eq!(
             status_lines(&s, &running(), &[keyboard, s.device.clone()]),
@@ -1091,13 +1091,25 @@ mod tests {
     fn a_slot_with_nothing_paired_says_so() {
         let mut s = status_of(Protocol::Bluetooth);
         s.slots[0].stored = false;
-        s.device.name = None;
-        s.device.signal = None;
+        s.device.held = None;
         let lines = lines(&s);
         assert!(
             lines.contains(&"keyboard  not paired".to_string()),
             "{lines:#?}"
         );
+    }
+
+    #[test]
+    fn a_slot_holding_no_device_shows_nothing_of_one() {
+        let payload = crate::protocol::tests::edited("status-slot1.hex", |w| {
+            w.slots[1].stored = false;
+            w.slots[1].ready = false;
+            w.battery.level = 80;
+        });
+        let s = crate::protocol::read_status(&payload).unwrap().unwrap();
+        let lines = lines(&s);
+        let section = lines.split(String::is_empty).next_back().unwrap();
+        assert_eq!(section, ["mouse     not paired"]);
     }
 
     #[test]
@@ -1647,8 +1659,8 @@ mod tests {
     fn prints_the_signal_of_a_device_not_connected_as_of_a_connected_one() {
         let mut s = status_of(Protocol::Nuphy);
         s.slots[0].connected = false;
-        s.device.signal = Some(-85);
-        s.device.last_packet_ms = Some(45_000);
+        held(&mut s.device).signal = Some(-85);
+        held(&mut s.device).last_packet_ms = Some(45_000);
         let lines = lines(&s);
         assert!(
             lines.contains(&"signal    -85 dBm, last packet 45 s ago".to_string()),
@@ -1763,7 +1775,7 @@ mod tests {
         ] {
             let mut s = status_of(Protocol::Nuphy);
             nuphy(&mut s).keyboard_id = id;
-            s.device.name = name.map(String::from);
+            held(&mut s.device).name = name.map(String::from);
             let lines = lines(&s);
             assert!(lines.contains(&line.to_string()), "{lines:#?}");
         }
@@ -1795,7 +1807,7 @@ mod tests {
     #[test]
     fn a_keyboard_without_a_name_prints_as_unnamed() {
         let mut s = status_of(Protocol::Unifying);
-        s.device.name = None;
+        held(&mut s.device).name = None;
         assert!(
             lines(&s)
                 .contains(&"keyboard  unnamed, serial b8bcd5b3, WPID 7015, connected".to_string())

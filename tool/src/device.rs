@@ -541,7 +541,7 @@ pub(crate) mod tests {
         );
         let device = dev.slot_status(1).unwrap();
         assert_eq!(
-            (device.slot, device.name.as_deref()),
+            (device.slot, device.held.and_then(|d| d.name).as_deref()),
             (1, Some("MX Master 3S"))
         );
     }

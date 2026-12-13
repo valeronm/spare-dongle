@@ -358,6 +358,12 @@ pub fn shown_slots(slots: &[Slot]) -> Vec<u8> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SlotStatus {
     pub slot: u8,
+    /// `None` for a slot neither stored nor connected.
+    pub held: Option<SlotDevice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlotDevice {
     /// Printable ASCII only.
     pub name: Option<String>,
     pub signal: Option<i8>,
@@ -427,7 +433,7 @@ pub struct Latency {
     pub max_us: u32,
 }
 
-impl SlotStatus {
+impl SlotDevice {
     /// `None` for a counter the dongle's protocol does not count or counts link-wide.
     pub fn get(&self, counter: Counter) -> Option<u32> {
         match counter {
@@ -611,9 +617,8 @@ impl Status {
         self.link.protocol()
     }
 
-    pub fn signal_shown(&self, device: &SlotStatus) -> bool {
-        self.slot(device.slot).is_some_and(Slot::holds_device)
-            && (self.protocol().has_esb() || device.signal.is_some())
+    pub fn signal_shown(&self, device: &SlotDevice) -> bool {
+        self.protocol().has_esb() || device.signal.is_some()
     }
 
     pub fn slot(&self, slot: u8) -> Option<&Slot> {
@@ -678,7 +683,7 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
     }
     let w = diagwire::Status::decode(payload)?;
     let protocol = read_protocol(w.protocol)?;
-    let slots = w.slots[..usize::from(w.slot_count).min(SLOTS)]
+    let slots: Vec<Slot> = w.slots[..usize::from(w.slot_count).min(SLOTS)]
         .iter()
         .map(|s| {
             Ok(Slot {
@@ -689,7 +694,34 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
             })
         })
         .collect::<Result<_>>()?;
-    let name = read_name(&w.name);
+    let battery = read_battery(w.battery)?;
+    let params = read_link_params(w.params)?;
+    let held = slots
+        .get(usize::from(w.slot))
+        .is_some_and(Slot::holds_device)
+        .then(|| SlotDevice {
+            name: read_name(&w.name),
+            signal: (w.last_rssi != NO_RSSI).then_some(w.last_rssi),
+            last_packet_ms: (w.last_rx_age_ms != u32::MAX).then_some(w.last_rx_age_ms),
+            packets: w.packets,
+            gaps: protocol.counted(Counter::Gaps, w.gaps),
+            link_losses: protocol.counted(Counter::LinkLosses, w.link_losses),
+            latency: (w.latency_average_us != u32::MAX).then_some(Latency {
+                average_us: w.latency_average_us,
+                max_us: w.latency_max_us,
+            }),
+            pairing: read_pairing(w.pairing),
+            battery,
+            link: params.map(|params| DeviceLink {
+                params,
+                asked: (w.asked.interval_min != 0).then_some(w.asked),
+            }),
+            unifying: (protocol == Protocol::Unifying).then(|| UnifyingLink {
+                wpid: [w.keyboard_id[0], w.keyboard_id[1]],
+                serial: w.keyboard_serial,
+                kind: w.keyboard_type,
+            }),
+        });
     Ok(Ok(Status {
         uptime_ms: w.uptime_ms,
         reset_cause: w.reset_cause,
@@ -716,30 +748,7 @@ pub fn read_status(payload: &[u8]) -> Result<Result<Status, VersionMismatch>> {
         )?,
         link: read_link(&w, protocol),
         slots,
-        device: SlotStatus {
-            slot: w.slot,
-            name,
-            signal: (w.last_rssi != NO_RSSI).then_some(w.last_rssi),
-            last_packet_ms: (w.last_rx_age_ms != u32::MAX).then_some(w.last_rx_age_ms),
-            packets: w.packets,
-            gaps: protocol.counted(Counter::Gaps, w.gaps),
-            link_losses: protocol.counted(Counter::LinkLosses, w.link_losses),
-            latency: (w.latency_average_us != u32::MAX).then_some(Latency {
-                average_us: w.latency_average_us,
-                max_us: w.latency_max_us,
-            }),
-            pairing: read_pairing(w.pairing),
-            battery: read_battery(w.battery)?,
-            link: read_link_params(w.params)?.map(|params| DeviceLink {
-                params,
-                asked: (w.asked.interval_min != 0).then_some(w.asked),
-            }),
-            unifying: (protocol == Protocol::Unifying).then(|| UnifyingLink {
-                wpid: [w.keyboard_id[0], w.keyboard_id[1]],
-                serial: w.keyboard_serial,
-                kind: w.keyboard_type,
-            }),
-        },
+        device: SlotStatus { slot: w.slot, held },
     }))
 }
 
@@ -1323,7 +1332,14 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn unifying(s: &mut Status) -> &mut UnifyingLink {
-        s.device.unifying.as_mut().expect("not a Unifying status")
+        held(&mut s.device)
+            .unifying
+            .as_mut()
+            .expect("not a Unifying status")
+    }
+
+    pub(crate) fn held(d: &mut SlotStatus) -> &mut SlotDevice {
+        d.held.as_mut().expect("the slot holds no device")
     }
 
     pub(crate) fn unpaired(protocol: Protocol) -> Status {
@@ -1332,6 +1348,7 @@ pub(crate) mod tests {
             slot.stored = false;
             slot.connected = false;
         }
+        s.device.held = None;
         if let Link::Nuphy(nuphy) = &mut s.link {
             nuphy.own = None;
             nuphy.keyboard_id = None;
@@ -1506,7 +1523,7 @@ pub(crate) mod tests {
             s.last_rssi = diagwire::NO_RSSI;
             s.last_rx_age_ms = u32::MAX;
         });
-        let device = decoded(&payload).map(|s| s.device);
+        let device = decoded(&payload).and_then(|s| s.device.held);
         assert_eq!(
             device.map(|d| (d.signal, d.last_packet_ms)),
             Some((None, None))
@@ -1549,25 +1566,29 @@ pub(crate) mod tests {
                 }],
                 device: SlotStatus {
                     slot: 0,
-                    name: Some("MX Keys".into()),
-                    signal: Some(-71),
-                    last_packet_ms: Some(12),
-                    packets: 1000,
-                    gaps: Some(8),
-                    link_losses: Some(4),
-                    latency: Some(Latency {
-                        average_us: 850,
-                        max_us: 4200,
+                    held: Some(SlotDevice {
+                        name: Some("MX Keys".into()),
+                        signal: Some(-71),
+                        last_packet_ms: Some(12),
+                        packets: 1000,
+                        gaps: Some(8),
+                        link_losses: Some(4),
+                        latency: Some(Latency {
+                            average_us: 850,
+                            max_us: 4200,
+                        }),
+                        pairing: None,
+                        battery: Some(Battery::Level(85, Some(ChargeState::Charging))),
+                        link: Some(FIXTURE_LINK),
+                        unifying: None,
                     }),
-                    pairing: None,
-                    battery: Some(Battery::Level(85, Some(ChargeState::Charging))),
-                    link: Some(FIXTURE_LINK),
-                    unifying: None,
                 },
             })
         );
         assert_eq!(
-            decoded(&status_running(Protocol::Unifying as u8)).map(|s| s.device.unifying),
+            decoded(&status_running(Protocol::Unifying as u8))
+                .and_then(|s| s.device.held)
+                .map(|d| d.unifying),
             Some(Some(UnifyingLink {
                 wpid: [0x70, 0x15],
                 serial: [0xb8, 0xbc, 0xd5, 0xb3],
@@ -1591,7 +1612,9 @@ pub(crate) mod tests {
                 }
             });
             assert_eq!(
-                decoded(&payload).and_then(|s| s.device.battery),
+                decoded(&payload)
+                    .and_then(|s| s.device.held)
+                    .and_then(|d| d.battery),
                 Some(Battery::Level(0x40, Some(charge)))
             );
         }
@@ -1606,7 +1629,9 @@ pub(crate) mod tests {
             }
         });
         assert_eq!(
-            decoded(&payload).and_then(|s| s.device.battery),
+            decoded(&payload)
+                .and_then(|s| s.device.held)
+                .and_then(|d| d.battery),
             Some(Battery::Charge(ChargeState::Charging))
         );
     }
@@ -1676,21 +1701,23 @@ pub(crate) mod tests {
                 ],
                 device: SlotStatus {
                     slot: 1,
-                    name: Some("MX Master 3S".into()),
-                    signal: Some(-60),
-                    last_packet_ms: Some(250),
-                    packets: 2000,
-                    gaps: None,
-                    link_losses: None,
-                    latency: None,
-                    pairing: Some(Pairing {
-                        secure: true,
-                        passkey: false,
-                        bolt: false,
+                    held: Some(SlotDevice {
+                        name: Some("MX Master 3S".into()),
+                        signal: Some(-60),
+                        last_packet_ms: Some(250),
+                        packets: 2000,
+                        gaps: None,
+                        link_losses: None,
+                        latency: None,
+                        pairing: Some(Pairing {
+                            secure: true,
+                            passkey: false,
+                            bolt: false,
+                        }),
+                        battery: None,
+                        link: Some(FIXTURE_LINK),
+                        unifying: None,
                     }),
-                    battery: None,
-                    link: Some(FIXTURE_LINK),
-                    unifying: None,
                 },
             })
         );
@@ -1867,7 +1894,12 @@ pub(crate) mod tests {
             s.name = [0; NAME_MAX];
             s.name[..name.len()].copy_from_slice(name);
         });
-        read_status(&payload).unwrap().unwrap().device.name
+        read_status(&payload)
+            .unwrap()
+            .unwrap()
+            .device
+            .held
+            .and_then(|d| d.name)
     }
 
     #[test]
@@ -2095,7 +2127,8 @@ pub(crate) mod tests {
     fn a_unifying_dongle_has_none_of_the_counters_only_nuphy_counts() {
         let s = status_of(Protocol::Unifying);
         assert_eq!(s.counters.surveys, None);
-        assert_eq!((s.device.link_losses, s.device.gaps), (None, None));
+        let d = s.device.held.as_ref().unwrap();
+        assert_eq!((d.link_losses, d.gaps), (None, None));
         assert_eq!(s.counters.get(Counter::Merges), Some(6));
         let (_, m) = decode_minutes(&fixture("minutes.hex"), Protocol::Unifying).unwrap();
         assert_eq!(
