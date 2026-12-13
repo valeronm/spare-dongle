@@ -1837,18 +1837,26 @@ fn another_message_stays_when_the_status_no_longer_reads_pairing() {
 
 struct Unplugged;
 
+fn unplugged(doing: &'static str) -> Lost {
+    Lost {
+        doing,
+        cause: hidapi::HidError::HidApiError {
+            message: "device disconnected".into(),
+        },
+    }
+}
+
 impl Transport for Unplugged {
     fn write(&mut self, _: &[u8; REPORT_LEN]) -> Result<(), Lost> {
-        Err(Lost {
-            doing: "writing to the dongle",
-            cause: hidapi::HidError::HidApiError {
-                message: "device disconnected".into(),
-            },
-        })
+        Err(unplugged("writing to the dongle"))
     }
 
     fn read(&mut self, _: &mut [u8; REPORT_LEN], _: Duration) -> Result<bool, Lost> {
         Ok(false)
+    }
+
+    fn reopen(&mut self) -> Result<(), Lost> {
+        Err(unplugged("reopening the dongle"))
     }
 }
 

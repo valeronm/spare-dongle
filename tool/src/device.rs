@@ -73,6 +73,7 @@ pub trait Transport {
     fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost>;
     /// Returns false when nothing arrived within the timeout.
     fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost>;
+    fn reopen(&mut self) -> Result<(), Lost>;
 }
 
 pub struct Device<T: Transport> {
@@ -106,6 +107,8 @@ impl<T: Transport> Device<T> {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
+                // The request is not sent again, since it may have acted with only the reply lost.
+                self.transport.reopen()?;
                 bail!("the dongle did not answer {command:?} in time");
             }
             let mut buf = [0u8; REPORT_LEN];
@@ -297,26 +300,56 @@ fn collect_pages<T>(
     Ok(out)
 }
 
-pub struct HidTransport(hidapi::HidDevice);
+pub struct HidTransport {
+    api: hidapi::HidApi,
+    path: std::ffi::CString,
+    /// `None` only after a reopen failed.
+    device: Option<hidapi::HidDevice>,
+}
+
+impl HidTransport {
+    fn device(&self, doing: &'static str) -> Result<&hidapi::HidDevice, Lost> {
+        self.device.as_ref().ok_or_else(|| Lost {
+            doing,
+            cause: hidapi::HidError::HidApiError {
+                message: "the dongle's handle is closed".into(),
+            },
+        })
+    }
+}
 
 impl Transport for HidTransport {
     fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost> {
+        let doing = "writing to the dongle";
         let mut out = [0u8; REPORT_LEN + 1];
         out[1..].copy_from_slice(report);
-        self.0.write(&out).map_err(|cause| Lost {
-            doing: "writing to the dongle",
-            cause,
-        })?;
+        self.device(doing)?
+            .write(&out)
+            .map_err(|cause| Lost { doing, cause })?;
         Ok(())
     }
 
     fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost> {
+        let doing = "reading from the dongle";
         let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-        let n = self.0.read_timeout(buf, ms).map_err(|cause| Lost {
-            doing: "reading from the dongle",
-            cause,
-        })?;
+        let n = self
+            .device(doing)?
+            .read_timeout(buf, ms)
+            .map_err(|cause| Lost { doing, cause })?;
         Ok(n == REPORT_LEN)
+    }
+
+    fn reopen(&mut self) -> Result<(), Lost> {
+        let doing = "reopening the dongle";
+        // Closed first: Linux polls a HID interface only while it is open, and restarts the poll
+        // only when the count of openers goes from zero to one.
+        self.device = None;
+        self.device = Some(
+            self.api
+                .open_path(&self.path)
+                .map_err(|cause| Lost { doing, cause })?,
+        );
+        Ok(())
     }
 }
 
@@ -366,7 +399,13 @@ pub fn open_unchecked(serial: Option<&str>) -> Result<Device<HidTransport>> {
     let seq = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos() as u8);
-    Ok(Device::new(HidTransport(device), seq))
+    let path = info.path().to_owned();
+    let transport = HidTransport {
+        api,
+        path,
+        device: Some(device),
+    };
+    Ok(Device::new(transport, seq))
 }
 
 #[cfg(test)]
@@ -382,6 +421,8 @@ pub(crate) mod tests {
     pub(crate) struct Fake {
         pub(crate) respond: Responder,
         pending: VecDeque<[u8; REPORT_LEN]>,
+        /// Drops every reply until reopened.
+        stalled: bool,
     }
 
     impl Fake {
@@ -391,6 +432,7 @@ pub(crate) mod tests {
             Self {
                 respond: Box::new(respond),
                 pending: VecDeque::new(),
+                stalled: false,
             }
         }
     }
@@ -398,7 +440,14 @@ pub(crate) mod tests {
     impl Transport for Fake {
         fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost> {
             let replies = (self.respond)(report);
-            self.pending.extend(replies);
+            if !self.stalled {
+                self.pending.extend(replies);
+            }
+            Ok(())
+        }
+
+        fn reopen(&mut self) -> Result<(), Lost> {
+            self.stalled = false;
             Ok(())
         }
 
@@ -636,6 +685,35 @@ pub(crate) mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("did not answer"), "{err}");
+    }
+
+    fn stalled_dongle(sent: std::rc::Rc<std::cell::Cell<u32>>) -> Device<Fake> {
+        let mut fake = Fake::new(move |req| {
+            sent.set(sent.get() + 1);
+            parts(req[0], req[1], &[])
+        });
+        fake.stalled = true;
+        Device::new(fake, 0)
+    }
+
+    #[test]
+    fn a_timeout_reopens_the_channel_so_the_next_request_is_answered() {
+        let mut dev = stalled_dongle(Default::default());
+        let wait = Duration::from_millis(20);
+        assert!(dev.call(Command::Status, 0, wait).is_err());
+        dev.call(Command::Status, 0, wait).unwrap();
+    }
+
+    #[test]
+    fn a_timed_out_request_is_not_sent_again() {
+        let sent = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut dev = stalled_dongle(sent.clone());
+        let err = dev
+            .call(Command::Status, 0, Duration::from_millis(20))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("did not answer"), "{err}");
+        assert_eq!(sent.get(), 1);
     }
 
     #[test]

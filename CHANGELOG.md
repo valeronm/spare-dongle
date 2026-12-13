@@ -16,6 +16,11 @@
 - The LED stays off while a keyboard or a mouse is paired, where it was solid while one was
   connected, and gives the short flash only while nothing is paired.
 
+### Fixed
+
+- The live view recovers on its own when a dongle stops answering after USB errors on Linux, where
+  it kept showing a failed reply until it was switched to another dongle or closed.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added
