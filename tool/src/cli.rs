@@ -318,7 +318,7 @@ pub fn follow_pairing<T: Transport>(
 }
 
 pub fn devices<T: Transport>(dev: &mut Device<T>, s: &Status) -> Result<()> {
-    for line in format::device_lines(&dev.devices()?, s.protocol(), &s.slots) {
+    for line in format::device_lines(&dev.devices(s.protocol())?, &s.slots) {
         println!("{line}");
     }
     Ok(())
@@ -330,7 +330,7 @@ pub fn stored_devices<T: Transport>(
     protocol: Protocol,
 ) -> Result<Vec<StoredDevice>> {
     if format::events_name_devices(protocol) {
-        dev.devices()
+        dev.devices(protocol)
     } else {
         Ok(Vec::new())
     }
@@ -354,9 +354,9 @@ pub fn forget<T: Transport>(
     place: usize,
     yes: bool,
 ) -> Result<()> {
-    let list = dev.devices()?;
+    let list = dev.devices(protocol)?;
     let device = stored_at(&list, place)?;
-    if confirm(&format::forget_question(device, protocol), yes)? {
+    if confirm(&format::forget_question(device), yes)? {
         dev.forget(device)?;
         println!("forgotten");
     }
@@ -499,7 +499,7 @@ fn history_slot<T: Transport>(
     protocol: Protocol,
     place: usize,
 ) -> Result<(String, u8)> {
-    let list = dev.devices()?;
+    let list = dev.devices(protocol)?;
     let device = stored_at(&list, place)?;
     let name = format::device_title(device);
     let Some(slot) = only_slot(protocol).or(device.slot) else {

@@ -801,13 +801,69 @@ fn read_name(bytes: &[u8; NAME_MAX]) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// A stored device's address as the dongle lists it, read for its protocol.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceAddr {
+    /// The dongle matches a forget against all of these bytes, the unused ones included.
+    wire: [u8; ADDR_LEN],
+    parts: AddrParts,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddrParts {
+    /// Least significant byte first.
+    Bluetooth {
+        addr: [u8; EVENT_ADDR_LEN],
+    },
+    Nuphy {
+        id: [u8; 4],
+    },
+    Unifying {
+        wpid: [u8; 2],
+        serial: [u8; 4],
+        octet: u8,
+    },
+}
+
+impl DeviceAddr {
+    pub(crate) fn read(protocol: Protocol, wire: [u8; ADDR_LEN]) -> Self {
+        let [b0, b1, b2, b3, b4, b5, b6] = wire;
+        let parts = match protocol {
+            Protocol::Bluetooth => AddrParts::Bluetooth {
+                addr: [b1, b2, b3, b4, b5, b6],
+            },
+            Protocol::Nuphy => AddrParts::Nuphy {
+                id: [b0, b1, b2, b3],
+            },
+            Protocol::Unifying => AddrParts::Unifying {
+                wpid: [b0, b1],
+                serial: [b2, b3, b4, b5],
+                octet: b6,
+            },
+        };
+        Self { wire, parts }
+    }
+
+    pub fn parts(&self) -> AddrParts {
+        self.parts
+    }
+
+    pub fn wire_bytes(&self) -> &[u8; ADDR_LEN] {
+        &self.wire
+    }
+
+    /// An event carries the stored address without its first byte, in every protocol.
+    pub fn event_addr(&self) -> [u8; EVENT_ADDR_LEN] {
+        let [_, rest @ ..] = self.wire;
+        rest
+    }
+}
+
 /// A device the dongle stores: under Bluetooth a bond, under NuPhy and Unifying the paired
 /// keyboard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredDevice {
-    /// Under Bluetooth the address type, then the address bytes, least significant first; under
-    /// NuPhy the keyboard ID; under Unifying the wireless PID, then the serial.
-    pub addr: [u8; ADDR_LEN],
+    pub addr: DeviceAddr,
     pub kind: DeviceKind,
     pub name: Option<String>,
     /// The slot it holds; whether it is connected is in the slot table.
@@ -845,12 +901,12 @@ pub fn read_heard(payload: &[u8]) -> Result<Vec<HeardDevice>> {
 }
 
 /// The stored devices; under Bluetooth the most recently connected first.
-pub fn read_devices(payload: &[u8]) -> Result<Vec<StoredDevice>> {
+pub fn read_devices(payload: &[u8], protocol: Protocol) -> Result<Vec<StoredDevice>> {
     diagwire::decode_devices(payload)?
         .map(|d| {
             let d = d?;
             Ok(StoredDevice {
-                addr: d.addr,
+                addr: DeviceAddr::read(protocol, d.addr),
                 kind: read_kind(d.kind)?,
                 name: read_name(&d.name),
                 slot: (d.slot != NO_SLOT).then_some(d.slot),
@@ -1323,10 +1379,13 @@ pub(crate) mod tests {
     #[test]
     fn stored_devices_match_fixture() {
         assert_eq!(
-            read_devices(&fixture("devices.hex")).ok(),
+            read_devices(&fixture("devices.hex"), Protocol::Bluetooth).ok(),
             Some(vec![
                 StoredDevice {
-                    addr: [1, 0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb],
+                    addr: DeviceAddr::read(
+                        Protocol::Bluetooth,
+                        [1, 0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb]
+                    ),
                     kind: DeviceKind::Keyboard,
                     name: Some("MX Keys".into()),
                     slot: Some(0),
@@ -1337,7 +1396,10 @@ pub(crate) mod tests {
                     }),
                 },
                 StoredDevice {
-                    addr: [1, 0x5a, 0x3c, 0x11, 0xe0, 0xf2, 0xc8],
+                    addr: DeviceAddr::read(
+                        Protocol::Bluetooth,
+                        [1, 0x5a, 0x3c, 0x11, 0xe0, 0xf2, 0xc8]
+                    ),
                     kind: DeviceKind::Mouse,
                     name: Some("MX Master 3S".into()),
                     slot: Some(1),
@@ -1354,18 +1416,18 @@ pub(crate) mod tests {
     #[test]
     fn a_stored_device_in_no_slot_reads_as_not_connected() {
         let payload = devices_edited(|d| d[0].slot = diagwire::NO_SLOT);
-        let devices = read_devices(&payload).unwrap();
+        let devices = read_devices(&payload, Protocol::Bluetooth).unwrap();
         assert_eq!(devices.first().map(|d| d.slot), Some(None));
     }
 
     #[test]
     fn a_device_list_cut_short_or_of_an_unknown_kind_is_refused() {
         let payload = devices_edited(|d| d[0].kind = 5);
-        assert!(read_devices(&payload).is_err());
+        assert!(read_devices(&payload, Protocol::Bluetooth).is_err());
         let mut payload = fixture("devices.hex");
         payload.truncate(20);
-        assert!(read_devices(&payload).is_err());
-        assert_eq!(read_devices(&[0]).unwrap(), []);
+        assert!(read_devices(&payload, Protocol::Bluetooth).is_err());
+        assert_eq!(read_devices(&[0], Protocol::Bluetooth).unwrap(), []);
     }
 
     #[test]

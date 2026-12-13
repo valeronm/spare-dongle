@@ -244,12 +244,12 @@ impl<T: Transport> Device<T> {
         read_board(&self.call(Command::Board, 0, TIMEOUT)?)
     }
 
-    pub fn devices(&mut self) -> Result<Vec<StoredDevice>> {
-        read_devices(&self.call(Command::Devices, 0, TIMEOUT)?)
+    pub fn devices(&mut self, protocol: Protocol) -> Result<Vec<StoredDevice>> {
+        read_devices(&self.call(Command::Devices, 0, TIMEOUT)?, protocol)
     }
 
     pub fn forget(&mut self, device: &StoredDevice) -> Result<()> {
-        self.call_with(Command::Forget, 0, &device.addr, FORGET_TIMEOUT)
+        self.call_with(Command::Forget, 0, device.addr.wire_bytes(), FORGET_TIMEOUT)
             .map(drop)
     }
 

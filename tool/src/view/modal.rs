@@ -24,11 +24,11 @@ pub(super) enum Prompt {
 }
 
 impl Prompt {
-    pub(super) fn question(&self, running: Protocol) -> Vec<(String, Tone)> {
+    pub(super) fn question(&self) -> Vec<(String, Tone)> {
         match self {
             Prompt::Action(action) => action_question(*action),
             Prompt::Switch(to) => switch_question(*to),
-            Prompt::Forget(device) => forget_question(device, running),
+            Prompt::Forget(device) => forget_question(device),
         }
     }
 }

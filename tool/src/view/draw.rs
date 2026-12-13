@@ -745,7 +745,7 @@ pub(super) fn draw_moves(f: &mut Frame, area: Rect, w: &Watch, s: &Status) {
 
 pub(super) fn draw_devices(f: &mut Frame, area: Rect, devices: &[StoredDevice], status: &Status) {
     let block = Block::bordered().title(padded("stored devices; a device's number forgets it"));
-    let lines: Vec<Line> = device_lines(devices, status.protocol(), &status.slots)
+    let lines: Vec<Line> = device_lines(devices, &status.slots)
         .into_iter()
         .map(|l| toned_line(l.parts()))
         .collect();

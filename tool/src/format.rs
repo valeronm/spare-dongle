@@ -4,10 +4,10 @@ use chrono::{DateTime, Duration, Local};
 use crate::board::Runs;
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
-    Action, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState, Detail,
-    DeviceKind, Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice, Latency, Link, LinkParams,
-    Moved, Noise, Pairing, PasskeyEntry, Phy, Protocol, Running, STRONG_DBM, Slot, SoftDevice,
-    Status, StoredDevice, Up, VersionMismatch, Watch, Wheel, bucket_floor,
+    Action, AddrParts, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState,
+    Detail, DeviceKind, Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice, Latency, Link,
+    LinkParams, Moved, Noise, Pairing, PasskeyEntry, Phy, Protocol, Running, STRONG_DBM, Slot,
+    SoftDevice, Status, StoredDevice, Up, VersionMismatch, Watch, Wheel, bucket_floor,
 };
 use crate::uf2::Release;
 
@@ -31,19 +31,18 @@ fn address(most_significant_first: impl Iterator<Item = u8>) -> String {
     bytes.join(":")
 }
 
-fn bluetooth_address(d: &StoredDevice) -> String {
-    address(d.addr[1..].iter().rev().copied())
-}
-
-fn device_address(d: &StoredDevice, protocol: Protocol) -> String {
-    match protocol {
-        Protocol::Bluetooth => bluetooth_address(d),
-        Protocol::Nuphy => format!("ID {}", hex(&d.addr[..4])),
-        Protocol::Unifying => format!(
-            "serial {}, WPID {}, address {:02x}",
-            hex(&d.addr[2..6]),
-            hex(&d.addr[..2]),
-            d.addr[6]
+fn device_address(d: &StoredDevice) -> String {
+    match d.addr.parts() {
+        AddrParts::Bluetooth { addr } => event_address(&addr),
+        AddrParts::Nuphy { id } => format!("ID {}", hex(&id)),
+        AddrParts::Unifying {
+            wpid,
+            serial,
+            octet,
+        } => format!(
+            "serial {}, WPID {}, address {octet:02x}",
+            hex(&serial),
+            hex(&wpid)
         ),
     }
 }
@@ -173,7 +172,7 @@ fn numbered_lines<'a>(
 
 /// One numbered line per stored device, in the order `forget` counts them, each connected one marked
 /// from its slot in `slots`.
-pub fn device_lines(list: &[StoredDevice], protocol: Protocol, slots: &[Slot]) -> Vec<DeviceLine> {
+pub fn device_lines(list: &[StoredDevice], slots: &[Slot]) -> Vec<DeviceLine> {
     if list.is_empty() {
         return vec![DeviceLine {
             columns: vec![("no device is stored".into(), Tone::Plain)],
@@ -187,7 +186,7 @@ pub fn device_lines(list: &[StoredDevice], protocol: Protocol, slots: &[Slot]) -
             d.kind,
             device_name(d),
             bolt,
-            (device_address(d, protocol), Tone::Address),
+            (device_address(d), Tone::Address),
         )
     });
     numbered_lines(rows)
@@ -222,12 +221,12 @@ pub fn heard_lines(heard: &[HeardDevice]) -> Vec<Vec<(String, Tone)>> {
     }))
 }
 
-pub fn forget_question(d: &StoredDevice, protocol: Protocol) -> Vec<(String, Tone)> {
+pub fn forget_question(d: &StoredDevice) -> Vec<(String, Tone)> {
     vec![
         plain("Forget "),
         (device_name(d).to_string(), Tone::Device),
         plain(" ("),
-        (device_address(d, protocol), Tone::Address),
+        (device_address(d), Tone::Address),
         plain(")? It has to be paired again to be used."),
     ]
 }
@@ -1046,7 +1045,7 @@ fn event_address(addr: &[u8; EVENT_ADDR_LEN]) -> String {
 fn stored_name(addr: &[u8; EVENT_ADDR_LEN], stored: &[StoredDevice]) -> Option<String> {
     stored
         .iter()
-        .find(|d| d.addr[1..] == addr[..])
+        .find(|d| d.addr.event_addr() == *addr)
         .and_then(|d| d.name.clone())
 }
 
@@ -1169,7 +1168,9 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
             store_err,
         }) => {
             let name = in_slot
-                .filter(|d| d.addr[..2] == wpid)
+                .filter(
+                    |d| matches!(d.addr.parts(), AddrParts::Unifying { wpid: w, .. } if w == wpid),
+                )
                 .and_then(|d| d.name.as_deref());
             let kind = unifying_kind(device_type).unwrap_or("device");
             let device = name.map_or(kind.to_string(), |name| format!("{kind} {name}"));
@@ -1376,7 +1377,7 @@ mod tests {
         assert_eq!(asked_text(None), "nothing");
     }
     use crate::protocol::{
-        Commit, DeviceKind, read_status,
+        Commit, DeviceAddr, DeviceKind, read_status,
         tests::{fixture, running, status_in_protocol, status_of, unpaired},
     };
     use chrono::TimeZone;
@@ -1676,7 +1677,8 @@ mod tests {
     #[test]
     fn names_a_stored_bluetooth_keyboard() {
         let bt = status_of(Protocol::Bluetooth);
-        let stored = crate::protocol::read_devices(&fixture("devices.hex")).unwrap();
+        let stored =
+            crate::protocol::read_devices(&fixture("devices.hex"), Protocol::Bluetooth).unwrap();
         let at = |kind| event(kind, 0xeb, 0xbb, 1, 0x49a6_9ad9);
         assert_eq!(
             describe_event(&at(EventType::BtConnected), &bt, &stored),
@@ -1746,7 +1748,8 @@ mod tests {
     #[test]
     fn describes_a_keyboard_waiting_for_the_passkey_by_its_name_or_address() {
         let bt = status_of(Protocol::Bluetooth);
-        let stored = crate::protocol::read_devices(&fixture("devices.hex")).unwrap();
+        let stored =
+            crate::protocol::read_devices(&fixture("devices.hex"), Protocol::Bluetooth).unwrap();
         let waiting = event(EventType::BtPasskeyAwaited, 0xeb, 0xbb, 1, 0x49a6_9ad9);
         assert_eq!(
             describe_event(&waiting, &bt, &stored),
@@ -1859,16 +1862,17 @@ mod tests {
 
     #[test]
     fn stored_devices_are_numbered_with_their_kinds_and_which_was_used_last() {
-        let list = crate::protocol::read_devices(&fixture("devices.hex")).unwrap();
+        let list =
+            crate::protocol::read_devices(&fixture("devices.hex"), Protocol::Bluetooth).unwrap();
         assert_eq!(
-            texts(device_lines(&list, Protocol::Bluetooth, &both_used_last())),
+            texts(device_lines(&list, &both_used_last())),
             [
                 "1  keyboard  MX Keys              EB:BB:49:A6:9A:D9  used last, legacy, passkey",
                 "2  mouse     MX Master 3S · Bolt  C8:F2:E0:11:3C:5A  used last, secure, passkey",
             ]
         );
         assert_eq!(
-            device_lines(&list, Protocol::Bluetooth, &both_used_last())[1].pairing,
+            device_lines(&list, &both_used_last())[1].pairing,
             Some(Pairing {
                 secure: true,
                 passkey: true,
@@ -1880,15 +1884,11 @@ mod tests {
             ..list[1].clone()
         };
         assert_eq!(
-            texts(device_lines(
-                &[stored],
-                Protocol::Bluetooth,
-                &both_used_last()
-            )),
+            texts(device_lines(&[stored], &both_used_last())),
             ["1  mouse  MX Master 3S · Bolt  C8:F2:E0:11:3C:5A  secure, passkey"]
         );
         let unnamed = StoredDevice {
-            addr: [1, 0x24, 0xa8, 0x4b, 0x3c, 0x7d, 0xd6],
+            addr: DeviceAddr::read(Protocol::Bluetooth, [1, 0x24, 0xa8, 0x4b, 0x3c, 0x7d, 0xd6]),
             kind: DeviceKind::Keyboard,
             name: None,
             slot: None,
@@ -1899,13 +1899,10 @@ mod tests {
             }),
         };
         assert_eq!(
-            texts(device_lines(&[unnamed], Protocol::Bluetooth, &[])),
+            texts(device_lines(&[unnamed], &[])),
             ["1  keyboard  unnamed  D6:7D:3C:4B:A8:24  legacy, passkey"]
         );
-        assert_eq!(
-            texts(device_lines(&[], Protocol::Bluetooth, &[])),
-            ["no device is stored"]
-        );
+        assert_eq!(texts(device_lines(&[], &[])), ["no device is stored"]);
     }
 
     fn texts(lines: Vec<DeviceLine>) -> Vec<String> {
@@ -1929,12 +1926,13 @@ mod tests {
 
     #[test]
     fn a_device_connected_but_not_used_last_reads_as_connected() {
-        let list = crate::protocol::read_devices(&fixture("devices.hex")).unwrap();
+        let list =
+            crate::protocol::read_devices(&fixture("devices.hex"), Protocol::Bluetooth).unwrap();
         let slots = [
             connected_slot(DeviceKind::Keyboard, false),
             connected_slot(DeviceKind::Mouse, true),
         ];
-        let lines = device_lines(&list, Protocol::Bluetooth, &slots);
+        let lines = device_lines(&list, &slots);
         assert_eq!(
             texts(lines),
             [
@@ -1955,16 +1953,20 @@ mod tests {
         };
         assert_eq!(
             texts(device_lines(
-                &[keyboard([0x70, 0x15, 0xa3, 0x29, 0, 0, 0])],
-                Protocol::Nuphy,
+                &[keyboard(DeviceAddr::read(
+                    Protocol::Nuphy,
+                    [0x70, 0x15, 0xa3, 0x29, 0, 0, 0]
+                ))],
                 &[connected_slot(DeviceKind::Keyboard, true)]
             )),
             ["1  keyboard  MX Keys  ID 7015a329  used last"]
         );
         assert_eq!(
             texts(device_lines(
-                &[keyboard([0x70, 0x15, 0xb8, 0xbc, 0xd5, 0xb3, 0x07])],
-                Protocol::Unifying,
+                &[keyboard(DeviceAddr::read(
+                    Protocol::Unifying,
+                    [0x70, 0x15, 0xb8, 0xbc, 0xd5, 0xb3, 0x07]
+                ))],
                 &[connected_slot(DeviceKind::Keyboard, true)]
             )),
             ["1  keyboard  MX Keys  serial b8bcd5b3, WPID 7015, address 07  used last"]
@@ -1975,7 +1977,10 @@ mod tests {
     fn six_unifying_slots_mark_each_heard_keyboard() {
         let s = crate::protocol::tests::six_unifying_keyboards();
         let keyboard = |slot, octet| StoredDevice {
-            addr: [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, octet],
+            addr: DeviceAddr::read(
+                Protocol::Unifying,
+                [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, octet],
+            ),
             kind: DeviceKind::Keyboard,
             name: Some("MX Keys".into()),
             slot: Some(slot),
@@ -1984,7 +1989,6 @@ mod tests {
         assert_eq!(
             texts(device_lines(
                 &[keyboard(0, 0x07), keyboard(4, 0x0b)],
-                Protocol::Unifying,
                 &s.slots
             )),
             [
@@ -1999,7 +2003,10 @@ mod tests {
         let mut s = crate::protocol::tests::six_unifying_keyboards();
         s.slots[4].connected = false;
         let keyboard = |slot, octet| StoredDevice {
-            addr: [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, octet],
+            addr: DeviceAddr::read(
+                Protocol::Unifying,
+                [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, octet],
+            ),
             kind: DeviceKind::Keyboard,
             name: Some("MX Keys".into()),
             slot: Some(slot),
@@ -2008,7 +2015,6 @@ mod tests {
         assert_eq!(
             texts(device_lines(
                 &[keyboard(0, 0x07), keyboard(4, 0x0b)],
-                Protocol::Unifying,
                 &s.slots
             )),
             [
@@ -2021,15 +2027,21 @@ mod tests {
     #[test]
     fn two_places_holding_one_unifying_keyboard_read_differently() {
         let mut keyboard = StoredDevice {
-            addr: [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x07],
+            addr: DeviceAddr::read(
+                Protocol::Unifying,
+                [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x07],
+            ),
             kind: DeviceKind::Keyboard,
             name: Some("MX Keys".into()),
             slot: Some(0),
             pairing: None,
         };
-        let a = device_address(&keyboard, Protocol::Unifying);
-        keyboard.addr[6] = 0x08;
-        let b = device_address(&keyboard, Protocol::Unifying);
+        let a = device_address(&keyboard);
+        keyboard.addr = DeviceAddr::read(
+            Protocol::Unifying,
+            [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x08],
+        );
+        let b = device_address(&keyboard);
         assert_eq!(a, "serial b8bcd5b3, WPID 408a, address 07");
         assert_eq!(b, "serial b8bcd5b3, WPID 408a, address 08");
     }
@@ -2037,7 +2049,8 @@ mod tests {
     #[test]
     fn bluetooth_events_name_their_device() {
         let s = crate::protocol::tests::mouse_status();
-        let stored = crate::protocol::read_devices(&fixture("devices.hex")).unwrap();
+        let stored =
+            crate::protocol::read_devices(&fixture("devices.hex"), Protocol::Bluetooth).unwrap();
         let mouse = |kind, a, c| Event {
             slot: Some(1),
             kind: Some(DeviceKind::Mouse),
@@ -2096,31 +2109,34 @@ mod tests {
     #[test]
     fn forgetting_asks_about_the_keyboard_by_name_and_address() {
         let k = StoredDevice {
-            addr: [1, 0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb],
+            addr: DeviceAddr::read(Protocol::Bluetooth, [1, 0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb]),
             kind: DeviceKind::Keyboard,
             name: Some("MX Keys".into()),
             slot: None,
             pairing: None,
         };
         assert_eq!(
-            joined(&forget_question(&k, Protocol::Bluetooth)),
+            joined(&forget_question(&k)),
             "Forget MX Keys (EB:BB:49:A6:9A:D9)? It has to be paired again to be used."
         );
         let k = StoredDevice {
-            addr: [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x07],
+            addr: DeviceAddr::read(
+                Protocol::Unifying,
+                [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x07],
+            ),
             ..k
         };
         assert_eq!(
-            joined(&forget_question(&k, Protocol::Unifying)),
+            joined(&forget_question(&k)),
             "Forget MX Keys (serial b8bcd5b3, WPID 408a, address 07)? It has to be paired again to be used."
         );
         let k = StoredDevice {
-            addr: [0x70, 0x15, 0xa3, 0x29, 0, 0, 0],
+            addr: DeviceAddr::read(Protocol::Nuphy, [0x70, 0x15, 0xa3, 0x29, 0, 0, 0]),
             name: Some("NuPhy Air75 V2".into()),
             ..k
         };
         assert_eq!(
-            joined(&forget_question(&k, Protocol::Nuphy)),
+            joined(&forget_question(&k)),
             "Forget NuPhy Air75 V2 (ID 7015a329)? It has to be paired again to be used."
         );
     }
@@ -2304,7 +2320,7 @@ mod tests {
 
     fn stored_keyboard(slot: u8, addr: [u8; 7], name: &str) -> StoredDevice {
         StoredDevice {
-            addr,
+            addr: DeviceAddr::read(Protocol::Unifying, addr),
             kind: DeviceKind::Keyboard,
             name: Some(name.into()),
             slot: Some(slot),
@@ -2402,7 +2418,10 @@ mod tests {
     fn unifying_events_name_a_keyboard_and_the_last_byte_of_its_address() {
         let s = status_of(Protocol::Unifying);
         let stored = [StoredDevice {
-            addr: [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x0a],
+            addr: DeviceAddr::read(
+                Protocol::Unifying,
+                [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x0a],
+            ),
             kind: DeviceKind::Keyboard,
             name: Some("MX Keys".into()),
             slot: Some(0),

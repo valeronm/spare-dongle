@@ -479,7 +479,8 @@ impl<T: Transport> Session<T> {
     }
 
     fn show_devices(&mut self) {
-        match self.device.devices() {
+        let protocol = self.protocol();
+        match self.device.devices(protocol) {
             Ok(devices) => self.pane = Pane::Devices(devices),
             Err(e) => self.fail(&e),
         }
@@ -568,9 +569,10 @@ impl<T: Transport> Session<T> {
     }
 
     fn reread_pane(&mut self) -> Result<()> {
+        let protocol = self.protocol();
         match &mut self.pane {
             Pane::Moves(w) => *w = self.device.watch()?,
-            Pane::Devices(devices) => *devices = self.device.devices()?,
+            Pane::Devices(devices) => *devices = self.device.devices(protocol)?,
             Pane::History | Pane::Noise(_) => {}
         }
         Ok(())
@@ -697,7 +699,7 @@ impl<T: Transport> Session<T> {
             Overlay::ChoosingProtocol => protocol_choice(self.protocol()),
             Overlay::Confirming(p) => Modal::question(
                 "Confirm",
-                toned_paragraph(p.question(self.protocol())),
+                toned_paragraph(p.question()),
                 vec![("y".into(), "yes".into())],
             ),
             Overlay::Notice(m) => m.clone(),
