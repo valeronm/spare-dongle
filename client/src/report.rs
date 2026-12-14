@@ -92,13 +92,7 @@ fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, Stri
     ));
     let mut rows = vec![(label, format!("{name}{details}, {state}"))];
     if s.signal_shown(dev) {
-        let level = dev
-            .signal
-            .map_or(String::new(), |dbm| format!("{dbm} dBm, "));
-        rows.push((
-            "signal",
-            format!("{level}{}", last_packet(dev.last_packet_ms)),
-        ));
+        rows.push(("signal", signal(dev)));
     }
     if let Some(b) = dev.battery {
         rows.push(("battery", battery(b)));

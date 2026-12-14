@@ -1,5 +1,5 @@
 [workspace]
-members = ["tool", "wire", "client", "report", "hidmap", "hidkeys", "nuphy", "ffi"]
+members = ["tool", "wire", "client", "report", "hidmap", "hidkeys", "nuphy", "ffi", "android/rust"]
 default-members = ["tool", "wire", "client", "report", "hidmap", "hidkeys", "nuphy"]
 resolver = "3"
 

@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
@@ -33,7 +33,7 @@ fn lost(doing: &'static str) -> impl FnOnce(hidapi::HidError) -> Lost {
 }
 
 impl Transport for HidTransport {
-    fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost> {
+    fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<()> {
         let doing = "writing to the dongle";
         let mut out = [0u8; REPORT_LEN + 1];
         out[1..].copy_from_slice(report);
@@ -41,7 +41,7 @@ impl Transport for HidTransport {
         Ok(())
     }
 
-    fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost> {
+    fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool> {
         let doing = "reading from the dongle";
         let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
         let n = self
@@ -51,7 +51,7 @@ impl Transport for HidTransport {
         Ok(n == REPORT_LEN)
     }
 
-    fn reopen(&mut self) -> Result<(), Lost> {
+    fn reopen(&mut self) -> Result<()> {
         let doing = "reopening the dongle";
         // Closed first: Linux polls a HID interface only while it is open, and restarts the poll
         // only when the count of openers goes from zero to one.
@@ -103,15 +103,11 @@ pub fn open_unchecked(serial: Option<&str>) -> Result<Device<HidTransport>> {
         crate::platform::wait_for_access(path)?;
     }
     let device = info.open_device(&api).context("opening the dongle")?;
-    // A reply left over from an earlier run must not match this run's first sequence number.
-    let seq = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos() as u8);
     let path = info.path().to_owned();
     let transport = HidTransport {
         api,
         path,
         device: Some(device),
     };
-    Ok(Device::new(transport, seq))
+    Ok(Device::open(transport))
 }

@@ -200,9 +200,9 @@ when one no longer applies. `mise run flash` flashes the image it wrote. Both ta
 
 ## Development
 
-`mise run test` runs the firmware modules' tests on the host and the tool's tests. It does not need
-the SDKs. `mise run lint` runs rustfmt, clippy and shellcheck. CI runs both on `main` and on pull
-requests.
+`mise run test` runs the firmware modules' tests on the host and the Rust crates' tests. It does
+not need the SDKs. `mise run lint` runs rustfmt, clippy and shellcheck. CI runs both on `main` and
+on pull requests.
 
 Each protocol page's On air section describes the link beyond what the code shows:
 [NuPhy](docs/nuphy.md#on-air), [Unifying](docs/unifying.md#on-air),

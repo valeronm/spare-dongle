@@ -1,6 +1,6 @@
 use crate::protocol::{
     AskedParams, AwaitedPasskey, Battery, Bootloader, ChargeState, Latency, LinkParams, Pairing,
-    PasskeyEntry, Phy, Protocol, Running, Slot, SoftDevice, Status,
+    PasskeyEntry, Phy, Protocol, Running, Slot, SlotDevice, SoftDevice, Status,
 };
 
 /// A device that advertised no name shows as unnamed.
@@ -221,6 +221,11 @@ pub fn last_packet(age_ms: Option<u32>) -> String {
     age_ms.map_or("no packet since boot".into(), |ms| {
         format!("last packet {} ago", duration(ms))
     })
+}
+
+pub fn signal(d: &SlotDevice) -> String {
+    let level = d.signal.map_or(String::new(), |dbm| format!("{dbm} dBm, "));
+    format!("{level}{}", last_packet(d.last_packet_ms))
 }
 
 fn protocol_security(protocol: Protocol) -> Option<&'static str> {

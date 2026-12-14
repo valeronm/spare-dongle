@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 
@@ -69,11 +69,12 @@ impl std::error::Error for Lost {
     }
 }
 
+/// A device that is gone fails with [`Lost`]; any other failure costs only the request it ends.
 pub trait Transport {
-    fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost>;
+    fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<()>;
     /// Returns false when nothing arrived within the timeout.
-    fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost>;
-    fn reopen(&mut self) -> Result<(), Lost>;
+    fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool>;
+    fn reopen(&mut self) -> Result<()>;
 }
 
 pub struct Device<T: Transport> {
@@ -82,6 +83,14 @@ pub struct Device<T: Transport> {
 }
 
 impl<T: Transport> Device<T> {
+    pub fn open(transport: T) -> Self {
+        Self {
+            transport,
+            seq: first_seq(),
+        }
+    }
+
+    #[cfg(any(test, feature = "testing"))]
     pub fn new(transport: T, seq: u8) -> Self {
         Self { transport, seq }
     }
@@ -300,6 +309,13 @@ fn collect_pages<T>(
     Ok(out)
 }
 
+fn first_seq() -> u8 {
+    // A reply left over from an earlier run must not match this run's first sequence number.
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as u8)
+}
+
 #[cfg(any(test, feature = "testing"))]
 pub mod testing {
     use super::*;
@@ -328,7 +344,7 @@ pub mod testing {
     }
 
     impl Transport for Fake {
-        fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost> {
+        fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<()> {
             let replies = (self.respond)(report);
             if !self.stalled {
                 self.pending.extend(replies);
@@ -336,12 +352,12 @@ pub mod testing {
             Ok(())
         }
 
-        fn reopen(&mut self) -> Result<(), Lost> {
+        fn reopen(&mut self) -> Result<()> {
             self.stalled = false;
             Ok(())
         }
 
-        fn read(&mut self, buf: &mut [u8; REPORT_LEN], _timeout: Duration) -> Result<bool, Lost> {
+        fn read(&mut self, buf: &mut [u8; REPORT_LEN], _timeout: Duration) -> Result<bool> {
             match self.pending.pop_front() {
                 Some(report) => {
                     *buf = report;

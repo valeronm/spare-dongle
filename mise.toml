@@ -43,20 +43,22 @@ fi
 '''
 
 [tasks.test]
-description = "Run the firmware modules' tests on the host and the tool's tests"
+description = "Run the firmware modules' tests on the host and the Rust crates' tests"
 run = [
 	"cmake -S tests -B build/tests -G Ninja",
 	"cmake --build build/tests",
 	"ctest --test-dir build/tests --output-on-failure",
 	"cargo test",
+	"cargo test -p diagjni",
 	"cargo build",
 ]
 
 [tasks.lint]
-description = "Check the tool's formatting and lints, the scripts and the HID++ channel's boundary"
+description = "Check the Rust crates' formatting and lints, the scripts and the HID++ channel's boundary"
 run = [
 	"cargo fmt --all --check",
 	"cargo clippy --all-targets -- -D warnings",
+	"cargo clippy -p diagjni --all-targets -- -D warnings",
 	"cargo clippy -p diagwire-ffi --profile ffi -- -D warnings",
 	"shellcheck tools/*.sh",
 	"tools/check-hidpp-transport.sh",
