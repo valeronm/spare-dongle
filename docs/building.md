@@ -2,6 +2,7 @@
 
 - [What you need](#what-you-need)
 - [Tests and checks](#tests-and-checks)
+- [The Android app](#the-android-app)
 - [Releases](#releases)
 
 ## What you need
@@ -52,6 +53,12 @@ requests.
 built it. `mise run test-app` and `mise run lint-app` check the app, also in CI. They need the
 development packages of GTK 4 and libadwaita, on Ubuntu `libgtk-4-dev` and `libadwaita-1-dev`, and
 `lint-app` also `desktop-file-utils`.
+
+## The Android app
+
+The build needs the Android SDK with the NDK, found through `ANDROID_HOME`, and `cargo-ndk` and a full
+JDK on top of the Rust toolchain, since Gradle compiles the status reader in `android/rust` for the
+phone before packaging it.
 
 ## Releases
 

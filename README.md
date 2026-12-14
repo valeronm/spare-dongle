@@ -147,6 +147,13 @@ works: every device's signal over time, its latency through the dongle, losses, 
 and, in NuPhy and Unifying mode, the radio noise. It does so in a live view or one command at
 a time. [docs/tool.md](docs/tool.md) describes it.
 
+## Android app
+
+The app in `android/` shows the dongle's status when the dongle is plugged into a phone through a
+USB OTG adapter, and Android offers to open it when the dongle is plugged in. It runs on arm64
+phones with Android 8 or later. It is not released, so it is
+[built from source](docs/building.md#the-android-app) and installed as a debug build.
+
 ## Firmware updates
 
 The board's bootloader accepts any image, and a diagnostic command restarts the dongle into it
