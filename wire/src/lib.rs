@@ -1,5 +1,6 @@
-//! The diagnostic protocol between the dongle and the tool: its numbers, the records the firmware
-//! fills, and the byte layout of each reply, encoded by the firmware and decoded by the tool.
+//! The diagnostic protocol between the dongle and the programs that read it: its numbers, the
+//! records the firmware fills, and the byte layout of each reply, encoded by the firmware and
+//! decoded by `diagclient`.
 //!
 //! Records filled by C hold their enumerated fields as raw bytes, since C can store any value in
 //! them.

@@ -1840,9 +1840,9 @@ struct Unplugged;
 fn unplugged(doing: &'static str) -> Lost {
     Lost {
         doing,
-        cause: hidapi::HidError::HidApiError {
+        cause: Box::new(hidapi::HidError::HidApiError {
             message: "device disconnected".into(),
-        },
+        }),
     }
 }
 
