@@ -1,3 +1,4 @@
+use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     AskedParams, AwaitedPasskey, Battery, Bootloader, ChargeState, Latency, LinkParams, Pairing,
     PasskeyEntry, Phy, Protocol, Running, Slot, SlotDevice, SoftDevice, Status,
@@ -450,6 +451,24 @@ pub fn uptime(ms: u64) -> String {
     } else {
         format!("{h:02}:{m:02}:{s:02}")
     }
+}
+
+pub fn counters_line(s: &Status) -> String {
+    let counters: Vec<String> = s
+        .protocol()
+        .counters()
+        .iter()
+        .filter_map(|&counter| Some(format!("{} {}", counter.name(), s.counters.get(counter)?)))
+        .collect();
+    counters.join(" ")
+}
+
+pub fn history_line(s: &Status) -> String {
+    format!(
+        "{} minutes, {} events held",
+        s.minute_next.saturating_sub(s.minute_oldest),
+        s.events_total.saturating_sub(s.events_oldest)
+    )
 }
 
 #[cfg(test)]
