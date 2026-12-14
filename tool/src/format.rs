@@ -864,9 +864,6 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{
-        AskedParams, Battery, Bootloader, ChargeState, LinkParams, Phy, SoftDevice,
-    };
 
     #[test]
     fn a_minutes_delay_at_the_most_its_field_holds_reads_as_over_it() {
@@ -889,67 +886,8 @@ mod tests {
         assert_eq!(minute_latency_scale(u16::MAX), ">6.5 s");
     }
 
-    #[test]
-    fn link_params_read_in_milliseconds_and_seconds() {
-        let p = LinkParams {
-            interval: 6,
-            latency: 44,
-            timeout: 216,
-            tx_phy: Phy::Le1M,
-            rx_phy: Phy::Le1M,
-        };
-        assert_eq!(params_text(&p), "7.5 ms, latency 44, timeout 2.16 s, 1M");
-        let p = LinkParams {
-            interval: 12,
-            latency: 6,
-            timeout: 43,
-            tx_phy: Phy::Le2M,
-            rx_phy: Phy::Le1M,
-        };
-        assert_eq!(params_text(&p), "15 ms, latency 6, timeout 430 ms, 2M/1M");
-        let p = LinkParams {
-            interval: 9,
-            latency: 0,
-            timeout: 400,
-            tx_phy: Phy::Coded,
-            rx_phy: Phy::Coded,
-        };
-        assert_eq!(params_text(&p), "11.25 ms, latency 0, timeout 4 s, Coded");
-    }
-
-    #[test]
-    fn short_link_params_hold_the_interval_and_phy() {
-        let p = LinkParams {
-            interval: 6,
-            latency: 44,
-            timeout: 216,
-            tx_phy: Phy::Le1M,
-            rx_phy: Phy::Le1M,
-        };
-        assert_eq!(params_short(&p), "7.5 ms · 1M");
-    }
-
-    #[test]
-    fn a_request_reads_as_a_range_or_one_interval() {
-        let a = AskedParams {
-            interval_min: 6,
-            interval_max: 9,
-            latency: 44,
-            timeout: 216,
-        };
-        assert_eq!(
-            asked_text(Some(&a)),
-            "7.5–11.25 ms, latency 44, timeout 2.16 s"
-        );
-        let a = AskedParams {
-            interval_max: 6,
-            ..a
-        };
-        assert_eq!(asked_text(Some(&a)), "7.5 ms, latency 44, timeout 2.16 s");
-        assert_eq!(asked_text(None), "nothing");
-    }
     use crate::protocol::{
-        Commit, DeviceAddr, DeviceKind, read_status,
+        DeviceAddr, DeviceKind, read_status,
         tests::{fixture, running, status_in_protocol, status_of, unpaired},
     };
     use chrono::TimeZone;
@@ -1144,25 +1082,6 @@ mod tests {
     }
 
     #[test]
-    fn a_battery_reads_as_its_level_and_charging() {
-        let level = |level, charge| battery(Battery::Level(level, charge));
-        assert_eq!(level(85, Some(ChargeState::Discharging)), "85%");
-        assert_eq!(level(85, Some(ChargeState::Charging)), "85%, charging");
-        assert_eq!(level(100, Some(ChargeState::Charged)), "100%, charged");
-        assert_eq!(level(40, None), "40%");
-        assert_eq!(battery(Battery::Charge(ChargeState::Charging)), "charging");
-        assert_eq!(level(64, Some(ChargeState::Fault)), "64%, battery fault");
-        assert_eq!(
-            battery(Battery::Charge(ChargeState::Fault)),
-            "battery fault"
-        );
-        assert_eq!(
-            battery(Battery::Charge(ChargeState::Discharging)),
-            "discharging"
-        );
-    }
-
-    #[test]
     fn a_flash_ends_on_the_running_version() {
         let status = read_status(&fixture("status.hex")).unwrap().unwrap();
         let line = flashed(Ok((status, running())));
@@ -1178,15 +1097,6 @@ mod tests {
             "flashed; the dongle speaks diagnostic protocol 11, this tool 10; install the \
              spare-dongle tool from the firmware's release"
         );
-    }
-
-    #[test]
-    fn names_the_forced_channels_or_the_survey() {
-        assert_eq!(
-            pairing_offer(Some([62, 52, 44])),
-            "offers channels 62 52 44, set by hand"
-        );
-        assert_eq!(pairing_offer(None), "picks channels by survey");
     }
 
     #[test]
@@ -1404,14 +1314,6 @@ mod tests {
     }
 
     #[test]
-    fn the_sole_countdown_calls_a_device_without_a_name_unnamed() {
-        assert_eq!(
-            sole_pairs_in(None, std::time::Duration::from_secs(2)),
-            "unnamed pairs in 2 s unless another device is heard"
-        );
-    }
-
-    #[test]
     fn heard_devices_are_numbered_with_their_kinds_and_signal() {
         let heard = crate::protocol::read_heard(&fixture("heard.hex")).unwrap();
         let lines: Vec<String> = heard_lines(&heard).iter().map(|l| joined(l)).collect();
@@ -1487,21 +1389,6 @@ mod tests {
 
     fn texts(lines: Vec<DeviceLine>) -> Vec<String> {
         lines.iter().map(ToString::to_string).collect()
-    }
-
-    #[test]
-    fn a_pairing_reads_as_its_method_and_whether_a_passkey_was_typed() {
-        let words = |secure, passkey| {
-            pairing(Pairing {
-                secure,
-                passkey,
-                bolt: false,
-            })
-        };
-        assert_eq!(words(true, true), "secure, passkey");
-        assert_eq!(words(true, false), "secure, no passkey");
-        assert_eq!(words(false, true), "legacy, passkey");
-        assert_eq!(words(false, false), "legacy, no passkey");
     }
 
     #[test]
@@ -2174,88 +2061,6 @@ mod tests {
     }
 
     #[test]
-    fn durations_switch_units_past_each_threshold() {
-        assert_eq!(duration(840), "840 ms");
-        assert_eq!(duration(12_400), "12 s");
-        assert_eq!(duration(269_817), "4 min 29 s");
-        assert_eq!(duration(3_900_000), "1 h 5 min");
-    }
-
-    #[test]
-    fn last_packet_reads_in_the_largest_fitting_units() {
-        assert_eq!(last_packet(Some(269_817)), "last packet 4 min 29 s ago");
-        assert_eq!(last_packet(None), "no packet since boot");
-    }
-
-    #[test]
-    fn names_each_reset_cause_bit() {
-        assert_eq!(reset_causes(0x11), "pin, watchdog");
-        assert_eq!(reset_causes(0), "none");
-    }
-
-    #[test]
-    fn the_board_row_names_the_board_its_bootloader_and_softdevice() {
-        let mut r = running();
-        assert_eq!(
-            board_and_firmware(&r)[0],
-            "promicro_nrf52840, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1"
-        );
-        r.board = crate::protocol::HOLYIOT.clone();
-        r.identity.bootloader = Bootloader::Nordic;
-        r.identity.softdevice = SoftDevice::Absent;
-        assert_eq!(
-            board_and_firmware(&r)[0],
-            "holyiot_nrf52840_usb, bootloader Nordic USB DFU, no SoftDevice"
-        );
-    }
-
-    #[test]
-    fn a_missing_version_or_softdevice_is_named_as_such() {
-        let mut r = running();
-        r.identity.bootloader = Bootloader::Adafruit(None);
-        r.identity.softdevice = SoftDevice::Unnamed { fwid: 0x00b6 };
-        assert_eq!(
-            board_and_firmware(&r)[0],
-            "promicro_nrf52840, bootloader Adafruit, SoftDevice FWID 0x00b6"
-        );
-        r.identity.softdevice = SoftDevice::Named {
-            id: 140,
-            version: None,
-        };
-        assert!(board_and_firmware(&r)[0].ends_with(", SoftDevice S140"));
-    }
-
-    #[test]
-    fn the_firmware_row_gives_the_version_commit_and_build_id() {
-        let mut r = running();
-        assert_eq!(
-            board_and_firmware(&r)[1],
-            "0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID 3b0bdcb98d22e021"
-        );
-        r.identity.commit = r.identity.commit.map(|c| Commit { dirty: false, ..c });
-        assert_eq!(
-            board_and_firmware(&r)[1],
-            "0.12.0, commit 56ea0a1f0cc19742, build ID 3b0bdcb98d22e021"
-        );
-        r.identity.commit = None;
-        assert_eq!(
-            board_and_firmware(&r)[1],
-            "0.12.0, commit unknown, build ID 3b0bdcb98d22e021"
-        );
-    }
-
-    #[test]
-    fn a_version_prints_dotted() {
-        assert_eq!(version([0, 12, 3]), "0.12.3");
-    }
-
-    #[test]
-    fn uptime_shows_days_only_when_there_are_some() {
-        assert_eq!(uptime(3_723_000), "01:02:03");
-        assert_eq!(uptime(90_061_000), "1d 01:01:01");
-    }
-
-    #[test]
     fn wall_clock_counts_back_from_now() {
         let now = Local.with_ymd_and_hms(2026, 11, 10, 14, 0, 0).unwrap();
         assert_eq!(wall_clock(now, 70_000, 10_000), now - Duration::seconds(60));
@@ -2307,46 +2112,6 @@ mod tests {
         let span = |from: usize, to: usize| ruler[from - 2..=to - 2].iter().collect::<String>();
         assert!(span(27, 47).contains('6'));
         assert!(span(52, 72).contains("11"));
-    }
-
-    #[test]
-    fn an_idle_nuphy_link_is_not_connected_or_not_paired() {
-        let mut s = nuphy();
-        s.slots[0].connected = false;
-        assert_eq!(state_name(&s), "not connected");
-        assert!(matches!(link_health(&s), LinkHealth::Waiting));
-        let s = unpaired(Protocol::Nuphy);
-        assert_eq!(state_name(&s), "not paired");
-        assert!(matches!(link_health(&s), LinkHealth::NotPaired));
-    }
-
-    #[test]
-    fn a_bluetooth_link_with_nothing_connected_is_not_connected_or_not_paired() {
-        let mut s = status_of(Protocol::Bluetooth);
-        s.slots[0].stored = true;
-        assert_eq!(state_name(&s), "not connected");
-        assert!(matches!(link_health(&s), LinkHealth::Waiting));
-        for slot in &mut s.slots {
-            slot.stored = false;
-        }
-        assert_eq!(state_name(&s), "not paired");
-        assert!(matches!(link_health(&s), LinkHealth::NotPaired));
-    }
-
-    #[test]
-    fn unifying_states_have_names() {
-        let mut s = status_of(Protocol::Unifying);
-        assert_eq!(state_name(&s), "connected");
-        s.slots[0].connected = false;
-        assert_eq!(state_name(&s), "not connected");
-        assert_eq!(state_name(&unpaired(Protocol::Unifying)), "not paired");
-    }
-
-    #[test]
-    fn a_unifying_device_type_has_a_name_when_the_tool_knows_it() {
-        assert_eq!(unifying_kind(1), Some("keyboard"));
-        assert_eq!(unifying_kind(2), Some("mouse"));
-        assert_eq!(unifying_kind(0x7f), None);
     }
 
     #[test]

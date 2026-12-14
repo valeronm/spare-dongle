@@ -1172,6 +1172,16 @@ pub mod testing {
         passkey_window(passkey, name, PasskeyEntry::Clicked { entered })
     }
 
+    pub fn counting_down(left_s: u64) -> PairingWindow {
+        PairingWindow::Picking {
+            closes_in: Duration::from_secs(42),
+            sole: Some(SoleCountdown {
+                name: Some("MX Master 3S".into()),
+                left: Duration::from_secs(left_s),
+            }),
+        }
+    }
+
     /// `payload`, a status reply, with `edit` applied to its fields.
     pub fn edit(payload: &[u8], edit: impl FnOnce(&mut diagwire::Status)) -> Vec<u8> {
         let mut s = diagwire::Status::decode(payload).unwrap();
