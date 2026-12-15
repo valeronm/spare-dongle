@@ -24,18 +24,6 @@
 		led0 = &led0;
 		watchdog0 = &wdt0;
 	};
-
-	/* Kept through a watchdog reset and the bootloader's start of the firmware, which uses
-	 * RAM below 0x20005a00. */
-	boot_count: memory@2003ff00 {
-		compatible = "zephyr,memory-region";
-		reg = <0x2003ff00 0x100>;
-		zephyr,memory-region = "BOOT_COUNT";
-	};
-};
-
-&sram0 {
-	reg = <0x20000000 0x3ff00>;
 };
 
 /* Neither DCC nor DCCH has an inductor fitted, so REG0 and REG1 must stay in LDO mode. */

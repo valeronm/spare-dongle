@@ -12,19 +12,6 @@
 #include "bootcount.h"
 #include "bootinfo.h"
 
-#if defined(CONFIG_BOARD_HAS_NRF5_BOOTLOADER)
-
-/* Nordic's USB bootloader checks the firmware's CRC at every reset and waits for an upload when
- * it fails, and it offers no other way in but its reset pin. It does not feed a watchdog left
- * running, which would reset it mid-upload. A soft reset leaves the watchdog running and a
- * watchdog reset stops it, so the firmware enters the bootloader through a watchdog reset. */
-
-#define HEALTHY_AFTER K_SECONDS(10)
-
-/* Part of the image, so clearing it breaks the checksum. */
-static const volatile uint32_t dfu_marker __attribute__((used, aligned(4))) = 0xffffffffu;
-
-/* A watchdog reset clears GPREGRET, so the count is kept in RAM the firmware does not use. */
 static volatile uint32_t *const boot_count =
 	(volatile uint32_t *)DT_REG_ADDR(DT_NODELABEL(boot_count));
 
@@ -32,6 +19,40 @@ static void keep(uint32_t value)
 {
 	*boot_count = value;
 }
+
+#define HEALTHY_AFTER K_SECONDS(10)
+
+static void healthy(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	keep(BOOTCOUNT_CLEARED);
+}
+
+static K_WORK_DELAYABLE_DEFINE(healthy_work, healthy);
+
+static int start_healthy_timer(void)
+{
+	k_work_schedule(&healthy_work, HEALTHY_AFTER);
+	return 0;
+}
+
+SYS_INIT(start_healthy_timer, APPLICATION, 0);
+
+void boot_restart(void)
+{
+	keep(BOOTCOUNT_CLEARED);
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
+#if defined(CONFIG_BOARD_HAS_NRF5_BOOTLOADER)
+
+/* Nordic's USB bootloader checks the firmware's CRC at every reset and waits for an upload when
+ * it fails, and it offers no other way in but its reset pin. It does not feed a watchdog left
+ * running, which would reset it mid-upload. A soft reset leaves the watchdog running and a
+ * watchdog reset stops it, so the firmware enters the bootloader through a watchdog reset. */
+
+/* Part of the image, so clearing it breaks the checksum. */
+static const volatile uint32_t dfu_marker __attribute__((used, aligned(4))) = 0xffffffffu;
 
 /* With the driver's settings: running in sleep, paused under a debugger. */
 static void start_watchdog(void)
@@ -61,22 +82,6 @@ static int count_boot(void)
 
 SYS_INIT(count_boot, EARLY, 0);
 
-static void healthy(struct k_work *work)
-{
-	ARG_UNUSED(work);
-	keep(BOOTCOUNT_CLEARED);
-}
-
-static K_WORK_DELAYABLE_DEFINE(healthy_work, healthy);
-
-static int start_healthy_timer(void)
-{
-	k_work_schedule(&healthy_work, HEALTHY_AFTER);
-	return 0;
-}
-
-SYS_INIT(start_healthy_timer, APPLICATION, 0);
-
 static char serial[BOOTINFO_NORDIC_SERIAL_LEN];
 
 static struct usbd_desc_node serial_descriptor = {
@@ -98,12 +103,6 @@ void boot_read(struct bootinfo *out)
 	/* Nordic's bootloader leaves no version behind, and no SoftDevice sits below the firmware. */
 	memset(out, 0, sizeof(*out));
 	out->loader = BOOTLOADER_NORDIC;
-}
-
-void boot_restart(void)
-{
-	keep(BOOTCOUNT_CLEARED);
-	sys_reboot(SYS_REBOOT_COLD);
 }
 
 void boot_to_bootloader(void)
@@ -155,11 +154,6 @@ void boot_read(struct bootinfo *out)
 	bootinfo_read(out, bootloader_version_register,
 		      (const uint8_t *)SD_INFO_ADDRESS);
 	out->loader = BOOTLOADER_ADAFRUIT;
-}
-
-void boot_restart(void)
-{
-	sys_reboot(SYS_REBOOT_COLD);
 }
 
 void boot_to_bootloader(void)
