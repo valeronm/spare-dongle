@@ -314,6 +314,11 @@ fn health_name(health: LinkHealth) -> &'static str {
 
 /// Ordered from worst to best.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "kebab-case")
+)]
 pub enum LinkHealth {
     RadioFailed,
     NotPaired,

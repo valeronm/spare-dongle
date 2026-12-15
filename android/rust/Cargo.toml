@@ -10,10 +10,12 @@ name = "sparedongle"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-diagclient = { path = "../../client" }
+diagclient = { path = "../../client", features = ["serde"] }
 anyhow = "1"
 jni = "0.21"
 libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 diagclient = { path = "../../client", features = ["testing"] }

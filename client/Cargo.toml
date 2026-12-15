@@ -7,10 +7,12 @@ publish = false
 
 [features]
 testing = []
+serde = ["dep:serde"]
 
 [dependencies]
 diagwire = { path = "../wire" }
 anyhow = "1"
+serde = { version = "1", features = ["derive"], optional = true }
 
 [lints.clippy]
 print_stdout = "deny"
