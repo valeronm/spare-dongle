@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100", components = "rustfmt,clippy", targets = "thumbv7em-none-eabi,x86_64-pc-windows-msvc,aarch64-linux-android" }
+rust = { version = "1.100", components = "rustfmt,clippy", targets = "thumbv7em-none-eabi,x86_64-pc-windows-msvc" }
 cmake = "4.4"
 ninja = "1.13"
 python = "3.14"
@@ -131,6 +131,7 @@ run = [
 	"shellcheck tools/*.sh",
 	"tools/check-hidpp-transport.sh",
 	"tools/check-macos-dev-tty.sh",
+	"""[ "$(tools/rust-version.sh)" = "$(tools/rust-version.sh mise.android.toml)" ] || { echo 'mise.android.toml names another Rust version than mise.toml' >&2; exit 1; }""",
 ]
 
 [tasks.flash]

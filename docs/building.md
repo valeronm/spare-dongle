@@ -8,7 +8,8 @@
 ## What you need
 
 - [mise](https://mise.jdx.dev), which installs Rust, CMake, Ninja, Python and uv at the versions in
-  `mise.toml`.
+  `mise.toml`, and with `-E android` the JDK, cargo-ndk and Rust target the
+  [Android app](#the-android-app) needs.
 - A C compiler, for the tests.
 - On macOS, the Xcode command line tools and `dtc` (for example `brew install dtc`).
 
@@ -47,7 +48,8 @@ desktop app the same way, without a menu entry, so start it with `spare-dongle-a
 
 `mise run test` runs the firmware modules' tests on the host and the Rust crates' tests. It does not
 need the SDKs. `mise run lint` runs rustfmt, clippy and shellcheck. CI runs both on `main` and on pull
-requests.
+requests, and `mise -E android run android-app` as well, so a change to the shared crates that breaks
+the Android app fails there too.
 
 `mise run app` builds and starts the desktop app, with the firmware inside once `mise run bundle` has
 built it. `mise run test-app` and `mise run lint-app` check the app, also in CI. They need the
@@ -56,9 +58,14 @@ development packages of GTK 4 and libadwaita, on Ubuntu `libgtk-4-dev` and `liba
 
 ## The Android app
 
-The build needs the Android SDK with the NDK, found through `ANDROID_HOME`, and `cargo-ndk` and a full
-JDK on top of the Rust toolchain, since Gradle compiles the status reader in `android/rust` for the
-phone before packaging it.
+The app talks to the dongle through `android/rust`, a native library on top of the client crate the
+tool and the desktop app use: it reads the status, switches the protocol and writes the report the
+app shares, with the rules the tool applies. Gradle compiles that library for the phone before
+packaging it, so the build needs the Android SDK, found through `ANDROID_HOME`, with the NDK version
+set in `android/app/build.gradle.kts`, on top of the tools `mise -E android install` provides.
+
+`mise -E android run android-app` runs the app's unit tests and Android lint and builds the debug APK,
+which `adb install` puts on a phone with USB debugging on.
 
 ## Releases
 

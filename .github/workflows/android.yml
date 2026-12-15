@@ -1,0 +1,35 @@
+name: Android app
+
+# Not part of ci.yml, which release.yml calls.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # rustup's homes default to ~/.rustup and ~/.cargo, outside the mise data directory that
+  # mise-action caches.
+  MISE_RUSTUP_HOME: /home/runner/.local/share/mise/rustup
+  MISE_CARGO_HOME: /home/runner/.local/share/mise/cargo
+
+jobs:
+  android-app:
+    runs-on: ubuntu-latest
+    env:
+      MISE_ENV: android
+    steps:
+      - uses: actions/checkout@v7
+      - uses: gradle/actions/wrapper-validation@v6
+      - id: ndk
+        run: sed -n 's/^ *ndkVersion = "\(.*\)"$/version=\1/p' android/app/build.gradle.kts >> "$GITHUB_OUTPUT"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools ndk;${{ steps.ndk.outputs.version }}
+      - uses: jdx/mise-action@v5
+        with:
+          cache_key_prefix: mise-android-v1
+      - uses: Swatinem/rust-cache@v2
+      - run: mise run android-app
