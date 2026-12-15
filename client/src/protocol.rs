@@ -410,6 +410,11 @@ pub enum Battery {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "kebab-case")
+)]
 pub enum ChargeState {
     Discharging,
     Charging,

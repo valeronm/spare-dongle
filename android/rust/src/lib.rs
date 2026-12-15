@@ -1,13 +1,13 @@
 mod descriptor;
-mod rows;
 mod usbfs;
+mod view;
 
 use descriptor::{is_diagnostic, report_descriptor_length};
 use diagclient::device::{Device, Lost};
 use diagclient::protocol::Running;
 use jni::JNIEnv;
-use jni::objects::{JByteArray, JClass, JObject};
-use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jobjectArray};
+use jni::objects::{JByteArray, JClass};
+use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jstring};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 struct Dongle {
@@ -38,18 +38,23 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_open(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_statusRows(
+pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_snapshotJson(
     mut env: JNIEnv,
     _: JClass,
     handle: jlong,
-) -> jobjectArray {
+) -> jstring {
     let dev = unsafe { &mut *(handle as *mut Dongle) };
-    let rows = guarded("the status reader failed", || {
+    let json = guarded("the status reader failed", || {
         let s = dev.device.status()?;
-        Ok(rows::status_rows(&s, &dev.running, &dev.device.shown(&s)?))
+        let shown = dev.device.shown(&s)?;
+        Ok(serde_json::to_string(&view::snapshot(
+            &s,
+            &dev.running,
+            &shown,
+        ))?)
     });
-    match rows.and_then(|rows| to_java(&mut env, &rows)) {
-        Ok(array) => array,
+    match json.and_then(|json| Ok(env.new_string(json)?)) {
+        Ok(s) => s.into_raw(),
         Err(e) => {
             throw(&mut env, &e);
             std::ptr::null_mut()
@@ -110,16 +115,6 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_close(
     handle: jlong,
 ) {
     drop(unsafe { Box::from_raw(handle as *mut Dongle) });
-}
-
-fn to_java(env: &mut JNIEnv, rows: &[(&str, String)]) -> anyhow::Result<jobjectArray> {
-    let array =
-        env.new_object_array((rows.len() * 2) as i32, "java/lang/String", JObject::null())?;
-    for (i, text) in rows.iter().flat_map(|(l, v)| [*l, v.as_str()]).enumerate() {
-        let s = env.new_string(text)?;
-        env.set_object_array_element(&array, i as i32, s)?;
-    }
-    Ok(array.into_raw())
 }
 
 #[cfg(test)]
