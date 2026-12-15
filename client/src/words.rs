@@ -1,8 +1,8 @@
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     AskedParams, AwaitedPasskey, Battery, Bootloader, ChargeState, Counter, Latency, LinkParams,
-    Pairing, PasskeyEntry, Phy, Protocol, ResetCause, Running, STRONG_DBM, Slot, SlotDevice,
-    SoftDevice, Status,
+    Pairing, PasskeyEntry, Phy, Protocol, ResetCause, Running, Slot, SlotDevice, SoftDevice,
+    Status,
 };
 
 /// A device that advertised no name shows as unnamed.
@@ -107,16 +107,18 @@ pub fn waits_for_passkey(who: &str) -> String {
     format!("{who} waits for the passkey")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize),
-    serde(rename_all = "kebab-case")
-)]
-pub enum Usb {
-    Live,
-    Suspended,
-    NotConfigured,
+crate::with_all! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[cfg_attr(
+        feature = "serde",
+        derive(serde::Serialize),
+        serde(rename_all = "kebab-case")
+    )]
+    pub enum Usb {
+        Live,
+        Suspended,
+        NotConfigured,
+    }
 }
 
 /// A suspended bus keeps its configuration.
@@ -205,18 +207,20 @@ fn health_name(health: LinkHealth) -> &'static str {
     }
 }
 
-/// Ordered from worst to best.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize),
-    serde(rename_all = "kebab-case")
-)]
-pub enum LinkHealth {
-    RadioFailed,
-    NotPaired,
-    Waiting,
-    Connected,
+crate::with_all! {
+    /// Ordered from worst to best.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    #[cfg_attr(
+        feature = "serde",
+        derive(serde::Serialize),
+        serde(rename_all = "kebab-case")
+    )]
+    pub enum LinkHealth {
+        RadioFailed,
+        NotPaired,
+        Waiting,
+        Connected,
+    }
 }
 
 pub fn unifying_kind(kind: u8) -> Option<&'static str> {
@@ -254,17 +258,21 @@ pub fn last_packet(age_ms: Option<u32>) -> String {
 /// A link that averaged -70 dBm had no gaps, and gaps followed packets at -78 dBm or weaker.
 const SIGNAL_GOOD_DBM: i8 = -70;
 const SIGNAL_WEAK_DBM: i8 = -78;
+/// Unmeasured: a link at `SIGNAL_GOOD_DBM` already had no gaps.
+const SIGNAL_STRONG_DBM: i8 = -60;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize),
-    serde(rename_all = "kebab-case")
-)]
-pub enum SignalQuality {
-    Good,
-    Fair,
-    Weak,
+crate::with_all! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[cfg_attr(
+        feature = "serde",
+        derive(serde::Serialize),
+        serde(rename_all = "kebab-case")
+    )]
+    pub enum SignalQuality {
+        Good,
+        Fair,
+        Weak,
+    }
 }
 
 pub fn signal_quality(dbm: i8) -> SignalQuality {
@@ -277,7 +285,7 @@ pub fn signal_quality(dbm: i8) -> SignalQuality {
 
 pub fn signal_bars(dbm: i8) -> u8 {
     match dbm {
-        STRONG_DBM.. => 4,
+        SIGNAL_STRONG_DBM.. => 4,
         SIGNAL_GOOD_DBM.. => 3,
         SIGNAL_WEAK_DBM.. => 2,
         _ => 1,

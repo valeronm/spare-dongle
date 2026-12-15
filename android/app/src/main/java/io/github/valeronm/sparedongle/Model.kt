@@ -14,7 +14,6 @@ enum class LinkCode(override val code: String) : Coded {
     RadioFailed("radio-failed"),
     NotPaired("not-paired"),
     Waiting("waiting"),
-    Standby("standby"),
     Connected("connected"),
 }
 
@@ -92,19 +91,21 @@ data class StatusModel(
 @Immutable
 data class Version(val major: Long, val minor: Long, val patch: Long)
 
+enum class BootloaderKind(override val code: String) : Coded { Adafruit("adafruit"), Nordic("nordic") }
+
 sealed interface Bootloader {
     /** [version] is null when it left no version for the firmware. */
     data class Adafruit(val version: Version?) : Bootloader
     data object Nordic : Bootloader
 }
 
+enum class SoftDeviceKind(override val code: String) : Coded { Absent("absent"), Unnamed("unnamed"), Named("named") }
+
 sealed interface SoftDevice {
     data object Absent : SoftDevice
 
-    /** Its information structure is too short to hold the ID. */
     data class Unnamed(val fwid: Int) : SoftDevice
 
-    /** [id] is the number in its name, 140 for S140. */
     data class Named(val id: Long, val version: Version?) : SoftDevice
 }
 
@@ -183,17 +184,15 @@ private fun dongle(o: JSONObject) = DongleModel(
 
 private fun version(o: JSONObject) = Version(o.getLong("major"), o.getLong("minor"), o.getLong("patch"))
 
-private fun bootloader(o: JSONObject): Bootloader = when (val kind = o.getString("kind")) {
-    "adafruit" -> Bootloader.Adafruit(o.objectOrNull("version")?.let(::version))
-    "nordic" -> Bootloader.Nordic
-    else -> throw JSONException("unknown bootloader kind \"$kind\"")
+private fun bootloader(o: JSONObject): Bootloader = when (enumOf<BootloaderKind>("bootloader kind", o.getString("kind"))) {
+    BootloaderKind.Adafruit -> Bootloader.Adafruit(o.objectOrNull("version")?.let(::version))
+    BootloaderKind.Nordic -> Bootloader.Nordic
 }
 
-private fun softdevice(o: JSONObject): SoftDevice = when (val kind = o.getString("kind")) {
-    "absent" -> SoftDevice.Absent
-    "unnamed" -> SoftDevice.Unnamed(o.getInt("fwid"))
-    "named" -> SoftDevice.Named(o.getLong("id"), o.objectOrNull("version")?.let(::version))
-    else -> throw JSONException("unknown softdevice kind \"$kind\"")
+private fun softdevice(o: JSONObject): SoftDevice = when (enumOf<SoftDeviceKind>("softdevice kind", o.getString("kind"))) {
+    SoftDeviceKind.Absent -> SoftDevice.Absent
+    SoftDeviceKind.Unnamed -> SoftDevice.Unnamed(o.getInt("fwid"))
+    SoftDeviceKind.Named -> SoftDevice.Named(o.getLong("id"), o.objectOrNull("version")?.let(::version))
 }
 
 private inline fun <reified T> JSONObject.enum(key: String): T where T : Enum<T>, T : Coded = enumOf(key, getString(key))

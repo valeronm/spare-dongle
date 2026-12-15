@@ -72,13 +72,19 @@ class SwitchTest {
     }
 
     @Test
-    fun theDeadlineWithAStatusInHandLeavesTheDongleUnswitched() {
-        assertEquals(Step.Announce(Notice.SwitchFailed), switch.onDeadline(ready(ProtocolCode.Nuphy), sessionOpen = true))
+    fun theDeadlineWithAStatusFromTheOpenSessionLeavesTheDongleUnswitched() {
+        assertEquals(
+            Step.Announce(Notice.SwitchFailed),
+            switch.onDeadline(ready(ProtocolCode.Nuphy), readBy = 2, open = 2),
+        )
     }
 
     @Test
-    fun theDeadlineWithAStatusLeftFromAClosedSessionFindsTheDongleNotBack() {
-        assertEquals(Step.Show(MessageKind.NotBack), switch.onDeadline(ready(ProtocolCode.Nuphy), sessionOpen = false))
+    fun theDeadlineWithAStatusFromAnEarlierSessionFindsTheDongleNotBack() {
+        assertEquals(
+            listOf(Step.Show(MessageKind.NotBack), Step.Show(MessageKind.NotBack)),
+            listOf(2, null).map { open -> switch.onDeadline(ready(ProtocolCode.Nuphy), readBy = 1, open = open) },
+        )
     }
 
     @Test
@@ -86,8 +92,37 @@ class SwitchTest {
         val states = listOf(UiState.Message(MessageKind.ReadFailed("timed out")), UiState.Message(MessageKind.PlugIn), null)
         assertEquals(
             states.map { Step.Show(MessageKind.NotBack) },
-            states.map { switch.onDeadline(it, sessionOpen = true) },
+            states.map { switch.onDeadline(it, readBy = 1, open = 1) },
         )
+    }
+
+    @Test
+    fun theDeadlineWithAStatusKeptBesideAFailedReadFindsTheDongleNotBack() {
+        val kept = UiState.Ready(snapshot(ProtocolCode.Nuphy), failure = "timed out")
+        assertEquals(Step.Show(MessageKind.NotBack), switch.onDeadline(kept, readBy = 1, open = 1))
+    }
+
+    @Test
+    fun aRestoredSwitchKeepsItsDeadline() {
+        assertEquals(switch, restoredSwitch(ProtocolCode.Unifying, deadline = 15_000, now = 14_999))
+    }
+
+    @Test
+    fun aRestoredSwitchPastItsDeadlineIsDropped() {
+        assertEquals(
+            listOf(null, null),
+            listOf(15_000L, 20_000L).map { restoredSwitch(ProtocolCode.Unifying, deadline = 15_000, now = it) },
+        )
+    }
+
+    @Test
+    fun aSavedStateWithoutATargetRestoresNoSwitch() {
+        assertEquals(null, restoredSwitch(null, deadline = 15_000, now = 0))
+    }
+
+    @Test
+    fun aSwitchSavedWhileUsbAccessWasAskedStaysPaused() {
+        assertEquals(switch.copy(deadline = null), restoredSwitch(ProtocolCode.Unifying, deadline = null, now = 40_000))
     }
 
     @Test
@@ -107,7 +142,7 @@ class SwitchTest {
                 ready(ProtocolCode.Nuphy),
                 UiState.Message(MessageKind.Waiting),
                 UiState.Message(MessageKind.PlugIn),
-            ).map { page(it, Screen.Details, switch) },
+            ).map { page(it, Screen.Details, switch, answered = true) },
         )
     }
 
@@ -116,7 +151,7 @@ class SwitchTest {
         val ready = ready(ProtocolCode.Nuphy)
         assertEquals(
             listOf(Page.Details(ready.snapshot), Page.Message(MessageKind.Waiting)),
-            listOf(ready, UiState.Message(MessageKind.Waiting)).map { page(it, Screen.Details, null) },
+            listOf(ready, UiState.Message(MessageKind.Waiting)).map { page(it, Screen.Details, null, answered = true) },
         )
     }
 
@@ -138,5 +173,25 @@ class SwitchTest {
     @Test
     fun aNewSessionDuringASwitchKeepsNoStatusSoItsFailuresRetry() {
         assertEquals(null, statusToKeep(ready(ProtocolCode.Nuphy), switch))
+    }
+
+    @Test
+    fun theStatusPageOffersEveryOtherProtocolFromAStatusThatAnswered() {
+        val ready = ready(ProtocolCode.Nuphy)
+        assertEquals(
+            Page.Status(ready.snapshot, null, listOf(ProtocolCode.Unifying, ProtocolCode.Bluetooth)),
+            page(ready, Screen.Status, null, answered = true),
+        )
+    }
+
+    @Test
+    fun theStatusPageOffersNoSwitchFromAStatusThatDidNotAnswer() {
+        val ready = ready(ProtocolCode.Nuphy)
+        assertEquals(Page.Status(ready.snapshot, null, emptyList()), page(ready, Screen.Status, null, answered = false))
+    }
+
+    @Test
+    fun aStatusKeptBesideAFailedReadDoesNotAnswer() {
+        assertEquals(false, answeredBy(UiState.Ready(snapshot(ProtocolCode.Nuphy), failure = "timed out"), readBy = 1, open = 1))
     }
 }

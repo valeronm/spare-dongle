@@ -26,7 +26,6 @@ import io.github.valeronm.sparedongle.Version
 fun stateName(code: LinkCode): String = stringResource(
     when (code) {
         LinkCode.Connected -> R.string.state_connected
-        LinkCode.Standby -> R.string.state_standby
         LinkCode.Waiting -> R.string.state_waiting
         LinkCode.NotPaired -> R.string.state_not_paired
         LinkCode.RadioFailed -> R.string.state_radio_failed

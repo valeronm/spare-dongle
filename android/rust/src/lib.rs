@@ -29,8 +29,11 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_readingJson(
     _: JClass,
     handle: jlong,
 ) -> jstring {
-    let dev = unsafe { &mut *(handle as *mut Dongle) };
-    string_or_throw(env, || Ok(serde_json::to_string(&view::read(dev)?)?))
+    string_or_throw(env, || {
+        Ok(serde_json::to_string(&view::read(unsafe {
+            dongle(handle)
+        }?)?)?)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -39,8 +42,7 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_reportText(
     _: JClass,
     handle: jlong,
 ) -> jstring {
-    let dev = unsafe { &mut *(handle as *mut Dongle) };
-    string_or_throw(env, || view::report_text(dev))
+    string_or_throw(env, || view::report_text(unsafe { dongle(handle) }?))
 }
 
 #[unsafe(no_mangle)]
@@ -50,11 +52,10 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_switchProtocol
     handle: jlong,
     index: jint,
 ) -> jboolean {
-    let dev = unsafe { &mut *(handle as *mut Dongle) };
     or_throw(env, JNI_FALSE, "the protocol switch failed", |_| {
         let want =
             view::protocol_at(index).ok_or_else(|| anyhow::anyhow!("no protocol at {index}"))?;
-        let (_, rebooting) = dev.protocol(Some(want))?;
+        let (_, rebooting) = unsafe { dongle(handle) }?.protocol(Some(want))?;
         Ok(jboolean::from(rebooting))
     })
 }
@@ -89,11 +90,26 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_reportDescript
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_close(
-    _: JNIEnv,
+    env: JNIEnv,
     _: JClass,
     handle: jlong,
 ) {
-    drop(unsafe { Box::from_raw(handle as *mut Dongle) });
+    or_throw(env, (), "closing the dongle failed", |_| {
+        let live: *mut Dongle = unsafe { dongle(handle) }?;
+        drop(unsafe { Box::from_raw(live) });
+        Ok(())
+    });
+}
+
+/// Fails on a 0 handle.
+///
+/// # Safety
+///
+/// `handle` is 0 or a handle from `open` that `close` has not freed, used by no other call at
+/// the same time; Kotlin's `Dongle` passes 0 once closed and calls from one thread.
+unsafe fn dongle<'a>(handle: jlong) -> anyhow::Result<&'a mut Dongle> {
+    unsafe { (handle as *mut Dongle).as_mut() }
+        .ok_or_else(|| anyhow::anyhow!("the dongle is closed"))
 }
 
 fn string_or_throw(env: JNIEnv, read: impl FnOnce() -> anyhow::Result<String>) -> jstring {
@@ -155,5 +171,13 @@ mod tests {
             running: None,
         };
         assert_eq!(exception_class(&refused.into()), "java/io/IOException");
+    }
+
+    #[test]
+    fn a_zero_handle_is_a_closed_dongle() {
+        assert_eq!(
+            unsafe { dongle(0) }.map(|_| ()).unwrap_err().to_string(),
+            "the dongle is closed"
+        );
     }
 }

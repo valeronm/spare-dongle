@@ -46,6 +46,7 @@ class StatusActivity : ComponentActivity() {
 
     private lateinit var manager: UsbManager
     private var ui by mutableStateOf<UiState?>(null)
+    private var uiSession: Session? = null
     private var screen by mutableStateOf(Screen.Status)
     private var session: Session? = null
     private var permission = Permission.ASK
@@ -55,7 +56,7 @@ class StatusActivity : ComponentActivity() {
     private var notice by mutableStateOf<Notice?>(null)
     private val timer = Handler(Looper.getMainLooper())
     private val retry = Runnable { connect(::attached) }
-    private val timeout = Runnable { switch?.let { perform(it.onDeadline(ui, sessionOpen = session != null)) } }
+    private val timeout = Runnable { switch?.let { perform(it.onDeadline(ui, uiSession, session)) } }
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -98,11 +99,11 @@ class StatusActivity : ComponentActivity() {
         val savedTarget = savedInstanceState?.getString(KEY_SWITCH_TARGET)
         val target = ProtocolCode.entries.firstOrNull { it.name == savedTarget }
         val deadline = savedInstanceState?.takeIf { it.containsKey(KEY_SWITCH_DEADLINE) }?.getLong(KEY_SWITCH_DEADLINE)
-        if (target != null) startSwitch(PendingSwitch(target, deadline))
+        restoredSwitch(target, deadline, SystemClock.elapsedRealtime())?.let(::startSwitch)
         setContent {
             SpareDongleTheme {
                 Content(
-                    page(ui, screen, switch),
+                    page(ui, screen, switch, answeredBy(ui, uiSession, session)),
                     notice,
                     ::showScreen,
                     ::askAgain,
@@ -163,11 +164,13 @@ class StatusActivity : ComponentActivity() {
         manager.deviceList.values.firstOrNull { it.vendorId == Dongle.VID && it.productId == Dongle.PID }
 
     // Both the attach intent and the attach broadcast report one plug-in, which a new device id marks.
+    // A dongle that re-enumerates before its detach is handled leaves a session open on the device it left.
     private fun attached(): UsbDevice? {
         val device = findDevice() ?: return null
         if (device.deviceId != attachedId) {
             attachedId = device.deviceId
             permission = Permission.ASK
+            stop()
         }
         return device
     }
@@ -188,10 +191,12 @@ class StatusActivity : ComponentActivity() {
             }
             return
         }
-        session = Session({ Dongle.open(manager, device) }, statusToKeep(ui, switch)) { state ->
+        lateinit var opened: Session
+        opened = Session({ Dongle.open(manager, device) }, statusToKeep(ui, switch)) { state ->
             if (state is UiState.Message) stop()
-            update(state)
+            update(state, opened)
         }
+        session = opened
     }
 
     private fun askAgain() {
@@ -272,9 +277,10 @@ class StatusActivity : ComponentActivity() {
         if (ui is UiState.Ready) screen = next
     }
 
-    private fun update(state: UiState) {
+    private fun update(state: UiState, from: Session? = null) {
         if (state is UiState.Message) screen = Screen.Status
         ui = state
+        uiSession = from
         switch?.resumed(state, SystemClock.elapsedRealtime())?.let(::startSwitch)
         switch?.let { perform(it.onState(state)) }
     }
@@ -295,11 +301,12 @@ internal sealed interface Page {
     data object Blank : Page
     data class Message(val kind: MessageKind) : Page
     data class Switching(val target: ProtocolCode, val askingAccess: Boolean) : Page
-    data class Status(val snapshot: Reading.Snapshot, val failure: String?) : Page
+    data class Status(val snapshot: Reading.Snapshot, val failure: String?, val targets: List<ProtocolCode>) : Page
     data class Details(val snapshot: Reading.Snapshot) : Page
 }
 
-internal fun page(ui: UiState?, screen: Screen, switch: PendingSwitch?): Page {
+/** A status's protocol is the running one only if the status [answered]. */
+internal fun page(ui: UiState?, screen: Screen, switch: PendingSwitch?, answered: Boolean): Page {
     if (switch != null) {
         val askingAccess = ui is UiState.Message && ui.kind == MessageKind.Waiting
         return Page.Switching(switch.target, askingAccess)
@@ -308,7 +315,11 @@ internal fun page(ui: UiState?, screen: Screen, switch: PendingSwitch?): Page {
         null -> Page.Blank
         is UiState.Message -> Page.Message(ui.kind)
         is UiState.Ready -> when (screen) {
-            Screen.Status -> Page.Status(ui.snapshot, ui.failure)
+            Screen.Status -> Page.Status(
+                ui.snapshot,
+                ui.failure,
+                if (answered) switchTargets(ui.snapshot.status.protocol) else emptyList(),
+            )
             Screen.Details -> Page.Details(ui.snapshot)
         }
     }
@@ -360,6 +371,7 @@ private fun Content(
                 shown.snapshot.status,
                 shown.snapshot.dongle,
                 shown.failure,
+                shown.targets,
                 onDetails = { onScreen(Screen.Details) },
                 onSwitch = onSwitch,
                 notice = notice,

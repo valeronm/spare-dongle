@@ -153,11 +153,13 @@ pub struct Mismatch {
     older: Side,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-enum Side {
-    Dongle,
-    App,
+diagclient::with_all! {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    enum Side {
+        Dongle,
+        App,
+    }
 }
 
 impl From<VersionMismatch> for Mismatch {
@@ -277,6 +279,67 @@ mod tests {
         let mut i = running().identity;
         edit(&mut i);
         serde_json::to_value(dongle_view(&mouse_status(), &i)).unwrap()
+    }
+
+    #[test]
+    fn every_enum_code_is_the_one_the_app_reads() {
+        let codes: Value = serde_json::from_str(include_str!("../../codes.json")).unwrap();
+        assert_eq!(
+            json!({
+                "protocol": Protocol::ALL,
+                "deviceKind": DeviceKind::ALL,
+                "link": LinkHealth::ALL,
+                "usb": Usb::ALL,
+                "charge": ChargeState::ALL,
+                "signalQuality": SignalQuality::ALL,
+                "counter": Counter::ALL,
+                "resetCause": ResetCause::ALL,
+                "side": Side::ALL,
+                "softdeviceKind": softdevice_kinds(),
+                "bootloaderKind": bootloader_kinds(),
+            }),
+            codes
+        );
+    }
+
+    #[test]
+    fn the_dongle_the_app_looks_for_is_the_one_the_tool_does() {
+        let usb: Value = serde_json::from_str(include_str!("../../usb.json")).unwrap();
+        assert_eq!(
+            json!({
+                "vid": diagclient::device::VID,
+                "pid": diagclient::device::PID,
+                "reportLen": diagclient::protocol::REPORT_LEN,
+            }),
+            usb
+        );
+    }
+
+    fn softdevice_kinds() -> Vec<Value> {
+        kinds(|view: Option<&SoftDeviceView>| match view {
+            None => Some(SoftDeviceView::Absent),
+            Some(SoftDeviceView::Absent) => Some(SoftDeviceView::Unnamed { fwid: 0 }),
+            Some(SoftDeviceView::Unnamed { .. }) => Some(SoftDeviceView::Named {
+                id: 0,
+                version: None,
+            }),
+            Some(SoftDeviceView::Named { .. }) => None,
+        })
+    }
+
+    fn bootloader_kinds() -> Vec<Value> {
+        kinds(|view: Option<&BootloaderView>| match view {
+            None => Some(BootloaderView::Adafruit { version: None }),
+            Some(BootloaderView::Adafruit { .. }) => Some(BootloaderView::Nordic),
+            Some(BootloaderView::Nordic) => None,
+        })
+    }
+
+    /// `after`'s match has no wildcard, so a new variant fails to compile until it joins the walk.
+    fn kinds<T: Serialize>(after: impl Fn(Option<&T>) -> Option<T>) -> Vec<Value> {
+        std::iter::successors(after(None), |view| after(Some(view)))
+            .map(|view| serde_json::to_value(view).unwrap()["kind"].clone())
+            .collect()
     }
 
     fn keyboard_json(s: &Status) -> Value {

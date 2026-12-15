@@ -47,7 +47,6 @@ fun stateStyle(code: LinkCode): StateStyle {
     val c = MaterialTheme.colorScheme
     return when (code) {
         LinkCode.Connected -> StateStyle(Icons.Rounded.CheckCircle, c.primary, c.onPrimary, c.primary)
-        LinkCode.Standby -> StateStyle(Icons.Rounded.CheckCircle, c.primaryContainer, c.onPrimaryContainer, c.primary)
         LinkCode.Waiting -> StateStyle(
             Icons.Rounded.PowerSettingsNew,
             c.surfaceContainerHighest,

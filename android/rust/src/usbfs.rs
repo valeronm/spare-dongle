@@ -122,4 +122,10 @@ mod tests {
     fn a_write_that_times_out_costs_only_its_request() {
         assert!(!written(Ok(None)).unwrap_err().is::<Lost>());
     }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn the_bulk_request_is_the_kernels() {
+        assert_eq!(USBDEVFS_BULK, 0xc018_5502);
+    }
 }
