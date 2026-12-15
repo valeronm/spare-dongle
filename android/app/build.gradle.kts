@@ -1,5 +1,6 @@
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 val workspaceVersion = providers.fileContents(rootProject.layout.projectDirectory.file("../Cargo.toml")).asText.map {
@@ -9,7 +10,9 @@ val workspaceVersion = providers.fileContents(rootProject.layout.projectDirector
 
 android {
     namespace = "io.github.valeronm.sparedongle"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
@@ -20,6 +23,32 @@ android {
         versionName = workspaceVersion
         ndk.abiFilters += "arm64-v8a"
     }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    testOptions {
+        unitTests.all {
+            mapOf(
+                "sparedongle.strings" to layout.projectDirectory.file("src/main/res/values/strings.xml").asFile,
+                "sparedongle.reading" to rootProject.layout.projectDirectory.file("reading.json").asFile,
+            ).forEach { (name, file) ->
+                it.inputs.file(file)
+                it.systemProperty(name, file.path)
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }
 
 val ndkDirectory = androidComponents.sdkComponents.ndkDirectory

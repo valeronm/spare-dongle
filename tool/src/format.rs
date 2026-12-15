@@ -9,13 +9,14 @@ use crate::protocol::{
     StoredDevice, Up, Watch, Wheel, bucket_floor,
 };
 pub use diagclient::words::{
-    DEVICE_PAIRING, FIRST_REPORTING, LinkHealth, PAIRING_CLOSED_UNPAIRED, TITLE_SEPARATOR, Tone,
-    battery, board_facts, bootloader_name, closes_in, device_address, device_name, device_title,
-    duration, event_address, firmware_facts, firmware_version, hex, joined, latency, link_health,
-    name_parts, pairing, pairing_how, pairing_open, pairing_picked, params_short, passkey_progress,
-    passkey_prompt, plain, protocol_security, reset_by, reset_causes, shown_name, slot_health,
-    slot_state, sole_pairs_in, state_name, status_label, tenths_ms, unifying_kind, uptime,
-    usb_state, version, waiting_device, waits_for_passkey,
+    DEVICE_PAIRING, FIRST_REPORTING, LinkHealth, PAIRING_CLOSED_UNPAIRED, SignalQuality,
+    TITLE_SEPARATOR, Tone, battery, board_facts, bootloader_name, closes_in, device_address,
+    device_name, device_title, duration, event_address, firmware_facts, firmware_version, hex,
+    joined, latency, link_health, name_parts, pairing, pairing_how, pairing_open, pairing_picked,
+    params_short, passkey_progress, passkey_prompt, plain, protocol_security, reset_by,
+    reset_causes, shown_name, signal_quality, slot_health, slot_state, sole_pairs_in, state_name,
+    status_label, tenths_ms, unifying_kind, uptime, usb_state, version, waiting_device,
+    waits_for_passkey,
 };
 
 pub fn action_question(action: Action) -> Vec<(String, Tone)> {

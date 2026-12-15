@@ -4,80 +4,43 @@ mod view;
 
 use descriptor::{is_diagnostic, report_descriptor_length};
 use diagclient::device::{Device, Lost};
-use diagclient::protocol::Running;
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass};
 use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jstring};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-struct Dongle {
-    device: Device<usbfs::Usbfs>,
-    running: Running,
-}
+type Dongle = Device<usbfs::Usbfs>;
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_open(
-    mut env: JNIEnv,
+    _: JNIEnv,
     _: JClass,
     fd: jint,
     in_ep: jint,
     out_ep: jint,
 ) -> jlong {
-    let opened = guarded("opening the dongle failed", || {
-        let mut device = Device::new(usbfs::Usbfs::new(fd, in_ep as u8, out_ep as u8));
-        let running = device.board()?.running()?;
-        Ok(Dongle { device, running })
-    });
-    match opened {
-        Ok(dongle) => Box::into_raw(Box::new(dongle)) as jlong,
-        Err(e) => {
-            throw(&mut env, &e);
-            0
-        }
-    }
+    let transport = usbfs::Usbfs::new(fd, in_ep as u8, out_ep as u8);
+    Box::into_raw(Box::new(Dongle::new(transport))) as jlong
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_snapshotJson(
-    mut env: JNIEnv,
+pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_readingJson(
+    env: JNIEnv,
     _: JClass,
     handle: jlong,
 ) -> jstring {
     let dev = unsafe { &mut *(handle as *mut Dongle) };
-    let json = guarded("the status reader failed", || {
-        let s = dev.device.status()?;
-        let shown = dev.device.shown(&s)?;
-        Ok(serde_json::to_string(&view::snapshot(
-            &s,
-            &dev.running,
-            &shown,
-        ))?)
-    });
-    match json.and_then(|json| Ok(env.new_string(json)?)) {
-        Ok(s) => s.into_raw(),
-        Err(e) => {
-            throw(&mut env, &e);
-            std::ptr::null_mut()
-        }
-    }
+    string_or_throw(env, || Ok(serde_json::to_string(&view::read(dev)?)?))
 }
 
-fn guarded<T>(failed: &str, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(anyhow::anyhow!("{failed}")))
-}
-
-fn throw(env: &mut JNIEnv, e: &anyhow::Error) {
-    if matches!(env.exception_check(), Ok(false)) {
-        let _ = env.throw_new(exception_class(e), format!("{e:#}"));
-    }
-}
-
-fn exception_class(e: &anyhow::Error) -> &'static str {
-    if e.is::<Lost>() {
-        "io/github/valeronm/sparedongle/LostException"
-    } else {
-        "java/io/IOException"
-    }
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_reportText(
+    env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+) -> jstring {
+    let dev = unsafe { &mut *(handle as *mut Dongle) };
+    string_or_throw(env, || view::report_text(dev))
 }
 
 #[unsafe(no_mangle)]
@@ -115,6 +78,28 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_close(
     handle: jlong,
 ) {
     drop(unsafe { Box::from_raw(handle as *mut Dongle) });
+}
+
+fn string_or_throw(mut env: JNIEnv, read: impl FnOnce() -> anyhow::Result<String>) -> jstring {
+    let text = catch_unwind(AssertUnwindSafe(read))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the status reader failed")));
+    match text.and_then(|text| Ok(env.new_string(text)?)) {
+        Ok(s) => s.into_raw(),
+        Err(e) => {
+            if matches!(env.exception_check(), Ok(false)) {
+                let _ = env.throw_new(exception_class(&e), format!("{e:#}"));
+            }
+            std::ptr::null_mut()
+        }
+    }
+}
+
+fn exception_class(e: &anyhow::Error) -> &'static str {
+    if e.is::<Lost>() {
+        "io/github/valeronm/sparedongle/LostException"
+    } else {
+        "java/io/IOException"
+    }
 }
 
 #[cfg(test)]

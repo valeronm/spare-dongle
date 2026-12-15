@@ -1,8 +1,8 @@
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
-    AddrParts, AskedParams, AwaitedPasskey, Battery, Bootloader, ChargeState, EVENT_ADDR_LEN,
-    Latency, LinkParams, Pairing, PairingWindow, PasskeyEntry, Phy, Protocol, Running, Slot,
-    SlotDevice, SoftDevice, Status, StoredDevice,
+    AddrParts, AskedParams, AwaitedPasskey, Battery, Bootloader, ChargeState, Counter,
+    EVENT_ADDR_LEN, Latency, LinkParams, Pairing, PairingWindow, PasskeyEntry, Phy, Protocol,
+    ResetCause, Running, Slot, SlotDevice, SoftDevice, Status, StoredDevice,
 };
 
 pub fn plain(text: impl Into<String>) -> (String, Tone) {
@@ -235,11 +235,32 @@ pub fn firmware_version(identity: Option<&crate::protocol::Identity>) -> String 
     )
 }
 
-pub fn usb_state(live: bool, suspended: bool) -> &'static str {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "kebab-case")
+)]
+pub enum Usb {
+    Live,
+    Suspended,
+    NotConfigured,
+}
+
+/// A suspended bus keeps its configuration.
+pub fn usb(live: bool, suspended: bool) -> Usb {
     match (live, suspended) {
-        (_, true) => "suspended",
-        (true, false) => "live",
-        (false, false) => "not configured",
+        (_, true) => Usb::Suspended,
+        (true, false) => Usb::Live,
+        (false, false) => Usb::NotConfigured,
+    }
+}
+
+pub fn usb_state(live: bool, suspended: bool) -> &'static str {
+    match usb(live, suspended) {
+        Usb::Suspended => "suspended",
+        Usb::Live => "live",
+        Usb::NotConfigured => "not configured",
     }
 }
 
@@ -393,8 +414,28 @@ pub fn signal_bars(dbm: i8) -> u8 {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "kebab-case")
+)]
+pub enum SignalQuality {
+    Good,
+    Fair,
+    Weak,
+}
+
+pub fn signal_quality(dbm: i8) -> SignalQuality {
+    match signal_bars(dbm) {
+        3.. => SignalQuality::Good,
+        2 => SignalQuality::Fair,
+        _ => SignalQuality::Weak,
+    }
+}
+
 pub fn signal_weak(dbm: i8) -> bool {
-    signal_bars(dbm) == 1
+    signal_quality(dbm) == SignalQuality::Weak
 }
 
 const BATTERY_LOW_PERCENT: u8 = 15;
@@ -411,10 +452,17 @@ pub fn battery(b: Battery) -> String {
         ChargeState::Fault => "battery fault",
     };
     match b {
-        Battery::Level(level, None | Some(ChargeState::Discharging)) => format!("{level}%"),
-        Battery::Level(level, Some(c)) => format!("{level}%, {}", name(c)),
+        Battery::Level(level, c) => match level_charge(c) {
+            None => format!("{level}%"),
+            Some(c) => format!("{level}%, {}", name(c)),
+        },
         Battery::Charge(c) => name(c).into(),
     }
+}
+
+/// The charge state worth showing beside a known level, which alone implies discharging.
+pub fn level_charge(c: Option<ChargeState>) -> Option<ChargeState> {
+    c.filter(|c| *c != ChargeState::Discharging)
 }
 
 fn decimal(whole: u32, thousandths: u32) -> String {
@@ -503,32 +551,32 @@ pub fn latency(l: Option<Latency>) -> String {
     format!("{} average, {} max", tenths(l.average_us), tenths(l.max_us))
 }
 
-const RESET_CAUSES: [&str; 17] = [
-    "pin",
-    "software",
-    "brownout",
-    "power-on",
-    "watchdog",
-    "debug",
-    "security",
-    "low-power wake",
-    "cpu lockup",
-    "parity",
-    "pll",
-    "clock",
-    "hardware",
-    "user",
-    "temperature",
-    "bootloader",
-    "flash",
-];
+fn reset_cause(cause: ResetCause) -> &'static str {
+    match cause {
+        ResetCause::Pin => "pin",
+        ResetCause::Software => "software",
+        ResetCause::Brownout => "brownout",
+        ResetCause::PowerOn => "power-on",
+        ResetCause::Watchdog => "watchdog",
+        ResetCause::Debug => "debug",
+        ResetCause::Security => "security",
+        ResetCause::LowPowerWake => "low-power wake",
+        ResetCause::CpuLockup => "cpu lockup",
+        ResetCause::Parity => "parity",
+        ResetCause::Pll => "pll",
+        ResetCause::Clock => "clock",
+        ResetCause::Hardware => "hardware",
+        ResetCause::User => "user",
+        ResetCause::Temperature => "temperature",
+        ResetCause::Bootloader => "bootloader",
+        ResetCause::Flash => "flash",
+    }
+}
 
 pub fn reset_causes(bits: u32) -> String {
-    let names: Vec<_> = RESET_CAUSES
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| bits & (1 << i) != 0)
-        .map(|(_, name)| *name)
+    let names: Vec<_> = ResetCause::from_bits(bits)
+        .into_iter()
+        .map(reset_cause)
         .collect();
     if names.is_empty() {
         "none".into()
@@ -611,22 +659,52 @@ pub fn firmware_facts(r: &Running) -> [(&'static str, String); 3] {
     ]
 }
 
-pub fn uptime(ms: u64) -> String {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct Uptime {
+    /// None in the first day.
+    pub days: Option<u64>,
+    pub hours: u64,
+    pub minutes: u64,
+    pub seconds: u64,
+}
+
+pub fn uptime_parts(ms: u64) -> Uptime {
     let s = ms / 1000;
-    let (days, h, m, s) = (s / 86400, s / 3600 % 24, s / 60 % 60, s % 60);
-    if days > 0 {
-        format!("{days}d {h:02}:{m:02}:{s:02}")
-    } else {
-        format!("{h:02}:{m:02}:{s:02}")
+    Uptime {
+        days: Some(s / 86400).filter(|&days| days > 0),
+        hours: s / 3600 % 24,
+        minutes: s / 60 % 60,
+        seconds: s % 60,
     }
 }
 
-pub fn counters_line(s: &Status) -> String {
-    let counters: Vec<String> = s
-        .protocol()
+pub fn uptime(ms: u64) -> String {
+    let Uptime {
+        days,
+        hours: h,
+        minutes: m,
+        seconds: s,
+    } = uptime_parts(ms);
+    match days {
+        Some(days) => format!("{days}d {h:02}:{m:02}:{s:02}"),
+        None => format!("{h:02}:{m:02}:{s:02}"),
+    }
+}
+
+/// The link-wide counters `s`'s protocol counts, in the order status lists them.
+pub fn counters(s: &Status) -> Vec<(Counter, u32)> {
+    s.protocol()
         .counters()
         .iter()
-        .filter_map(|&counter| Some(format!("{} {}", counter.name(), s.counters.get(counter)?)))
+        .filter_map(|&counter| Some((counter, s.counters.get(counter)?)))
+        .collect()
+}
+
+pub fn counters_line(s: &Status) -> String {
+    let counters: Vec<String> = counters(s)
+        .into_iter()
+        .map(|(counter, value)| format!("{} {value}", counter.name()))
         .collect();
     counters.join(" ")
 }
@@ -634,8 +712,8 @@ pub fn counters_line(s: &Status) -> String {
 pub fn history_line(s: &Status) -> String {
     format!(
         "{} minutes, {} events held",
-        s.minute_next.saturating_sub(s.minute_oldest),
-        s.events_total.saturating_sub(s.events_oldest)
+        s.minutes_held(),
+        s.events_held()
     )
 }
 

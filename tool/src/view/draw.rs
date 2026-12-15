@@ -22,11 +22,12 @@ use super::{
 };
 use crate::board::{Runs, Shown};
 use crate::format::{
-    ChannelRole, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label, channel_role,
-    counted_share, describe_listed_event, device_lines, firmware_version, latency, link_health,
-    minute_latency_scale, name_parts, noise_level, noise_ruler, pairing, protocol_security,
-    sentence, share, shown_name, slot_health, slot_state, state_name, status_label, uptime,
-    usb_state, version, waiting_device, waits_for_passkey, watch_role, watch_summary,
+    ChannelRole, LinkHealth, SignalQuality, TITLE_SEPARATOR, Tone, battery, bucket_label,
+    channel_role, counted_share, describe_listed_event, device_lines, firmware_version, latency,
+    link_health, minute_latency_scale, name_parts, noise_level, noise_ruler, pairing,
+    protocol_security, sentence, share, shown_name, signal_quality, slot_health, slot_state,
+    state_name, status_label, uptime, usb_state, version, waiting_device, waits_for_passkey,
+    watch_role, watch_summary,
 };
 use crate::protocol::{
     BUSY_DBM, Counter, DeviceKind, Identity, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow,
@@ -219,10 +220,10 @@ pub(super) fn kind_icon(kind: DeviceKind) -> Option<char> {
 }
 
 pub(super) fn signal_color(dbm: i8) -> Color {
-    match diagclient::words::signal_bars(dbm) {
-        3.. => Color::Green,
-        2 => Color::Yellow,
-        _ => Color::Red,
+    match signal_quality(dbm) {
+        SignalQuality::Good => Color::Green,
+        SignalQuality::Fair => Color::Yellow,
+        SignalQuality::Weak => Color::Red,
     }
 }
 
@@ -602,7 +603,7 @@ pub(super) fn slot_lines(
     )];
     let held = device.and_then(|d| d.held.as_ref());
     let connected = slot.is_some_and(|slot| slot.connected);
-    if let Some(dbm) = held.and_then(|dev| dev.signal).filter(|_| connected) {
+    if let Some(dbm) = device.and_then(|d| s.live_signal(d)) {
         link.extend([
             Span::raw(SEPARATOR),
             Span::styled(format!("{dbm} dBm"), Style::new().fg(signal_color(dbm))),
