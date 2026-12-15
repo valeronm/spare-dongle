@@ -5,7 +5,8 @@
 ### Added
 
 - An Android app, built from source, shows the dongle's devices and details when the dongle is
-  plugged into a phone, and shares the same status report `status` prints.
+  plugged into a phone, switches the dongle's protocol, and shares the same status report `status`
+  prints.
 
 ## [0.17.0] - 2026-12-23
 
