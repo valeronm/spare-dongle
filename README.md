@@ -169,16 +169,23 @@ shows and every command.
 ## Android app
 
 The app in `android/` shows the dongle's status when the dongle is plugged into a phone through a
-USB OTG adapter, and Android offers to open it when the dongle is plugged in. It runs on arm64 phones
-with Android 8 or later. It is not released, so it is built from source and installed as a debug
-build. The build needs the Android SDK with the NDK, found through `ANDROID_HOME`, and `cargo-ndk`
-and a full JDK on top of the Rust toolchain, since Gradle compiles the status reader in
-`android/rust` for the phone before packaging it.
+USB OTG adapter, and Android offers to open it when the dongle is plugged in. It runs on arm64
+phones with Android 8 or later. It is not released, so it is built from source and installed as a
+debug build.
+
+The app talks to the dongle through `android/rust`, a native library on top of the shared client
+crate the tool uses: it reads the status, switches the protocol and writes the report the app
+shares, with the rules the tool applies. Gradle compiles that library for the phone before
+packaging it, so the build needs the Android SDK, found through `ANDROID_HOME`, with the NDK version
+set in `android/app/build.gradle.kts`, on top of the tools `mise -E android install` provides.
+
+`mise -E android run app` runs the app's unit tests and Android lint and builds the debug APK, which
+`adb install` puts on a phone with USB debugging on.
 
 ## Building from source
 
 - [mise](https://mise.jdx.dev), which installs Rust, CMake, Ninja, Python and uv at the versions in
-  `mise.toml`.
+  `mise.toml`, and with `-E android` the JDK, cargo-ndk and Rust target the Android app needs.
 - A C compiler, for the tests.
 - On macOS, the Xcode command line tools and `dtc` (for example `brew install dtc`).
 
@@ -211,7 +218,8 @@ when one no longer applies. `mise run flash` flashes the image it wrote. Both ta
 
 `mise run test` runs the firmware modules' tests on the host and the Rust crates' tests. It does
 not need the SDKs. `mise run lint` runs rustfmt, clippy and shellcheck. CI runs both on `main` and
-on pull requests.
+on pull requests, and `mise -E android run app` as well, so a change to the shared crates that
+breaks the [Android app](#android-app) fails there too.
 
 Each protocol page's On air section describes the link beyond what the code shows:
 [NuPhy](docs/nuphy.md#on-air), [Unifying](docs/unifying.md#on-air),

@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100", components = "rustfmt,clippy", targets = "thumbv7em-none-eabi,aarch64-linux-android" }
+rust = { version = "1.100", components = "rustfmt,clippy", targets = "thumbv7em-none-eabi" }
 cmake = "4.4"
 ninja = "1.13"
 python = "3.14"
@@ -62,6 +62,7 @@ run = [
 	"cargo clippy -p diagwire-ffi --profile ffi -- -D warnings",
 	"shellcheck tools/*.sh",
 	"tools/check-hidpp-transport.sh",
+	"""[ "$(tools/rust-version.sh)" = "$(tools/rust-version.sh mise.android.toml)" ] || { echo 'mise.android.toml names another Rust version than mise.toml' >&2; exit 1; }""",
 ]
 
 [tasks.flash]
