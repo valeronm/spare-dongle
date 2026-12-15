@@ -192,6 +192,10 @@ pub fn report_text<T: Transport>(dev: &mut Device<T>) -> anyhow::Result<String> 
     Ok(status_lines(&s, &running, &dev.shown(&s)?).join("\n"))
 }
 
+pub fn protocol_at(index: i32) -> Option<Protocol> {
+    Protocol::ALL.get(usize::try_from(index).ok()?).copied()
+}
+
 fn status_view(s: &Status, slots: &[SlotStatus]) -> StatusView {
     StatusView {
         protocol: s.protocol(),
@@ -283,6 +287,20 @@ mod tests {
             .find(|d| d["kind"] == "keyboard")
             .unwrap()
             .clone()
+    }
+
+    #[test]
+    fn a_protocol_is_found_by_its_position_in_the_list() {
+        let found: Vec<_> = (0..Protocol::ALL.len() as i32).map(protocol_at).collect();
+        assert_eq!(found, Protocol::ALL.map(Some));
+    }
+
+    #[test]
+    fn a_position_outside_the_list_names_no_protocol() {
+        assert_eq!(
+            [-1, Protocol::ALL.len() as i32].map(protocol_at),
+            [None, None]
+        );
     }
 
     #[test]
