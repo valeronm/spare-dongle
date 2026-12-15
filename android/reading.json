@@ -1,0 +1,86 @@
+{
+  "snapshot": {
+    "dongle": {
+      "bootloader": {
+        "kind": "adafruit",
+        "version": {
+          "major": 0,
+          "minor": 6,
+          "patch": 0
+        }
+      },
+      "counters": [
+        {
+          "key": "invalid",
+          "value": 1
+        },
+        {
+          "key": "dropped",
+          "value": 2
+        },
+        {
+          "key": "usb-retries",
+          "value": 5
+        },
+        {
+          "key": "merges",
+          "value": 6
+        },
+        {
+          "key": "surveys",
+          "value": 7
+        }
+      ],
+      "firmware": {
+        "major": 0,
+        "minor": 12,
+        "patch": 0
+      },
+      "history": {
+        "events": 512,
+        "minutes": 1440
+      },
+      "resetCauses": [
+        "pin"
+      ],
+      "softdevice": {
+        "id": 140,
+        "kind": "named",
+        "version": {
+          "major": 6,
+          "minor": 1,
+          "patch": 1
+        }
+      },
+      "uptime": {
+        "days": 50,
+        "hours": 2,
+        "minutes": 25,
+        "seconds": 19
+      }
+    },
+    "status": {
+      "devices": [
+        {
+          "batteryLevel": {
+            "low": false,
+            "percent": 85
+          },
+          "charge": "charging",
+          "kind": "keyboard",
+          "name": "MX Keys",
+          "signal": {
+            "bars": 2,
+            "dbm": -71,
+            "quality": "fair"
+          },
+          "slot": 0,
+          "state": "connected"
+        }
+      ],
+      "link": "connected",
+      "protocol": "nuphy",
+      "usb": "live"
+    }
+  }
+}

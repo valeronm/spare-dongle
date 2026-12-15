@@ -14,11 +14,12 @@ use ratatui::{
 
 use super::history::{History, SlotHistory, events_window};
 use crate::format::{
-    ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
-    channel_role, closes_in, counted_share, describe_event, device_lines, device_security, latency,
-    link_health, minute_latency_scale, name_parts, noise_level, noise_ruler, pairing_picked, share,
-    slot_health, slot_state, state_name, status_label, uptime, usb_state, version, waiting_device,
-    waits_for_passkey, watch_role, watch_summary,
+    ChannelRole, KEYBOARD_PAIRING, LinkHealth, SignalQuality, TITLE_SEPARATOR, Tone, battery,
+    bucket_label, channel_role, closes_in, counted_share, describe_event, device_lines,
+    device_security, latency, link_health, minute_latency_scale, name_parts, noise_level,
+    noise_ruler, pairing_picked, share, signal_quality, slot_health, slot_state, state_name,
+    status_label, uptime, usb_state, version, waiting_device, waits_for_passkey, watch_role,
+    watch_summary,
 };
 use crate::protocol::{
     BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow, Protocol,
@@ -33,9 +34,6 @@ pub(super) const TIME_AXIS_ROWS: u16 = 1;
 /// The narrowest a slot's status box and chart draw uncut.
 pub(super) const PANEL_MIN_WIDTH: u16 = 49;
 pub(super) const SEPARATOR: &str = "   ";
-/// A link that averaged -70 dBm had no gaps, and gaps followed packets at -78 dBm or weaker.
-pub(super) const SIGNAL_GOOD_DBM: i8 = -70;
-pub(super) const SIGNAL_WEAK_DBM: i8 = -78;
 pub(super) const CLOCK: &str = "%H:%M:%S";
 
 /// Wide enough for `latency` beside its widest scale (`99.9 ms`).
@@ -206,10 +204,10 @@ pub(super) fn kind_icon(kind: DeviceKind) -> Option<char> {
 }
 
 pub(super) fn signal_color(dbm: i8) -> Color {
-    match dbm {
-        SIGNAL_GOOD_DBM.. => Color::Green,
-        SIGNAL_WEAK_DBM.. => Color::Yellow,
-        _ => Color::Red,
+    match signal_quality(dbm) {
+        SignalQuality::Good => Color::Green,
+        SignalQuality::Fair => Color::Yellow,
+        SignalQuality::Weak => Color::Red,
     }
 }
 
@@ -483,7 +481,7 @@ pub(super) fn slot_lines(
     )];
     let held = device.and_then(|d| d.held.as_ref());
     let connected = slot.is_some_and(|slot| slot.connected);
-    if let Some(dbm) = held.and_then(|dev| dev.signal).filter(|_| connected) {
+    if let Some(dbm) = device.and_then(|d| s.live_signal(d)) {
         link.extend([
             Span::raw(SEPARATOR),
             Span::styled(format!("{dbm} dBm"), Style::new().fg(signal_color(dbm))),

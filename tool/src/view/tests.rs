@@ -5,12 +5,12 @@ use crate::device::tests::{Fake, error_part, parts};
 use crate::format::{ChannelRole, pairing_how, uptime};
 use crate::protocol::REPORT_LEN;
 use crate::protocol::tests::{
-    FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, held, mouse_status, nuphy, opened,
-    running, six_unifying_keyboards, status_of, status_running, unpaired,
+    FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, held, keyboard_slot, mouse_status,
+    nuphy, opened, running, six_unifying_keyboards, status_of, status_running, unpaired,
 };
 use crate::protocol::{
     BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, Pairing, Protocol,
-    Rssi, Running, Slot, SlotDevice, SlotMinute, SlotStatus,
+    Rssi, Running, Slot, SlotMinute,
 };
 use crate::style::BOLT_COLOR;
 use chrono::{DateTime, Local, TimeZone};
@@ -698,22 +698,7 @@ fn footer_at<T: Transport>(app: &App<T>, width: u16) -> String {
 fn keyboard_and_mouse() -> App<Fake> {
     let mouse = mouse_status();
     let mut s = mouse.clone();
-    s.device = SlotStatus {
-        slot: 0,
-        held: Some(SlotDevice {
-            name: Some("MX Keys".into()),
-            signal: None,
-            last_packet_ms: None,
-            packets: 10,
-            gaps: None,
-            link_losses: None,
-            latency: None,
-            pairing: None,
-            battery: None,
-            link: None,
-            unifying: None,
-        }),
-    };
+    s.device = keyboard_slot();
     let mut app = app_with(s);
     history(&mut app).slots.push(SlotHistory {
         device: mouse.device,
