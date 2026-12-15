@@ -1,0 +1,15 @@
+/* A nice!nano clone with the Pro Micro's bootloader and pins, and an RGB LED in place of its
+ * LED on P0.15. */
+/dts-v1/;
+#include <../boards/others/promicro_nrf52840/promicro_nrf52840_nrf52840_uf2.dts>
+
+/ {
+	model = "SuperMini nRF52840";
+	compatible = "others,supermini-nrf52840";
+};
+
+/* The RGB LED's anode is on 3V3: P0.26 lights red, P0.30 green and P0.06 blue. */
+&led0 {
+	gpios = <&gpio0 30 GPIO_ACTIVE_LOW>;
+	label = "Green LED";
+};

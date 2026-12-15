@@ -1,0 +1,5 @@
+if BOARD_SUPERMINI_NRF52840
+
+source "boards/common/usb/Kconfig.cdc_acm_serial.defconfig"
+
+endif # BOARD_SUPERMINI_NRF52840

@@ -224,6 +224,7 @@ pub(crate) fn read_board(payload: &[u8]) -> Result<BoardReply> {
 pub struct ZephyrBoard(Cow<'static, str>);
 
 pub static PRO_MICRO: ZephyrBoard = ZephyrBoard::from_static("promicro_nrf52840");
+pub static SUPERMINI: ZephyrBoard = ZephyrBoard::from_static("supermini_nrf52840");
 pub static HOLYIOT: ZephyrBoard = ZephyrBoard::from_static("holyiot_nrf52840_usb");
 
 impl ZephyrBoard {

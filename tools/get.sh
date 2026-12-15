@@ -27,6 +27,7 @@ label=10
 step() { printf "  %s%s%s %-${label}s %s\\n" "$1" "$2" "$reset" "$3" "$4"; }
 done_step() { step "$green" "✓" "$1" "$2"; }
 todo_step() { step "$yellow" "!" "$1" "$2"; }
+skip_step() { printf "  %s– %-${label}s %s%s\\n" "$dim" "$1" "$2" "$reset"; }
 under() { printf "  %$((label + 3))s%s%s%s\\n" "" "$1" "$2" "$reset"; }
 detail() { under "$dim" "$1"; }
 # Full paths, so the command pastes into any shell.
@@ -116,6 +117,21 @@ if [ -f "$tmp/$dir/$rules" ]; then
   fi
 fi
 
+# Reads a board number from 1 to $1 into $choice, or a for all where $2 offers it; fails on Enter.
+read_choice() {
+  while :; do
+    printf '  %sBoard [1-%s]%s, Enter for none:%s ' "$bold" "$1" "${2:+, a for all}" "$reset" \
+      >/dev/tty
+    read -r choice </dev/tty || choice=
+    case "$choice" in
+      '') return 1 ;;
+      a | A) if [ -n "${2-}" ]; then choice=a && return 0; fi ;;
+      *[!0-9]*) ;;
+      *) if [ "$choice" -ge 1 ] && [ "$choice" -le "$1" ]; then return 0; fi ;;
+    esac
+  done
+}
+
 # shellcheck disable=SC2086 # split into fields on purpose, with globbing off
 split_board() { set -f && set -- $1 && set +f && serial=$1 board=${2-} running=${3-}; }
 boards=$("$tool" boards) || boards=
@@ -160,29 +176,54 @@ EOF
   done >/dev/tty <<EOF
 $boards
 EOF
-  while :; do
-    printf '  %sBoard [1-%s], a for all, Enter for none:%s ' "$bold" "$count" "$reset" >/dev/tty
-    read -r answer </dev/tty || answer=
-    case "$answer" in
-      '') break ;;
-      a | A)
-        picked=$(awk -v n="$count" 'BEGIN { for (i = 1; i <= n; i++) print i }')
-        break
-        ;;
-      *[!0-9]*) ;;
-      *) if [ "$answer" -ge 1 ] && [ "$answer" -le "$count" ]; then picked=$answer && break; fi ;;
+  if read_choice "$count" all; then
+    case "$choice" in
+      a) picked=$(awk -v n="$count" 'BEGIN { for (i = 1; i <= n; i++) print i }') ;;
+      *) picked=$choice ;;
     esac
-  done
+  fi
   printf '\n' >/dev/tty
 fi
 if [ -z "$picked" ]; then
-  printf "  %s– %-${label}s skipped%s\\n" "$dim" firmware "$reset"
+  skip_step firmware skipped
   exit 0
 fi
 
-saved=" "
+# A board in its bootloader lists each board that bootloader comes on, and its owner knows which
+# one it is.
+which_board() {
+  case "$board" in *,*) ;; *) return 0 ;; esac
+  if ! can_ask; then
+    todo_step firmware "none saved for $serial; run this installer in a terminal to say which"
+    detail "board it is: $(printf '%s' "$board" | sed 's/,/ or /g')"
+    return 1
+  fi
+  # shellcheck disable=SC2086 # split into names on purpose, with globbing off
+  set -f && IFS=, && set -- $board && unset IFS && set +f
+  printf '\n  %sWhich board is %s%s%s%s?%s\n' "$bold" "$magenta" "$serial" "$reset" "$bold" \
+    "$reset" >/dev/tty
+  i=0
+  for b in "$@"; do
+    i=$((i + 1)) && printf '    %s%d%s  %s\n' "$bold" "$i" "$reset" "$b"
+  done >/dev/tty
+  if ! read_choice "$#"; then
+    skip_step firmware "$serial skipped"
+    return 1
+  fi
+  eval "board=\${$choice}"
+}
+
+targets=''
 for n in $picked; do
   split_board "$(board_line "$n")"
+  which_board || continue
+  targets="$targets$serial $board
+"
+done
+
+saved=" "
+while read -r serial board; do
+  [ -n "$serial" ] || continue
   case "$saved" in *" $board "*) continue ;; esac
   firmware="$name-$version-$board.uf2"
   fetch_verified "$firmware"
@@ -190,10 +231,12 @@ for n in $picked; do
   done_step firmware "$version for $board"
   detail "$(home "$share/$firmware")"
   saved="$saved$board "
-done
+done <<EOF
+$targets
+EOF
 
-for n in $picked; do
-  split_board "$(board_line "$n")"
+while read -r serial board; do
+  [ -n "$serial" ] || continue
   firmware="$name-$version-$board.uf2"
   if can_ask; then
     printf '\n'
@@ -204,4 +247,6 @@ for n in $picked; do
   fi
   todo_step flash "$board $serial not flashed; to flash it, run:"
   command_line "\"$tool\" --serial $serial flash \"$share/$firmware\""
-done
+done <<EOF
+$targets
+EOF

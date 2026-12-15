@@ -1,7 +1,8 @@
 # SpareDongle
 
 An open USB receiver for wireless keyboards and mice, for when the original receiver is lost or not
-good enough, running on a [Pro Micro nRF52840 or a HOLYIOT nRF52840 USB dongle](#hardware). It
+good enough, running on a
+[Pro Micro nRF52840, a SuperMini nRF52840 or a HOLYIOT nRF52840 USB dongle](#hardware). It
 supports NuPhy 2.4G on NuPhy's QMK keyboards, Logitech Unifying keyboards and Bluetooth LE keyboards
 and mice, one at a time; [Protocols](#protocols) lists what each supports and how it compares.
 The keyboard keeps its own firmware.
@@ -45,18 +46,23 @@ keeps its own pairing, so switching back needs no new pairing.
 - A [Pro Micro nRF52840](https://aliexpress.com/item/1005007010555229.html), about €5, often sold
   as a nice!nano clone, with a USB-C cable to the PC and optionally the
   [printed case](enclosure/README.md).
+- Or a SuperMini nRF52840, another nice!nano clone, whose own image shows the dongle's state on
+  its RGB LED in green.
 - Or a [HOLYIOT nRF52840 USB dongle](https://aliexpress.com/item/1005004764864987.html), about
   €11, which plugs straight into a USB-A port and is about the size of NuPhy's own dongle.
 
 No soldering is needed. The Pro Micro ships with the Adafruit UF2 bootloader on SoftDevice S140 6.x,
 under a factory program that [`spare-dongle flash`](#flashing-the-firmware) replaces. A nice!nano
-or another clone with the same bootloader should work with the Pro Micro's image.
+or another clone with the same bootloader should work with the Pro Micro's image. In that
+bootloader a SuperMini looks the same as a Pro Micro, so the installer asks which one a board in it
+is.
 
 The HOLYIOT dongle carries Nordic's USB DFU bootloader from the nRF5 SDK, which `spare-dongle flash`
 and the udev rule recognize, and has no button to reach it, so the firmware returns to it after
 failing to start three times in a row.
 
-Other nRF52840 boards need their own Zephyr board target.
+[docs/boards.md](docs/boards.md) compares the three. Other nRF52840 boards need their own Zephyr
+board target.
 
 The dongle is a standard USB keyboard and mouse, so it needs no driver; it has been used on Linux,
 macOS and Windows.
@@ -105,15 +111,16 @@ latest tool and offers to flash its firmware. Or download the board's `.uf2` fro
 spare-dongle flash spare-dongle-<version>-<board>.uf2
 ```
 
-`<board>` is `promicro_nrf52840` or `holyiot_nrf52840_usb`; `spare-dongle board` prints it for the
-plugged-in board, and `spare-dongle boards` for each one when several are plugged in, with the
-firmware version it runs.
+`<board>` is `promicro_nrf52840`, `supermini_nrf52840` or `holyiot_nrf52840_usb`; `spare-dongle
+board` prints it for the plugged-in board, and `spare-dongle boards` for each one when several are
+plugged in, with the firmware version it runs. For a board in the Adafruit bootloader they print
+both boards it may be, split by a comma.
 
 `spare-dongle flash` writes firmware to a running dongle, to a board in its bootloader, or to a new
 board still running its factory program, restarting it into the bootloader as needed. Before it
-restarts anything, it refuses firmware built for another board and asks with the version the board
-runs and the one it would get. A Pro Micro `spare-dongle flash` does not find enters its bootloader
-when RST is shorted to GND twice quickly.
+restarts anything, it refuses firmware built for a board with another bootloader and asks with the
+version the board runs and the one it would get. A Pro Micro `spare-dongle flash` does not find
+enters its bootloader when RST is shorted to GND twice quickly.
 Changes between releases are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Firmware updates
@@ -196,7 +203,7 @@ cargo install --locked --path tool
 
 `mise run build` first applies the fixes in `patches` to the SDK, those not already in it, and stops
 when one no longer applies. `mise run flash` flashes the image it wrote. Both take
-`--board holyiot_nrf52840_usb` for the HOLYIOT dongle.
+`--board supermini_nrf52840` or `--board holyiot_nrf52840_usb` for those boards.
 
 ## Development
 

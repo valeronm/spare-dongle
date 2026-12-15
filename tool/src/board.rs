@@ -6,8 +6,74 @@ use crate::device::{self, Refused, dongles};
 use crate::format::version;
 use crate::platform::{usable_port, wait_for_access};
 use crate::protocol::{
-    Action, BoardReply, ErrorCode, HOLYIOT, Identity, Loader, PRO_MICRO, ZephyrBoard,
+    Action, BoardReply, ErrorCode, HOLYIOT, Identity, Loader, PRO_MICRO, SUPERMINI, ZephyrBoard,
 };
+
+/// The boards a release builds an image for, each with the bootloader it ships with. Boards that
+/// share a bootloader look alike in it and run each other's images.
+static KNOWN: [(&ZephyrBoard, Loader); 3] = [
+    (&PRO_MICRO, Loader::Adafruit),
+    (&SUPERMINI, Loader::Adafruit),
+    (&HOLYIOT, Loader::Nordic),
+];
+
+fn loader_of(board: &ZephyrBoard) -> Option<Loader> {
+    KNOWN
+        .iter()
+        .find(|(b, _)| *b == board)
+        .map(|&(_, loader)| loader)
+}
+
+/// Which board a board is, as far as the tool can tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Which {
+    /// The board its firmware names.
+    Named(ZephyrBoard),
+    /// Any board that comes with this bootloader.
+    Family(Loader),
+    /// Its firmware's reply did not read.
+    Unknown,
+}
+
+impl Which {
+    /// Whether it runs an image built for `image`: a board runs every image for a board on its
+    /// bootloader, and an unknown board is not refused any.
+    pub fn takes(&self, image: &ZephyrBoard) -> bool {
+        match self {
+            Which::Named(board) => {
+                board == image || loader_of(board).is_some_and(|l| Which::Family(l).takes(image))
+            }
+            Which::Family(loader) => loader_of(image) == Some(*loader),
+            Which::Unknown => true,
+        }
+    }
+
+    fn names(&self) -> Vec<&str> {
+        match self {
+            Which::Named(board) => vec![board.as_str()],
+            Which::Family(loader) => KNOWN
+                .iter()
+                .filter(|(_, l)| l == loader)
+                .map(|(b, _)| b.as_str())
+                .collect(),
+            Which::Unknown => vec![],
+        }
+    }
+
+    /// Whether it may be any of several boards, which look alike in their bootloader.
+    pub fn several(&self) -> bool {
+        self.names().len() > 1
+    }
+
+    /// Split by commas, as `board` and `boards` print it.
+    pub fn listed(&self) -> String {
+        self.names().join(",")
+    }
+
+    pub fn prose(&self) -> String {
+        self.names().join(" or ")
+    }
+}
 
 const ADAFRUIT: u16 = 0x239a;
 const BOOTLOADER: u16 = 0x00b3;
@@ -159,10 +225,9 @@ pub fn pick(found: Vec<Found>, serial: Option<&str>) -> Result<Board> {
     }
 }
 
-/// A line of `boards` is the serial, the name and what the board runs, split by spaces.
-pub fn listing(serial: &str, name: Option<&ZephyrBoard>, running: &str) -> String {
-    let name = name.map_or("", ZephyrBoard::as_str);
-    format!("{serial} {name} {running}")
+/// A line of `boards` is the serial, the names and what the board runs, split by spaces.
+pub fn listing(serial: &str, which: &Which, running: &str) -> String {
+    format!("{serial} {} {running}", which.listed())
 }
 
 /// The boards `--serial` can pick: one without a serial can't be followed through a restart.
@@ -262,11 +327,11 @@ pub enum Runs {
 }
 
 impl Runs {
-    pub fn board(&self) -> Option<&ZephyrBoard> {
+    pub fn which(&self) -> Which {
         match self {
-            Runs::SpareDongle { board, .. } => Some(board),
-            Runs::Unread => None,
-            Runs::Loader { loader, .. } => Some(loader_board(*loader)),
+            Runs::SpareDongle { board, .. } => Which::Named(board.clone()),
+            Runs::Unread => Which::Unknown,
+            Runs::Loader { loader, .. } => Which::Family(*loader),
         }
     }
 
@@ -309,21 +374,12 @@ pub fn runs_before_flash(board: &Board) -> Result<Runs> {
     }
 }
 
-/// Each bootloader comes on one board.
-fn loader_board(loader: Loader) -> &'static ZephyrBoard {
-    match loader {
-        Loader::Adafruit => &PRO_MICRO,
-        Loader::Nordic => &HOLYIOT,
-    }
-}
-
-/// The board the release names a firmware image for.
-pub fn name(board: &Board) -> Result<Option<ZephyrBoard>> {
+pub fn which(board: &Board) -> Result<Which> {
     Ok(described(board)?.0)
 }
 
-/// The board the release names a firmware image for, and in one word what it runs.
-pub fn described(board: &Board) -> Result<(Option<ZephyrBoard>, String)> {
+/// Which board it is, and in one word what it runs.
+pub fn described(board: &Board) -> Result<(Which, String)> {
     Ok(listed(&runs(board)?))
 }
 
@@ -334,8 +390,8 @@ fn runs(board: &Board) -> Result<Runs> {
     }
 }
 
-fn listed(runs: &Runs) -> (Option<ZephyrBoard>, String) {
-    (runs.board().cloned(), runs.word())
+fn listed(runs: &Runs) -> (Which, String) {
+    (runs.which(), runs.word())
 }
 
 /// Firmware from before the command ran only on the Pro Micro.
@@ -401,19 +457,22 @@ mod tests {
         assert_eq!(port_kind(0x2fe3, 0x4e44, port()), None);
     }
 
-    fn answering(reply: &str) -> (Option<ZephyrBoard>, String) {
-        listed(&reported(dongle_answering(fixture(reply)).board()).unwrap())
+    fn printed((which, running): (Which, String)) -> (String, String) {
+        (which.listed(), running)
     }
 
-    fn refusing(code: ErrorCode) -> Result<(Option<ZephyrBoard>, String)> {
-        reported(dongle_refusing(code).board()).map(|r| listed(&r))
+    fn answering(reply: &str) -> (String, String) {
+        printed(listed(
+            &reported(dongle_answering(fixture(reply)).board()).unwrap(),
+        ))
     }
 
-    fn pair(name: &str, running: &str) -> (Option<ZephyrBoard>, String) {
-        (
-            crate::protocol::zephyr_board(name.as_bytes()),
-            running.into(),
-        )
+    fn refusing(code: ErrorCode) -> Result<(String, String)> {
+        reported(dongle_refusing(code).board()).map(|r| printed(listed(&r)))
+    }
+
+    fn pair(names: &str, running: &str) -> (String, String) {
+        (names.into(), running.into())
     }
 
     #[test]
@@ -442,7 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn each_bootloaders_board_is_released_and_named_as_its_build_names_it() {
+    fn each_known_board_is_released_and_named_as_its_build_names_it() {
         let released = RELEASE
             .lines()
             .find_map(|l| l.trim().strip_prefix("BOARDS: "))
@@ -451,15 +510,24 @@ mod tests {
             .split_whitespace()
             .map(|b| b.split('/').next().unwrap())
             .collect();
-        let mut named = Loader::ALL.map(|l| loader_board(l).as_str());
+        let mut named: Vec<_> = KNOWN.iter().map(|(b, _)| b.as_str()).collect();
         released.sort();
         named.sort();
         assert_eq!(released, named);
-        let holyiot = include_str!("../../boards/holyiot/holyiot_nrf52840_usb/board.yml");
-        assert_eq!(
-            holyiot.lines().find_map(|l| l.strip_prefix("  name: ")),
-            Some(loader_board(Loader::Nordic).as_str())
-        );
+        let boards = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../boards");
+        let mut built = 0;
+        for vendor in std::fs::read_dir(boards).unwrap() {
+            for board in std::fs::read_dir(vendor.unwrap().path()).unwrap() {
+                let yml = std::fs::read_to_string(board.unwrap().path().join("board.yml")).unwrap();
+                let name = yml
+                    .lines()
+                    .find_map(|l| l.strip_prefix("  name: "))
+                    .unwrap();
+                assert!(KNOWN.iter().any(|(b, _)| b.as_str() == name), "{name}");
+                built += 1;
+            }
+        }
+        assert!(built > 0);
     }
 
     #[test]
@@ -529,19 +597,33 @@ mod tests {
             String::from_utf8(out.stdout).unwrap()
         };
         assert_eq!(
-            read(&listing("BDE2639D26E13345", Some(&PRO_MICRO), "0.12.0")),
+            read(&listing(
+                "BDE2639D26E13345",
+                &Which::Named(PRO_MICRO.clone()),
+                "0.12.0"
+            )),
             "BDE2639D26E13345|promicro_nrf52840|0.12.0"
+        );
+        assert_eq!(
+            read(&listing(
+                "BDE2639D26E13345",
+                &Which::Family(Loader::Adafruit),
+                "bootloader"
+            )),
+            "BDE2639D26E13345|promicro_nrf52840,supermini_nrf52840|bootloader"
         );
     }
 
     #[test]
     fn a_board_without_its_firmware_running_is_named_by_its_bootloader_and_says_so() {
         let named = |kind| {
-            described(&Board {
-                serial: "S".into(),
-                kind,
-            })
-            .unwrap()
+            printed(
+                described(&Board {
+                    serial: "S".into(),
+                    kind,
+                })
+                .unwrap(),
+            )
         };
         let port = || "/dev/ttyACM0".to_string();
         assert_eq!(
@@ -550,11 +632,11 @@ mod tests {
         );
         assert_eq!(
             named(Kind::Bootloader(Loader::Adafruit, port())),
-            pair("promicro_nrf52840", "bootloader")
+            pair("promicro_nrf52840,supermini_nrf52840", "bootloader")
         );
         assert_eq!(
             named(Kind::Factory(port())),
-            pair("promicro_nrf52840", "factory")
+            pair("promicro_nrf52840,supermini_nrf52840", "factory")
         );
     }
 

@@ -59,8 +59,8 @@ jobs:
     env:
       NCS: ${{ needs.check.outputs.ncs }}
       VERSION: ${{ needs.check.outputs.version }}
-      # Each entry's name before the first `/` must be a board name `spare-dongle board` reports.
-      BOARDS: promicro_nrf52840/nrf52840/uf2 holyiot_nrf52840_usb
+      # Each entry's name before the first `/` must be a board in the tool's table of known boards.
+      BOARDS: promicro_nrf52840/nrf52840/uf2 supermini_nrf52840 holyiot_nrf52840_usb
     steps:
       - uses: actions/checkout@v7
         with:

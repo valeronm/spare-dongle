@@ -503,6 +503,20 @@ pub fn flash_question(serial: &str, runs: &Runs, image: &Flashing) -> Vec<(Strin
             plain(", whose version is unknown?"),
         ],
     };
+    if let Some(release) = &image.release {
+        match runs {
+            Runs::Loader { .. } if runs.which().several() => {
+                q.push(plain(format!(" This image is for {}.", release.board)));
+            }
+            Runs::SpareDongle { board, .. } if *board != release.board => {
+                q.push(plain(format!(
+                    " It runs the {board} image and this one is for {}.",
+                    release.board
+                )));
+            }
+            _ => {}
+        }
+    }
     if !matches!(runs, Runs::Loader { .. }) {
         q.push(plain(FLASH_DROPS));
     }
@@ -1534,7 +1548,7 @@ mod tests {
                 &bootloader(),
                 &flashing(release([0, 13, 0]), Some(OTHER_BUILD))
             ),
-            "Install SpareDongle 0.13.0 on board S?"
+            "Install SpareDongle 0.13.0 on board S? This image is for promicro_nrf52840."
         );
         let factory = Runs::Loader {
             loader: crate::protocol::Loader::Adafruit,
@@ -1542,6 +1556,22 @@ mod tests {
         };
         assert_eq!(
             asked(&factory, &flashing(release([0, 13, 0]), None)),
+            "Install SpareDongle 0.13.0 on board S? This image is for promicro_nrf52840."
+        );
+    }
+
+    #[test]
+    fn a_board_in_a_bootloader_of_one_board_is_not_told_the_images_board() {
+        let nordic = Runs::Loader {
+            loader: crate::protocol::Loader::Nordic,
+            factory: false,
+        };
+        let holyiot = Some(Release {
+            version: [0, 13, 0],
+            board: crate::protocol::HOLYIOT.clone(),
+        });
+        assert_eq!(
+            asked(&nordic, &flashing(holyiot, None)),
             "Install SpareDongle 0.13.0 on board S?"
         );
     }
@@ -1560,6 +1590,21 @@ mod tests {
         assert_eq!(
             asked(&bootloader(), &image),
             "Install zephyr.uf2 on board S?"
+        );
+    }
+
+    #[test]
+    fn flashing_another_boards_image_says_which_board_each_is_for() {
+        let supermini = Some(Release {
+            version: [0, 13, 0],
+            board: crate::protocol::SUPERMINI.clone(),
+        });
+        assert_eq!(
+            asked(&spare_dongle(), &flashing(supermini, Some(OTHER_BUILD))),
+            format!(
+                "Update board S from 0.12.0 to 0.13.0? It runs the promicro_nrf52840 image and \
+                 this one is for supermini_nrf52840.{DROP}"
+            )
         );
     }
 

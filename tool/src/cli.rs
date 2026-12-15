@@ -19,7 +19,7 @@ use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, Counter, Detail, DeviceKind, ErrorCode, Link, Loader, Minute, NOISE_BUCKETS,
     NoiseChannel, PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown,
-    Status, StoredDevice, Watch, ZephyrBoard, shown_slots,
+    Status, StoredDevice, Watch, shown_slots,
 };
 use crate::{dfu, format, sdfu, style, uf2};
 use ratatui::style::Style;
@@ -427,8 +427,8 @@ pub fn move_link<T: Transport>(dev: &mut Device<T>, s: &Status, channel: u8) -> 
 }
 
 pub fn board(serial: Option<&str>) -> Result<()> {
-    let name = board::name(&board::pick(board::find()?, serial)?)?;
-    println!("{}", name.as_ref().map_or("", ZephyrBoard::as_str));
+    let which = board::which(&board::pick(board::find()?, serial)?)?;
+    println!("{}", which.listed());
     Ok(())
 }
 
@@ -436,8 +436,8 @@ pub fn boards() -> Result<()> {
     let named = board::pickable(board::find()?)
         .into_iter()
         .map(|b| {
-            let (name, running) = board::described(&b)?;
-            Ok(board::listing(&b.serial, name.as_ref(), &running))
+            let (which, running) = board::described(&b)?;
+            Ok(board::listing(&b.serial, &which, &running))
         })
         .collect::<Result<Vec<_>>>()?;
     for line in named {
@@ -796,13 +796,15 @@ const RETURN_WAIT: Duration = Duration::from_secs(10);
 /// scans the drive 1-2 s after the bootloader starts.
 const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
 
-/// An image or a board that does not name its board passes.
+/// An image that does not name its board passes.
 fn check_board(runs: &board::Runs, release: Option<&uf2::Release>) -> Result<()> {
-    if let (Some(board), Some(release)) = (runs.board(), release) {
+    if let Some(release) = release {
+        let which = runs.which();
         ensure!(
-            *board == release.board,
-            "this firmware is built for {}; the board is {board}",
-            release.board
+            which.takes(&release.board),
+            "this firmware is built for {}; the board is {}",
+            release.board,
+            which.prose()
         );
     }
     Ok(())
@@ -927,7 +929,10 @@ mod tests {
         awaited, clicked, clicked_entered, held, mouse_status, nuphy, opened, running, status_of,
         status_with_window, unifying, unpaired,
     };
-    use crate::protocol::{Command, DeviceKind, Pairing, Protocol, SlotDevice};
+    use crate::protocol::{
+        Command, DeviceKind, HOLYIOT, PRO_MICRO, Pairing, Protocol, SUPERMINI, SlotDevice,
+        ZephyrBoard, zephyr_board,
+    };
 
     #[test]
     fn the_pairing_row_names_the_picked_device() {
@@ -1742,10 +1747,10 @@ mod tests {
     fn firmware_for_another_board_is_refused_before_the_board_restarts() {
         let holyiot = uf2::Release {
             version: [0, 13, 0],
-            board: crate::protocol::HOLYIOT.clone(),
+            board: HOLYIOT.clone(),
         };
         let promicro_dongle = board::Runs::SpareDongle {
-            board: crate::protocol::PRO_MICRO.clone(),
+            board: PRO_MICRO.clone(),
             identity: None,
         };
         assert_eq!(
@@ -1754,11 +1759,6 @@ mod tests {
                 .to_string(),
             "this firmware is built for holyiot_nrf52840_usb; the board is promicro_nrf52840"
         );
-        let adafruit = board::Runs::Loader {
-            loader: Loader::Adafruit,
-            factory: true,
-        };
-        assert!(check_board(&adafruit, Some(&holyiot)).is_err());
         let nordic = board::Runs::Loader {
             loader: Loader::Nordic,
             factory: false,
@@ -1766,6 +1766,50 @@ mod tests {
         assert!(check_board(&nordic, Some(&holyiot)).is_ok());
         assert!(check_board(&board::Runs::Unread, Some(&holyiot)).is_ok());
         assert!(check_board(&promicro_dongle, None).is_ok());
+        let other_dongle = board::Runs::SpareDongle {
+            board: zephyr_board(b"other_board").unwrap(),
+            identity: None,
+        };
+        let promicro = uf2::Release {
+            version: [0, 13, 0],
+            board: PRO_MICRO.clone(),
+        };
+        assert!(check_board(&other_dongle, Some(&promicro)).is_err());
+    }
+
+    #[test]
+    fn firmware_for_a_board_on_the_same_bootloader_is_flashed_and_another_bootloaders_is_not() {
+        let supermini = uf2::Release {
+            version: [0, 15, 0],
+            board: SUPERMINI.clone(),
+        };
+        let dongle = |board: &ZephyrBoard| board::Runs::SpareDongle {
+            board: board.clone(),
+            identity: None,
+        };
+        let adafruit = board::Runs::Loader {
+            loader: Loader::Adafruit,
+            factory: false,
+        };
+        assert!(check_board(&dongle(&PRO_MICRO), Some(&supermini)).is_ok());
+        assert!(check_board(&adafruit, Some(&supermini)).is_ok());
+        assert_eq!(
+            check_board(&dongle(&HOLYIOT), Some(&supermini))
+                .unwrap_err()
+                .to_string(),
+            "this firmware is built for supermini_nrf52840; the board is holyiot_nrf52840_usb"
+        );
+        let holyiot = uf2::Release {
+            version: [0, 15, 0],
+            board: HOLYIOT.clone(),
+        };
+        assert_eq!(
+            check_board(&adafruit, Some(&holyiot))
+                .unwrap_err()
+                .to_string(),
+            "this firmware is built for holyiot_nrf52840_usb; the board is promicro_nrf52840 or \
+             supermini_nrf52840"
+        );
     }
 
     #[test]

@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Firmware for the SuperMini nRF52840, a nice!nano clone, which shows the dongle's state on its
+  RGB LED in green.
+
+### Changed
+
+- `spare-dongle boards` and `spare-dongle board` list a board in the Adafruit bootloader as
+  `promicro_nrf52840,supermini_nrf52840`, where they listed `promicro_nrf52840`, and the installer
+  asks which of the two it is.
+- `spare-dongle flash` puts a Pro Micro image on a SuperMini or the reverse, and its question names
+  the board the image is for when the board runs the other one's image or waits in the bootloader.
+
 ## [0.14.0] - 2026-12-14
 
 ### Added
@@ -458,6 +473,7 @@ First release.
 - `open-dongle flash` writes firmware to a running dongle, a board in its bootloader, or a new
   board.
 
+[Unreleased]: https://github.com/valeronm/spare-dongle/compare/v0.14.0...HEAD
 [0.14.0]: https://github.com/valeronm/spare-dongle/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/valeronm/spare-dongle/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/valeronm/spare-dongle/compare/v0.11.0...v0.12.0
