@@ -34,6 +34,9 @@ android {
             mapOf(
                 "sparedongle.strings" to layout.projectDirectory.file("src/main/res/values/strings.xml").asFile,
                 "sparedongle.reading" to rootProject.layout.projectDirectory.file("reading.json").asFile,
+                "sparedongle.filter" to layout.projectDirectory.file("src/main/res/xml/dongle.xml").asFile,
+                "sparedongle.codes" to rootProject.layout.projectDirectory.file("codes.json").asFile,
+                "sparedongle.usb" to rootProject.layout.projectDirectory.file("usb.json").asFile,
             ).forEach { (name, file) ->
                 it.inputs.file(file)
                 it.systemProperty(name, file.path)

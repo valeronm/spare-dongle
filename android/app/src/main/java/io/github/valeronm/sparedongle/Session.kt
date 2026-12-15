@@ -65,6 +65,9 @@ class Session(
     private fun read(): UiState {
         val dongle = dongle ?: try {
             openDongle() ?: return UiState.Message(MessageKind.CannotOpen(null))
+        } catch (e: LinkageError) {
+            // A LinkageError comes from an APK without the native library, not from the dongle.
+            return UiState.Message(MessageKind.ReadFailed(e.reason()))
         } catch (e: Throwable) {
             return UiState.Message(MessageKind.CannotOpen(e.reason()))
         }.also { dongle = it }

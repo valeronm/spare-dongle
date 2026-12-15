@@ -23,7 +23,6 @@
     <string name="usb_suspended">USB suspended</string>
     <string name="usb_not_configured">USB not configured</string>
     <string name="state_connected">Connected</string>
-    <string name="state_standby">Standby</string>
     <string name="state_waiting">Not connected</string>
     <string name="state_not_paired">Not paired</string>
     <string name="state_radio_failed">The radio failed to start</string>

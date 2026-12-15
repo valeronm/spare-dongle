@@ -6,19 +6,31 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 
+/** Holds a native handle until [take] hands it over to be freed. */
+internal class Handle(private var value: Long) {
+    /** Throws [IllegalStateException] once the handle is taken. */
+    fun get(): Long = value.takeIf { it != 0L } ?: throw IllegalStateException("the dongle is closed")
+
+    /** Returns null once the handle is taken. */
+    fun take(): Long? = value.takeIf { it != 0L }?.also { value = 0 }
+}
+
+/** A call after [close] throws [IllegalStateException]; a second [close] does nothing. */
 class Dongle private constructor(
     private val connection: UsbDeviceConnection,
     private val intf: UsbInterface,
-    private val handle: Long,
+    handle: Long,
 ) : AutoCloseable {
-    fun readingJson(): String = Native.readingJson(handle)
+    private val handle = Handle(handle)
 
-    fun reportText(): String = Native.reportText(handle)
+    fun readingJson(): String = Native.readingJson(handle.get())
 
-    fun switchProtocol(target: ProtocolCode): Boolean = Native.switchProtocol(handle, target.ordinal)
+    fun reportText(): String = Native.reportText(handle.get())
+
+    fun switchProtocol(target: ProtocolCode): Boolean = Native.switchProtocol(handle.get(), target.ordinal)
 
     override fun close() {
-        Native.close(handle)
+        Native.close(handle.take() ?: return)
         connection.releaseInterface(intf)
         connection.close()
     }
@@ -26,6 +38,7 @@ class Dongle private constructor(
     companion object {
         const val VID = 0x2fe3
         const val PID = 0x4e44
+        const val REPORT_LEN = 64
         private const val REQUEST_TYPE_INTERFACE_IN = 0x81
         private const val GET_DESCRIPTOR = 0x06
         private const val REPORT_DESCRIPTOR = 0x2200
@@ -81,6 +94,6 @@ class Dongle private constructor(
         private data class Candidate(val intf: UsbInterface, val inAddress: Int, val outAddress: Int)
 
         private fun endpoint(i: UsbInterface, dir: Int) = (0 until i.endpointCount).map(i::getEndpoint)
-            .firstOrNull { it.type == UsbConstants.USB_ENDPOINT_XFER_INT && it.direction == dir && it.maxPacketSize == 64 }
+            .firstOrNull { it.type == UsbConstants.USB_ENDPOINT_XFER_INT && it.direction == dir && it.maxPacketSize == REPORT_LEN }
     }
 }

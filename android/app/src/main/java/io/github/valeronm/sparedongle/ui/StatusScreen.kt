@@ -75,7 +75,6 @@ import io.github.valeronm.sparedongle.R
 import io.github.valeronm.sparedongle.Signal
 import io.github.valeronm.sparedongle.StatusModel
 import io.github.valeronm.sparedongle.Usb
-import io.github.valeronm.sparedongle.switchTargets
 
 private const val LARGE_FONT_SCALE = 1.5f
 private val TrailingMinWidth = 56.dp
@@ -90,6 +89,7 @@ fun StatusScreen(
     status: StatusModel,
     dongle: DongleModel,
     failure: String?,
+    targets: List<ProtocolCode>,
     onDetails: () -> Unit,
     onSwitch: (ProtocolCode) -> Unit,
     notice: Notice?,
@@ -100,7 +100,6 @@ fun StatusScreen(
     val trailingWidth = trailingWidth()
     val snackbar = remember { SnackbarHostState() }
     var choosing by rememberSaveable { mutableStateOf(false) }
-    val targets = switchTargets(status.protocol)
     if (notice != null) {
         val text = noticeText(notice)
         LaunchedEffect(notice) {

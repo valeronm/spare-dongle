@@ -38,16 +38,18 @@ data class PendingSwitch(val target: ProtocolCode, val deadline: Long?) {
     fun resumed(state: UiState, now: Long): PendingSwitch? =
         if (deadline == null && state != UiState.Message(MessageKind.Waiting)) copy(deadline = now + SWITCH_WAIT_MS) else null
 
-    /**
-     * A dongle still answering at the deadline stayed on a protocol other than [target]; [ui] holds an answer only
-     * while a session is open.
-     */
-    fun onDeadline(ui: UiState?, sessionOpen: Boolean): Step = if (sessionOpen && ui is UiState.Ready) {
-        Step.Announce(Notice.SwitchFailed)
-    } else {
-        Step.Show(MessageKind.NotBack)
-    }
+    /** A dongle still answering at the deadline stayed on a protocol other than [target]. */
+    fun <S : Any> onDeadline(ui: UiState?, readBy: S?, open: S?): Step =
+        if (answeredBy(ui, readBy, open)) {
+            Step.Announce(Notice.SwitchFailed)
+        } else {
+            Step.Show(MessageKind.NotBack)
+        }
 }
+
+/** Null when [deadline] has passed or no switch was saved. */
+fun restoredSwitch(target: ProtocolCode?, deadline: Long?, now: Long): PendingSwitch? =
+    if (target != null && (deadline == null || deadline > now)) PendingSwitch(target, deadline) else null
 
 /** A notice set while [shown] was showing outlives it. */
 fun afterShown(current: Notice?, shown: Notice): Notice? = current.takeIf { it != shown }
@@ -55,5 +57,12 @@ fun afterShown(current: Notice?, shown: Notice): Notice? = current.takeIf { it !
 /** A switch retries a failed read, which a kept status would turn into a [UiState.Ready]. */
 fun statusToKeep(ui: UiState?, switch: PendingSwitch?): Reading.Snapshot? =
     if (switch == null) (ui as? UiState.Ready)?.snapshot else null
+
+/**
+ * A failed read keeps a status read earlier, maybe by another session, so [ui] answers only if [readBy] is the session
+ * still [open] and its read succeeded.
+ */
+fun <S : Any> answeredBy(ui: UiState?, readBy: S?, open: S?): Boolean =
+    open != null && readBy == open && ui is UiState.Ready && ui.failure == null
 
 fun switchTargets(running: ProtocolCode): List<ProtocolCode> = ProtocolCode.entries.filter { it != running }
