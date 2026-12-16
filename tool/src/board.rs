@@ -52,10 +52,8 @@ pub enum Which {
     Named(ZephyrBoard),
     /// Any board that comes with this bootloader.
     Family(Loader),
-    /// Its firmware's reply did not read.
+    /// Its firmware's reply did not read, or its bootloader names no board this tool knows.
     Unknown,
-    /// A bootloader whose USB identity names no board this tool can flash.
-    Unnamed(Unnamed),
 }
 
 impl Which {
@@ -68,7 +66,6 @@ impl Which {
             }
             Which::Family(loader) => loader_of(image) == Some(*loader),
             Which::Unknown => true,
-            Which::Unnamed(_) => false,
         }
     }
 
@@ -80,7 +77,7 @@ impl Which {
                 .filter(|k| k.ships_with == *loader)
                 .map(|k| k.board.as_str())
                 .collect(),
-            Which::Unknown | Which::Unnamed(_) => vec![],
+            Which::Unknown => vec![],
         }
     }
 
@@ -144,13 +141,13 @@ impl Shown {
             Shown::Nordic => Which::Family(Loader::Nordic),
             Shown::Stock => Which::Family(Loader::Adafruit),
             Shown::Fork(board) => Which::Named(board.clone()),
-            Shown::Unnamed(why) => Which::Unnamed(*why),
+            Shown::Unnamed(_) => Which::Unknown,
         }
     }
 }
 
 /// The strings a USB device gives without being opened.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone)]
 struct UsbStrings {
     manufacturer: Option<String>,
     product: Option<String>,
@@ -192,6 +189,13 @@ fn usb_devices() -> Result<Vec<UsbDevice>> {
             },
         })
         .collect())
+}
+
+fn listed_once(listed: &mut Option<Vec<UsbDevice>>) -> Result<&[UsbDevice]> {
+    if listed.is_none() {
+        *listed = Some(usb_devices()?);
+    }
+    Ok(listed.as_deref().unwrap_or_default())
 }
 
 fn shown(usb: Option<&UsbStrings>) -> Shown {
@@ -272,13 +276,18 @@ pub struct Board {
     pub kind: Kind,
 }
 
-fn port_kind(vid: u16, pid: u16, port: String, usb: Option<&UsbStrings>) -> Option<Kind> {
-    match (vid, pid) {
-        (ADAFRUIT, BOOTLOADER) => Some(Kind::Bootloader(shown(usb), port)),
+fn port_kind(
+    vid: u16,
+    pid: u16,
+    port: String,
+    strings: impl FnOnce() -> Result<Option<UsbStrings>>,
+) -> Result<Option<Kind>> {
+    Ok(match (vid, pid) {
+        (ADAFRUIT, BOOTLOADER) => Some(Kind::Bootloader(shown(strings()?.as_ref()), port)),
         (NORDIC, NORDIC_BOOTLOADER) => Some(Kind::Bootloader(Shown::Nordic, port)),
         (ADAFRUIT, FACTORY_PROGRAM) => Some(Kind::Factory(port)),
         _ => None,
-    }
+    })
 }
 
 /// Every board this tool acts on: the running dongle through its diagnostic interface, boards
@@ -299,16 +308,10 @@ pub fn find() -> Result<Vec<Found>> {
         if !usable_port(&p.port_name) {
             continue;
         }
-        let strings = if (usb.vid, usb.pid) == (ADAFRUIT, BOOTLOADER) {
-            let devices = match listed {
-                Some(ref devices) => devices,
-                None => listed.insert(usb_devices()?),
-            };
-            strings_for(devices, usb.vid, usb.pid, usb.serial_number.as_deref())
-        } else {
-            None
-        };
-        let Some(kind) = port_kind(usb.vid, usb.pid, p.port_name, strings) else {
+        let serial = usb.serial_number.as_deref();
+        let strings =
+            || Ok(strings_for(listed_once(&mut listed)?, usb.vid, usb.pid, serial).cloned());
+        let Some(kind) = port_kind(usb.vid, usb.pid, p.port_name, strings)? else {
             continue;
         };
         found.push(Found {
@@ -503,15 +506,28 @@ fn loader_runs(kind: &Kind) -> Option<Runs> {
 }
 
 pub fn runs_before_flash(board: &Board) -> Result<Runs> {
-    match &board.kind {
-        Kind::Dongle => Ok(
-            reported(device::open_unchecked(Some(&board.serial))?.board()).unwrap_or(Runs::Unread),
-        ),
+    flashable(match &board.kind {
+        Kind::Dongle => {
+            reported(device::open_unchecked(Some(&board.serial))?.board()).unwrap_or(Runs::Unread)
+        }
         Kind::Bootloader(_, port) | Kind::Factory(port) => {
             wait_for_access(port)?;
-            runs(board)
+            runs(board)?
         }
+    })
+}
+
+/// A dongle whose reply did not read can still be flashed, since flash is the way out of any
+/// firmware, but a bootloader that names no known board may be a board no image here is safe on.
+fn flashable(runs: Runs) -> Result<Runs> {
+    if let Runs::Loader {
+        shown: Shown::Unnamed(why),
+        ..
+    } = runs
+    {
+        bail!("{}", why.reason());
     }
+    Ok(runs)
 }
 
 pub fn which(board: &Board) -> Result<Which> {
@@ -586,7 +602,7 @@ mod tests {
     }
 
     fn in_adafruit(usb: Option<UsbStrings>) -> Option<Kind> {
-        port_kind(0x239a, 0x00b3, "/dev/ttyACM0".into(), usb.as_ref())
+        port_kind(0x239a, 0x00b3, "/dev/ttyACM0".into(), || Ok(usb)).unwrap()
     }
 
     fn bootloader(shown: Shown) -> Option<Kind> {
@@ -650,16 +666,39 @@ mod tests {
     #[test]
     fn the_nordic_bootloader_and_the_factory_program_need_no_strings() {
         let port = || "/dev/ttyACM0".to_string();
+        let port_kind = |vid, pid, port| {
+            super::port_kind(vid, pid, port, || panic!("USB devices listed")).unwrap()
+        };
         assert_eq!(
-            port_kind(0x1915, 0x521f, port(), None),
+            port_kind(0x1915, 0x521f, port()),
             Some(Kind::Bootloader(Shown::Nordic, port()))
         );
         assert_eq!(
-            port_kind(0x239a, 0x8029, port(), None),
+            port_kind(0x239a, 0x8029, port()),
             Some(Kind::Factory(port()))
         );
-        assert_eq!(port_kind(0x239a, 0x0029, port(), None), None);
-        assert_eq!(port_kind(0x2fe3, 0x4e44, port(), None), None);
+        assert_eq!(port_kind(0x239a, 0x0029, port()), None);
+        assert_eq!(port_kind(0x2fe3, 0x4e44, port()), None);
+    }
+
+    #[test]
+    fn a_bootloader_naming_no_known_board_is_refused_before_flashing() {
+        for why in [Unnamed::Unread, Unnamed::NewerFork] {
+            let runs = Runs::Loader {
+                shown: Shown::Unnamed(why),
+                factory: false,
+            };
+            assert_eq!(flashable(runs).unwrap_err().to_string(), why.reason());
+        }
+        for runs in [
+            Runs::Loader {
+                shown: Shown::Fork(HOLYIOT.clone()),
+                factory: false,
+            },
+            Runs::Unread,
+        ] {
+            assert_eq!(flashable(runs.clone()).unwrap(), runs);
+        }
     }
 
     #[test]

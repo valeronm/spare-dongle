@@ -796,13 +796,10 @@ const RETURN_WAIT: Duration = Duration::from_secs(10);
 /// scans the drive 1-2 s after the bootloader starts.
 const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
 
-/// An image that does not name its board passes, except on a bootloader that names no known board.
+/// An image that does not name its board passes.
 fn check_board(runs: &board::Runs, release: Option<&uf2::Release>) -> Result<()> {
-    let which = runs.which();
-    if let board::Which::Unnamed(why) = which {
-        bail!("{}", why.reason());
-    }
     if let Some(release) = release {
+        let which = runs.which();
         ensure!(
             which.takes(&release.board),
             "this firmware is built for {}; the board is {}",
@@ -818,7 +815,7 @@ fn check_fits(carried: u32, image: Loader) -> Result<()> {
     let under = loader.map_or(String::new(), |l| {
         format!(" under {}", board::loader_name(l))
     });
-    let convert = if loader == Some(Loader::Nordic) && image == Loader::Adafruit {
+    let convert = if loader == Some(Loader::Nordic) {
         ". A HOLYIOT under it takes the bootloader fork's holyiot-installer.uf2 first"
     } else {
         ""
@@ -1797,28 +1794,6 @@ mod tests {
             board: SUPERMINI.clone(),
         };
         assert!(check_board(&in_fork(&PRO_MICRO), Some(&supermini)).is_ok());
-    }
-
-    #[test]
-    fn a_bootloader_naming_no_known_board_takes_no_image() {
-        let holyiot = uf2::Release {
-            version: [0, 15, 0],
-            board: HOLYIOT.clone(),
-        };
-        for why in [board::Unnamed::Unread, board::Unnamed::NewerFork] {
-            let runs = board::Runs::Loader {
-                shown: board::Shown::Unnamed(why),
-                factory: false,
-            };
-            assert_eq!(
-                check_board(&runs, Some(&holyiot)).unwrap_err().to_string(),
-                why.reason()
-            );
-            assert_eq!(
-                check_board(&runs, None).unwrap_err().to_string(),
-                why.reason()
-            );
-        }
     }
 
     #[test]
