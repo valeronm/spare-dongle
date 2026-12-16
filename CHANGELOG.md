@@ -6,10 +6,14 @@
 
 - Firmware for the SuperMini nRF52840, a nice!nano clone, which shows the dongle's state on its
   RGB LED in green.
+- `spare-dongle boards`, `board` and `flash` name a board waiting in SpareDongle's bootloader fork,
+  and `flash` refuses a board in an Adafruit bootloader whose name it cannot read.
 
 ### Changed
 
-- `spare-dongle boards` and `spare-dongle board` list a board in the Adafruit bootloader as
+- The HOLYIOT firmware runs only under SpareDongle's bootloader fork, which a HOLYIOT with Nordic's
+  bootloader takes once from the fork's installer, and `spare-dongle flash` says so.
+- `spare-dongle boards` and `spare-dongle board` list a board in a stock Adafruit bootloader as
   `promicro_nrf52840,supermini_nrf52840`, where they listed `promicro_nrf52840`, and the installer
   asks which of the two it is.
 - `spare-dongle flash` puts a Pro Micro image on a SuperMini or the reverse, and its question names

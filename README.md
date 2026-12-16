@@ -57,9 +57,10 @@ or another clone with the same bootloader should work with the Pro Micro's image
 bootloader a SuperMini looks the same as a Pro Micro, so the installer asks which one a board in it
 is.
 
-The HOLYIOT dongle carries Nordic's USB DFU bootloader from the nRF5 SDK, which `spare-dongle flash`
-and the udev rule recognize, and has no button to reach it, so the firmware returns to it after
-failing to start three times in a row.
+The HOLYIOT dongle ships with Nordic's USB DFU bootloader, which SpareDongle's fork of the Adafruit
+bootloader replaces once through `spare-dongle flash`, as [docs/boards.md](docs/boards.md#holyiot)
+describes. It has no button to reach the bootloader, so the bootloader keeps the board after the
+firmware fails to start three times in a row.
 
 [docs/boards.md](docs/boards.md) compares the three. Other nRF52840 boards need their own Zephyr
 board target.
@@ -113,8 +114,8 @@ spare-dongle flash spare-dongle-<version>-<board>.uf2
 
 `<board>` is `promicro_nrf52840`, `supermini_nrf52840` or `holyiot_nrf52840_usb`; `spare-dongle
 board` prints it for the plugged-in board, and `spare-dongle boards` for each one when several are
-plugged in, with the firmware version it runs. For a board in the Adafruit bootloader they print
-both boards it may be, split by a comma.
+plugged in, with the firmware version it runs. For a board in a stock Adafruit bootloader they
+print both boards it may be, split by a comma.
 
 `spare-dongle flash` writes firmware to a running dongle, to a board in its bootloader, or to a new
 board still running its factory program, restarting it into the bootloader as needed. Before it
