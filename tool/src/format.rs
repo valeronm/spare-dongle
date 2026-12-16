@@ -1450,7 +1450,7 @@ mod tests {
 
     fn bootloader() -> Runs {
         Runs::Loader {
-            loader: crate::protocol::Loader::Adafruit,
+            shown: crate::board::Shown::Stock,
             factory: false,
         }
     }
@@ -1551,7 +1551,7 @@ mod tests {
             "Install SpareDongle 0.13.0 on board S? This image is for promicro_nrf52840."
         );
         let factory = Runs::Loader {
-            loader: crate::protocol::Loader::Adafruit,
+            shown: crate::board::Shown::Stock,
             factory: true,
         };
         assert_eq!(
@@ -1563,7 +1563,7 @@ mod tests {
     #[test]
     fn a_board_in_a_bootloader_of_one_board_is_not_told_the_images_board() {
         let nordic = Runs::Loader {
-            loader: crate::protocol::Loader::Nordic,
+            shown: crate::board::Shown::Nordic,
             factory: false,
         };
         let holyiot = Some(Release {

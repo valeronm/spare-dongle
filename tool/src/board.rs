@@ -9,19 +9,40 @@ use crate::protocol::{
     Action, BoardReply, ErrorCode, HOLYIOT, Identity, Loader, PRO_MICRO, SUPERMINI, ZephyrBoard,
 };
 
-/// The boards a release builds an image for, each with the bootloader it ships with. Boards that
-/// share a bootloader look alike in it and run each other's images.
-static KNOWN: [(&ZephyrBoard, Loader); 3] = [
-    (&PRO_MICRO, Loader::Adafruit),
-    (&SUPERMINI, Loader::Adafruit),
-    (&HOLYIOT, Loader::Nordic),
+struct Known {
+    board: &'static ZephyrBoard,
+    ships_with: Loader,
+    /// Must match `UF2_PRODUCT_NAME` in the SpareDongle bootloader fork's board.h for this board.
+    fork_product: &'static str,
+}
+
+/// In a stock bootloader, boards that ship with the same one look alike and run each other's
+/// images.
+static KNOWN: [Known; 3] = [
+    Known {
+        board: &PRO_MICRO,
+        ships_with: Loader::Adafruit,
+        fork_product: "Pro Micro nRF52840",
+    },
+    Known {
+        board: &SUPERMINI,
+        ships_with: Loader::Adafruit,
+        fork_product: "SuperMini nRF52840",
+    },
+    Known {
+        board: &HOLYIOT,
+        ships_with: Loader::Nordic,
+        fork_product: "HOLYIOT nRF52840 USB",
+    },
 ];
+
+const FORK_MANUFACTURER: &str = "SpareDongle";
 
 fn loader_of(board: &ZephyrBoard) -> Option<Loader> {
     KNOWN
         .iter()
-        .find(|(b, _)| *b == board)
-        .map(|&(_, loader)| loader)
+        .find(|k| k.board == board)
+        .map(|k| k.ships_with)
 }
 
 /// Which board a board is, as far as the tool can tell.
@@ -33,6 +54,8 @@ pub enum Which {
     Family(Loader),
     /// Its firmware's reply did not read.
     Unknown,
+    /// A bootloader whose USB identity names no board this tool can flash.
+    Unnamed(Unnamed),
 }
 
 impl Which {
@@ -45,6 +68,7 @@ impl Which {
             }
             Which::Family(loader) => loader_of(image) == Some(*loader),
             Which::Unknown => true,
+            Which::Unnamed(_) => false,
         }
     }
 
@@ -53,10 +77,10 @@ impl Which {
             Which::Named(board) => vec![board.as_str()],
             Which::Family(loader) => KNOWN
                 .iter()
-                .filter(|(_, l)| l == loader)
-                .map(|(b, _)| b.as_str())
+                .filter(|k| k.ships_with == *loader)
+                .map(|k| k.board.as_str())
                 .collect(),
-            Which::Unknown => vec![],
+            Which::Unknown | Which::Unnamed(_) => vec![],
         }
     }
 
@@ -73,6 +97,114 @@ impl Which {
     pub fn prose(&self) -> String {
         self.names().join(" or ")
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unnamed {
+    /// Its USB product string could not be read.
+    Unread,
+    /// The SpareDongle fork, built for a board this version of the tool does not know.
+    NewerFork,
+}
+
+impl Unnamed {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Unnamed::Unread => {
+                "the board's bootloader gave no USB product name, so the tool cannot tell which \
+                 board it is"
+            }
+            Unnamed::NewerFork => {
+                "the board's SpareDongle bootloader is for a board this version of spare-dongle \
+                 does not know; update spare-dongle"
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Nordic,
+    /// An Adafruit bootloader that names no board.
+    Stock,
+    Fork(ZephyrBoard),
+    Unnamed(Unnamed),
+}
+
+impl Shown {
+    fn loader(&self) -> Loader {
+        match self {
+            Shown::Nordic => Loader::Nordic,
+            Shown::Stock | Shown::Fork(_) | Shown::Unnamed(_) => Loader::Adafruit,
+        }
+    }
+
+    fn which(&self) -> Which {
+        match self {
+            Shown::Nordic => Which::Family(Loader::Nordic),
+            Shown::Stock => Which::Family(Loader::Adafruit),
+            Shown::Fork(board) => Which::Named(board.clone()),
+            Shown::Unnamed(why) => Which::Unnamed(*why),
+        }
+    }
+}
+
+/// The strings a USB device gives without being opened.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct UsbStrings {
+    manufacturer: Option<String>,
+    product: Option<String>,
+}
+
+struct UsbDevice {
+    vid: u16,
+    pid: u16,
+    serial: Option<String>,
+    strings: UsbStrings,
+}
+
+fn strings_for<'a>(
+    usb: &'a [UsbDevice],
+    vid: u16,
+    pid: u16,
+    serial: Option<&str>,
+) -> Option<&'a UsbStrings> {
+    let serial = serial?;
+    usb.iter()
+        .find(|d| d.vid == vid && d.pid == pid && d.serial.as_deref() == Some(serial))
+        .map(|d| &d.strings)
+}
+
+/// The strings are the OS's cache from enumeration, so no device is opened; on Windows the
+/// manufacturer is not among them.
+fn usb_devices() -> Result<Vec<UsbDevice>> {
+    use nusb::MaybeFuture;
+    Ok(nusb::list_devices()
+        .wait()
+        .context("listing USB devices")?
+        .map(|d| UsbDevice {
+            vid: d.vendor_id(),
+            pid: d.product_id(),
+            serial: d.serial_number().map(str::to_string),
+            strings: UsbStrings {
+                manufacturer: d.manufacturer_string().map(str::to_string),
+                product: d.product_string().map(str::to_string),
+            },
+        })
+        .collect())
+}
+
+fn shown(usb: Option<&UsbStrings>) -> Shown {
+    let Some(product) = usb.and_then(|u| u.product.as_deref()) else {
+        return Shown::Unnamed(Unnamed::Unread);
+    };
+    if let Some(k) = KNOWN.iter().find(|k| k.fork_product == product) {
+        return Shown::Fork(k.board.clone());
+    }
+    if usb.and_then(|u| u.manufacturer.as_deref()) == Some(FORK_MANUFACTURER) {
+        return Shown::Unnamed(Unnamed::NewerFork);
+    }
+    Shown::Stock
 }
 
 const ADAFRUIT: u16 = 0x239a;
@@ -112,20 +244,11 @@ pub fn loader_name(loader: Loader) -> &'static str {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Dongle,
-    Bootloader(Loader, String),
+    Bootloader(Shown, String),
     Factory(String),
 }
 
 impl Kind {
-    /// The bootloader the board's USB identity shows.
-    fn loader(&self) -> Option<Loader> {
-        match self {
-            Kind::Dongle => None,
-            Kind::Bootloader(loader, _) => Some(*loader),
-            Kind::Factory(_) => Some(Loader::Adafruit),
-        }
-    }
-
     pub fn state(&self) -> State {
         match self {
             Kind::Dongle => State::Dongle,
@@ -149,10 +272,10 @@ pub struct Board {
     pub kind: Kind,
 }
 
-fn port_kind(vid: u16, pid: u16, port: String) -> Option<Kind> {
+fn port_kind(vid: u16, pid: u16, port: String, usb: Option<&UsbStrings>) -> Option<Kind> {
     match (vid, pid) {
-        (ADAFRUIT, BOOTLOADER) => Some(Kind::Bootloader(Loader::Adafruit, port)),
-        (NORDIC, NORDIC_BOOTLOADER) => Some(Kind::Bootloader(Loader::Nordic, port)),
+        (ADAFRUIT, BOOTLOADER) => Some(Kind::Bootloader(shown(usb), port)),
+        (NORDIC, NORDIC_BOOTLOADER) => Some(Kind::Bootloader(Shown::Nordic, port)),
         (ADAFRUIT, FACTORY_PROGRAM) => Some(Kind::Factory(port)),
         _ => None,
     }
@@ -168,6 +291,7 @@ pub fn find() -> Result<Vec<Found>> {
             kind: Kind::Dongle,
         })
         .collect();
+    let mut listed: Option<Vec<UsbDevice>> = None;
     for p in serialport::available_ports().context("listing serial ports")? {
         let serialport::SerialPortType::UsbPort(usb) = p.port_type else {
             continue;
@@ -175,7 +299,16 @@ pub fn find() -> Result<Vec<Found>> {
         if !usable_port(&p.port_name) {
             continue;
         }
-        let Some(kind) = port_kind(usb.vid, usb.pid, p.port_name) else {
+        let strings = if (usb.vid, usb.pid) == (ADAFRUIT, BOOTLOADER) {
+            let devices = match listed {
+                Some(ref devices) => devices,
+                None => listed.insert(usb_devices()?),
+            };
+            strings_for(devices, usb.vid, usb.pid, usb.serial_number.as_deref())
+        } else {
+            None
+        };
+        let Some(kind) = port_kind(usb.vid, usb.pid, p.port_name, strings) else {
             continue;
         };
         found.push(Found {
@@ -273,7 +406,7 @@ pub fn wait_for(serial: &str, state: State, timeout: Duration) -> Result<Board> 
 /// its serial port.
 pub fn into_bootloader(board: &Board) -> Result<(Loader, String)> {
     let (loader, port) = match &board.kind {
-        Kind::Bootloader(loader, port) => (*loader, port.clone()),
+        Kind::Bootloader(shown, port) => (shown.loader(), port.clone()),
         Kind::Dongle => {
             device::open_unchecked(Some(&board.serial))?.action(Action::Bootloader)?;
             bootloader_port(
@@ -305,7 +438,7 @@ fn bootloader_port(serial: &str, failure: &'static str) -> Result<(Loader, Strin
         .context(failure)?
         .kind
     {
-        Kind::Bootloader(loader, port) => Ok((loader, port)),
+        Kind::Bootloader(shown, port) => Ok((shown.loader(), port)),
         other => bail!(
             "the board {serial} appeared as {:?}, not in its bootloader",
             other.state()
@@ -323,7 +456,7 @@ pub enum Runs {
     /// A dongle whose Board reply did not read; `flash` is the way out of any firmware.
     Unread,
     /// A bootloader or the factory program, which only take firmware.
-    Loader { loader: Loader, factory: bool },
+    Loader { shown: Shown, factory: bool },
 }
 
 impl Runs {
@@ -331,7 +464,7 @@ impl Runs {
         match self {
             Runs::SpareDongle { board, .. } => Which::Named(board.clone()),
             Runs::Unread => Which::Unknown,
-            Runs::Loader { loader, .. } => Which::Family(*loader),
+            Runs::Loader { shown, .. } => shown.which(),
         }
     }
 
@@ -339,7 +472,7 @@ impl Runs {
         match self {
             Runs::SpareDongle { identity, .. } => identity.map(|i| i.image_start),
             Runs::Unread => None,
-            Runs::Loader { loader, .. } => Some(app_start(*loader)),
+            Runs::Loader { shown, .. } => Some(app_start(shown.loader())),
         }
     }
 
@@ -356,10 +489,17 @@ impl Runs {
 }
 
 fn loader_runs(kind: &Kind) -> Option<Runs> {
-    Some(Runs::Loader {
-        loader: kind.loader()?,
-        factory: matches!(kind, Kind::Factory(_)),
-    })
+    match kind {
+        Kind::Dongle => None,
+        Kind::Bootloader(shown, _) => Some(Runs::Loader {
+            shown: shown.clone(),
+            factory: false,
+        }),
+        Kind::Factory(_) => Some(Runs::Loader {
+            shown: Shown::Stock,
+            factory: true,
+        }),
+    }
 }
 
 pub fn runs_before_flash(board: &Board) -> Result<Runs> {
@@ -438,23 +578,109 @@ mod tests {
         }
     }
 
+    fn strings(manufacturer: Option<&str>, product: Option<&str>) -> UsbStrings {
+        UsbStrings {
+            manufacturer: manufacturer.map(str::to_string),
+            product: product.map(str::to_string),
+        }
+    }
+
+    fn in_adafruit(usb: Option<UsbStrings>) -> Option<Kind> {
+        port_kind(0x239a, 0x00b3, "/dev/ttyACM0".into(), usb.as_ref())
+    }
+
+    fn bootloader(shown: Shown) -> Option<Kind> {
+        Some(Kind::Bootloader(shown, "/dev/ttyACM0".into()))
+    }
+
     #[test]
-    fn only_the_bootloaders_and_the_factory_program_are_taken_from_serial_ports() {
+    fn the_fork_names_its_board_in_its_product_string() {
+        for (product, board) in [
+            ("Pro Micro nRF52840", &PRO_MICRO),
+            ("SuperMini nRF52840", &SUPERMINI),
+            ("HOLYIOT nRF52840 USB", &HOLYIOT),
+        ] {
+            assert_eq!(
+                in_adafruit(Some(strings(Some("SpareDongle"), Some(product)))),
+                bootloader(Shown::Fork(board.clone()))
+            );
+        }
+    }
+
+    #[test]
+    fn the_fork_is_named_where_the_manufacturer_is_not_read() {
+        assert_eq!(
+            in_adafruit(Some(strings(None, Some("HOLYIOT nRF52840 USB")))),
+            bootloader(Shown::Fork(HOLYIOT.clone()))
+        );
+    }
+
+    #[test]
+    fn an_adafruit_bootloader_naming_another_product_is_stock() {
+        assert_eq!(
+            in_adafruit(Some(strings(Some("Nice Keyboards"), Some("nice!nano")))),
+            bootloader(Shown::Stock)
+        );
+        assert_eq!(
+            in_adafruit(Some(strings(None, Some("nice!nano")))),
+            bootloader(Shown::Stock)
+        );
+    }
+
+    #[test]
+    fn a_spare_dongle_bootloader_for_a_board_the_tool_does_not_know_is_unnamed() {
+        assert_eq!(
+            in_adafruit(Some(strings(Some("SpareDongle"), Some("Other nRF52840")))),
+            bootloader(Shown::Unnamed(Unnamed::NewerFork))
+        );
+    }
+
+    #[test]
+    fn an_adafruit_bootloader_without_a_product_string_is_unread() {
+        assert_eq!(
+            in_adafruit(None),
+            bootloader(Shown::Unnamed(Unnamed::Unread))
+        );
+        assert_eq!(
+            in_adafruit(Some(strings(Some("SpareDongle"), None))),
+            bootloader(Shown::Unnamed(Unnamed::Unread))
+        );
+    }
+
+    #[test]
+    fn the_nordic_bootloader_and_the_factory_program_need_no_strings() {
         let port = || "/dev/ttyACM0".to_string();
         assert_eq!(
-            port_kind(0x239a, 0x00b3, port()),
-            Some(Kind::Bootloader(Loader::Adafruit, port()))
+            port_kind(0x1915, 0x521f, port(), None),
+            Some(Kind::Bootloader(Shown::Nordic, port()))
         );
         assert_eq!(
-            port_kind(0x1915, 0x521f, port()),
-            Some(Kind::Bootloader(Loader::Nordic, port()))
-        );
-        assert_eq!(
-            port_kind(0x239a, 0x8029, port()),
+            port_kind(0x239a, 0x8029, port(), None),
             Some(Kind::Factory(port()))
         );
-        assert_eq!(port_kind(0x239a, 0x0029, port()), None);
-        assert_eq!(port_kind(0x2fe3, 0x4e44, port()), None);
+        assert_eq!(port_kind(0x239a, 0x0029, port(), None), None);
+        assert_eq!(port_kind(0x2fe3, 0x4e44, port(), None), None);
+    }
+
+    #[test]
+    fn a_ports_strings_come_from_the_usb_device_with_its_ids_and_serial() {
+        let device = |vid, pid, serial: &str, product: &str| UsbDevice {
+            vid,
+            pid,
+            serial: Some(serial.into()),
+            strings: strings(None, Some(product)),
+        };
+        let usb = [
+            device(0x1915, 0x521f, "BB", "Open DFU Bootloader"),
+            device(0x239a, 0x00b3, "AA", "HOLYIOT nRF52840 USB"),
+            device(0x239a, 0x00b3, "BB", "Pro Micro nRF52840"),
+        ];
+        let product =
+            |serial| strings_for(&usb, 0x239a, 0x00b3, serial).and_then(|s| s.product.clone());
+        assert_eq!(product(Some("BB")).as_deref(), Some("Pro Micro nRF52840"));
+        assert_eq!(product(Some("AA")).as_deref(), Some("HOLYIOT nRF52840 USB"));
+        assert_eq!(product(Some("CC")), None);
+        assert_eq!(product(None), None);
     }
 
     fn printed((which, running): (Which, String)) -> (String, String) {
@@ -510,7 +736,7 @@ mod tests {
             .split_whitespace()
             .map(|b| b.split('/').next().unwrap())
             .collect();
-        let mut named: Vec<_> = KNOWN.iter().map(|(b, _)| b.as_str()).collect();
+        let mut named: Vec<_> = KNOWN.iter().map(|k| k.board.as_str()).collect();
         released.sort();
         named.sort();
         assert_eq!(released, named);
@@ -523,7 +749,7 @@ mod tests {
                     .lines()
                     .find_map(|l| l.strip_prefix("  name: "))
                     .unwrap();
-                assert!(KNOWN.iter().any(|(b, _)| b.as_str() == name), "{name}");
+                assert!(KNOWN.iter().any(|k| k.board.as_str() == name), "{name}");
                 built += 1;
             }
         }
@@ -627,16 +853,24 @@ mod tests {
         };
         let port = || "/dev/ttyACM0".to_string();
         assert_eq!(
-            named(Kind::Bootloader(Loader::Nordic, port())),
+            named(Kind::Bootloader(Shown::Nordic, port())),
             pair("holyiot_nrf52840_usb", "bootloader")
         );
         assert_eq!(
-            named(Kind::Bootloader(Loader::Adafruit, port())),
+            named(Kind::Bootloader(Shown::Stock, port())),
             pair("promicro_nrf52840,supermini_nrf52840", "bootloader")
         );
         assert_eq!(
             named(Kind::Factory(port())),
             pair("promicro_nrf52840,supermini_nrf52840", "factory")
+        );
+        assert_eq!(
+            named(Kind::Bootloader(Shown::Fork(HOLYIOT.clone()), port())),
+            pair("holyiot_nrf52840_usb", "bootloader")
+        );
+        assert_eq!(
+            named(Kind::Bootloader(Shown::Unnamed(Unnamed::Unread), port())),
+            pair("", "bootloader")
         );
     }
 
@@ -658,21 +892,10 @@ mod tests {
     }
 
     #[test]
-    fn a_board_in_a_bootloader_or_its_factory_program_names_its_bootloader() {
-        let port = || "/dev/ttyACM0".to_string();
-        assert_eq!(Kind::Dongle.loader(), None);
-        assert_eq!(
-            Kind::Bootloader(Loader::Nordic, port()).loader(),
-            Some(Loader::Nordic)
-        );
-        assert_eq!(Kind::Factory(port()).loader(), Some(Loader::Adafruit));
-    }
-
-    #[test]
     fn kind_reports_its_state() {
         assert_eq!(Kind::Dongle.state(), State::Dongle);
         assert_eq!(
-            Kind::Bootloader(Loader::Adafruit, "/dev/ttyACM0".into()).state(),
+            Kind::Bootloader(Shown::Stock, "/dev/ttyACM0".into()).state(),
             State::Bootloader
         );
         assert_eq!(Kind::Factory("/dev/ttyACM0".into()).state(), State::Factory);
@@ -681,7 +904,7 @@ mod tests {
     #[test]
     fn one_board_is_picked() {
         let f = found(
-            Kind::Bootloader(Loader::Adafruit, "/dev/ttyACM0".into()),
+            Kind::Bootloader(Shown::Stock, "/dev/ttyACM0".into()),
             Some("AB"),
         );
         let b = pick(vec![f.clone()], None).unwrap();
@@ -717,8 +940,8 @@ mod tests {
         let port = |n| format!("/dev/ttyACM{n}");
         let list = vec![
             found(Kind::Dongle, Some("AA")),
-            found(Kind::Bootloader(Loader::Adafruit, port(1)), None),
-            found(Kind::Bootloader(Loader::Nordic, port(2)), Some("BB")),
+            found(Kind::Bootloader(Shown::Stock, port(1)), None),
+            found(Kind::Bootloader(Shown::Nordic, port(2)), Some("BB")),
         ];
         assert_eq!(
             pickable(list),
@@ -729,7 +952,7 @@ mod tests {
                 },
                 Board {
                     serial: "BB".into(),
-                    kind: Kind::Bootloader(Loader::Nordic, port(2))
+                    kind: Kind::Bootloader(Shown::Nordic, port(2))
                 },
             ]
         );
@@ -740,10 +963,7 @@ mod tests {
         let list = vec![
             found(Kind::Dongle, Some("AA")),
             found(Kind::Factory("/dev/ttyACM1".into()), Some("BB")),
-            found(
-                Kind::Bootloader(Loader::Adafruit, "/dev/ttyACM2".into()),
-                None,
-            ),
+            found(Kind::Bootloader(Shown::Stock, "/dev/ttyACM2".into()), None),
         ];
         let err = pick(list.clone(), None).unwrap_err();
         assert!(
