@@ -4,7 +4,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 #include "blink.h"
-#include "boot.h"
 #include "build_commit.h"
 #include "clock.h"
 #include "core.h"
@@ -14,6 +13,9 @@
 #include "survey.h"
 #include "store.h"
 #include "usb.h"
+
+/* A watchdog already running keeps its timeout when the driver starts it. */
+#define WATCHDOG_TIMEOUT_MS 3000
 
 #define USB_RETRY_MS 2
 #define SCAN_PERIOD_MS 250

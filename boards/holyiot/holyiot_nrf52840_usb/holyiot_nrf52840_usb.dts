@@ -1,5 +1,6 @@
 /dts-v1/;
 #include <nordic/nrf52840_qiaa.dtsi>
+#include <nordic/nrf52840_partition_uf2_sdv6.dtsi>
 
 / {
 	model = "HOLYIOT nRF52840 USB";
@@ -56,26 +57,3 @@ zephyr_udc0: &usbd {
 };
 
 #include <../boards/common/usb/cdc_acm_serial.dtsi>
-
-&flash0 {
-	partitions {
-		compatible = "fixed-partitions";
-		#address-cells = <1>;
-		#size-cells = <1>;
-
-		/* The MBR sits below. */
-		code_partition: partition@1000 {
-			label = "code";
-			reg = <0x00001000 0x000d7000>;
-		};
-
-		/* The bootloader keeps 0xdd000-0xe0000 through an upload, and the pages below it
-		 * survive because it writes an application in place. */
-		storage_partition: partition@d8000 {
-			label = "storage";
-			reg = <0x000d8000 0x00008000>;
-		};
-
-		/* The bootloader at 0xe0000, then its settings and the MBR's in the last two pages. */
-	};
-};

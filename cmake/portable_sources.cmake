@@ -2,7 +2,6 @@ get_filename_component(_portable_src "${CMAKE_CURRENT_LIST_DIR}/../src" ABSOLUTE
 
 set(SPARE_DONGLE_PORTABLE_SOURCES
   ${_portable_src}/blink.c
-  ${_portable_src}/bootcount.c
   ${_portable_src}/bootinfo.c
   ${_portable_src}/btlist.c
   ${_portable_src}/btpair.c
