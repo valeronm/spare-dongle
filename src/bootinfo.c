@@ -17,12 +17,12 @@ void bootinfo_read(struct bootinfo *out, uint32_t version_register,
 		   const uint8_t sd_info[BOOTINFO_SD_INFO_LEN])
 {
 	memset(out, 0, sizeof(*out));
-	/* The bootloader packs major, minor and patch into the low three bytes. */
-	if ((version_register >> 24) == 0) {
-		out->bootloader[0] = version_register >> 16;
-		out->bootloader[1] = version_register >> 8;
-		out->bootloader[2] = version_register;
-	}
+	/* The bootloader packs major, minor and patch into the low three bytes, and SpareDongle's
+	 * fork its revision into the top one. */
+	out->bootloader[0] = version_register >> 16;
+	out->bootloader[1] = version_register >> 8;
+	out->bootloader[2] = version_register;
+	out->bootloader_revision = version_register >> 24;
 	if (le32(&sd_info[SD_MAGIC]) != SD_MAGIC_NUMBER) {
 		return;
 	}

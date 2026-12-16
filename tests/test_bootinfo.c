@@ -22,6 +22,17 @@ static void test_the_register_gives_the_bootloader_version(void)
 	CHECK_MEM(b.bootloader, v0_6_0, 3);
 	bootinfo_read(&b, 0x000b00, erased);
 	CHECK_MEM(b.bootloader, v0_11_0, 3);
+	CHECK_EQ(b.bootloader_revision, 0);
+}
+
+static void test_the_top_byte_gives_the_forks_revision(void)
+{
+	struct bootinfo b;
+	const uint8_t v0_11_0[3] = {0, 11, 0};
+
+	bootinfo_read(&b, 0x01000b00, erased);
+	CHECK_MEM(b.bootloader, v0_11_0, 3);
+	CHECK_EQ(b.bootloader_revision, 1);
 }
 
 static void test_a_register_no_bootloader_wrote_reads_as_unknown(void)
@@ -31,8 +42,7 @@ static void test_a_register_no_bootloader_wrote_reads_as_unknown(void)
 
 	bootinfo_read(&b, 0, erased);
 	CHECK_MEM(b.bootloader, unknown, 3);
-	bootinfo_read(&b, 0x01000600, erased);
-	CHECK_MEM(b.bootloader, unknown, 3);
+	CHECK_EQ(b.bootloader_revision, 0);
 }
 
 static void test_the_info_block_gives_the_softdevice(void)
@@ -82,6 +92,7 @@ static void test_a_short_info_block_gives_only_the_fwid(void)
 int main(void)
 {
 	RUN(test_the_register_gives_the_bootloader_version);
+	RUN(test_the_top_byte_gives_the_forks_revision);
 	RUN(test_a_register_no_bootloader_wrote_reads_as_unknown);
 	RUN(test_the_info_block_gives_the_softdevice);
 	RUN(test_flash_without_the_magic_has_no_softdevice);

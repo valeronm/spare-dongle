@@ -8,6 +8,8 @@
   RGB LED in green.
 - `spare-dongle boards`, `board` and `flash` name a board waiting in SpareDongle's bootloader fork,
   and `flash` refuses a board in an Adafruit bootloader whose name it cannot read.
+- `spare-dongle status` and the live view name a bootloader built from SpareDongle's fork, with its
+  revision, as `SpareDongle 0.11.0 r1`.
 
 ### Changed
 

@@ -947,6 +947,10 @@ pub fn board_facts(r: &Running) -> [(&'static str, String); 3] {
     let bootloader = match i.bootloader {
         Bootloader::Adafruit(Some(v)) => format!("Adafruit {}", version(v)),
         Bootloader::Adafruit(None) => "Adafruit".into(),
+        Bootloader::SpareDongle {
+            version: v,
+            revision,
+        } => format!("SpareDongle {} r{revision}", version(v)),
         Bootloader::Nordic => "Nordic USB DFU".into(),
     };
     let softdevice = match i.softdevice {
@@ -1319,6 +1323,8 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU8;
+
     use super::*;
 
     #[test]
@@ -2691,6 +2697,11 @@ mod tests {
             board_and_firmware(&r)[0],
             "holyiot_nrf52840_usb, bootloader Nordic USB DFU, no SoftDevice"
         );
+        r.identity.bootloader = Bootloader::SpareDongle {
+            version: [0, 11, 0],
+            revision: NonZeroU8::MIN,
+        };
+        assert!(board_and_firmware(&r)[0].contains(", bootloader SpareDongle 0.11.0 r1, "));
     }
 
     #[test]

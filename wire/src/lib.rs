@@ -38,7 +38,8 @@ pub use image::{
 /// What a tool needs to reach a board of any release never changes, and the fixtures in
 /// `tool/fixtures/frozen` hold it: the request, data part and error part headers, the numbers of
 /// `Status`, `Bootloader` and `Board`, the code of `UnknownCommand`, this version as a status's
-/// first byte, `Board`'s format 1 and 2 replies, and the first format of an image's `ImageIdent`.
+/// first byte, `Board`'s format 1, 2 and 3 replies, and the first format of an image's
+/// `ImageIdent`.
 pub const VERSION: u8 = 10;
 pub const REPORT_LEN: usize = 64;
 pub const HEADER_LEN: usize = 4;

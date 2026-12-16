@@ -237,13 +237,14 @@ static void test_board_matches_fixture(void)
 		.image_start = 0x26000,
 		.boot = {.bootloader = {0, 6, 0},
 			 .loader = BOOTLOADER_ADAFRUIT,
+			 .bootloader_revision = 1,
 			 .softdevice_fwid = 0x00b6,
 			 .softdevice_id = 140,
 			 .softdevice_version = 6001001},
 	};
 	uint8_t got[DIAG_PAYLOAD_MAX];
 	uint8_t want[DIAG_PAYLOAD_MAX];
-	size_t want_len = load_fixture("frozen/board-2.hex", want, sizeof(want));
+	size_t want_len = load_fixture("frozen/board-3.hex", want, sizeof(want));
 
 	CHECK_EQ(diag_encode_board(got, sizeof(got), name, sizeof(name) - 1, &identity), want_len);
 	CHECK_MEM(got, want, want_len);

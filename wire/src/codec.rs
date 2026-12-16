@@ -11,6 +11,9 @@ pub struct Bootinfo {
     pub bootloader: [u8; 3],
     /// A `Loader`.
     pub loader: u8,
+    /// SpareDongle's revision of the Adafruit bootloader, 0 for Adafruit's own build or a board
+    /// reply in format 2.
+    pub bootloader_revision: u8,
     /// 0 when no SoftDevice is in flash.
     pub softdevice_fwid: u16,
     /// 0 when the SoftDevice's information structure is too short to hold it.
@@ -606,7 +609,7 @@ pub fn decode_devices(payload: &[u8]) -> Result<Items<'_, Device>, Short> {
     })
 }
 
-const BOARD_FORMAT: u8 = 2;
+const BOARD_FORMAT: u8 = 3;
 const COMMIT_KNOWN: u8 = 1;
 const COMMIT_DIRTY: u8 = 2;
 /// The longest name the length byte holds.
@@ -656,6 +659,7 @@ pub fn encode_board(out: &mut [u8], name: &[u8], identity: &Identity) -> usize {
     w.u16(identity.boot.softdevice_fwid);
     w.u32(identity.boot.softdevice_id);
     w.u32(identity.boot.softdevice_version);
+    w.u8(identity.boot.bootloader_revision);
     w.finish()
 }
 
@@ -669,6 +673,7 @@ pub fn decode_board(payload: &[u8]) -> Result<Board<'_>, Short> {
         let flags = r.u8()?;
         let (commit, build_id, image_start) = (r.bytes()?, r.bytes()?, r.u32()?);
         let (loader, bootloader) = (r.u8()?, r.bytes()?);
+        let (softdevice_fwid, softdevice_id, softdevice_version) = (r.u16()?, r.u32()?, r.u32()?);
         Some(Identity {
             firmware_version,
             commit_known: flags & COMMIT_KNOWN != 0,
@@ -679,9 +684,10 @@ pub fn decode_board(payload: &[u8]) -> Result<Board<'_>, Short> {
             boot: Bootinfo {
                 bootloader,
                 loader,
-                softdevice_fwid: r.u16()?,
-                softdevice_id: r.u32()?,
-                softdevice_version: r.u32()?,
+                bootloader_revision: if format >= 3 { r.u8()? } else { 0 },
+                softdevice_fwid,
+                softdevice_id,
+                softdevice_version,
             },
         })
     } else {

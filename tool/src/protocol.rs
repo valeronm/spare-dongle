@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt;
+use std::num::NonZeroU8;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -280,9 +281,13 @@ fn read_identity(w: diagwire::Identity) -> Result<Identity> {
 fn bootloader(boot: &diagwire::Bootinfo) -> Result<Bootloader> {
     Ok(
         match Loader::from_code(boot.loader).ok_or_else(|| unknown("bootloader"))? {
-            Loader::Adafruit => {
-                Bootloader::Adafruit(Some(boot.bootloader).filter(|v| *v != [0; 3]))
-            }
+            Loader::Adafruit => match NonZeroU8::new(boot.bootloader_revision) {
+                Some(revision) => Bootloader::SpareDongle {
+                    version: boot.bootloader,
+                    revision,
+                },
+                None => Bootloader::Adafruit(Some(boot.bootloader).filter(|v| *v != [0; 3])),
+            },
             Loader::Nordic => Bootloader::Nordic,
         },
     )
@@ -485,6 +490,11 @@ impl Link {
 pub enum Bootloader {
     /// `None` when it left no version for the firmware.
     Adafruit(Option<[u8; 3]>),
+    /// SpareDongle's fork of the Adafruit bootloader.
+    SpareDongle {
+        version: [u8; 3],
+        revision: NonZeroU8,
+    },
     /// It leaves no version behind.
     Nordic,
 }
@@ -1700,6 +1710,26 @@ pub(crate) mod tests {
         let mut out = [0; diagwire::PAYLOAD_MAX];
         let n = diagwire::encode_board(&mut out, board.name, &identity);
         out[..n].to_vec()
+    }
+
+    #[test]
+    fn a_board_reply_in_format_3_names_the_forks_revision() {
+        let identity = read_board(&fixture("frozen/board-3.hex"))
+            .unwrap()
+            .identity
+            .unwrap();
+        assert_eq!(
+            identity.bootloader,
+            Bootloader::SpareDongle {
+                version: [0, 6, 0],
+                revision: NonZeroU8::MIN,
+            }
+        );
+        let stock = board_edited(|i| i.boot.bootloader_revision = 0);
+        assert_eq!(
+            read_board(&stock).unwrap().identity.unwrap().bootloader,
+            Bootloader::Adafruit(Some([0, 6, 0]))
+        );
     }
 
     #[test]

@@ -153,6 +153,7 @@ fn identity() -> Identity {
         boot: Bootinfo {
             bootloader: [0, 6, 0],
             loader: Loader::Adafruit as u8,
+            bootloader_revision: 1,
             softdevice_fwid: 0xb6,
             softdevice_id: 0x8c,
             softdevice_version: 6_001_001,
@@ -177,14 +178,29 @@ fn a_board_reply_in_format_1_gives_the_name_alone() {
 }
 
 #[test]
-fn a_board_reply_in_format_2_or_later_gives_the_name_and_identity() {
+fn a_board_reply_in_format_2_gives_the_name_and_identity_with_no_revision() {
     let board = fixture("frozen/board-2.hex");
+    let mut stock = identity();
+    stock.boot.bootloader_revision = 0;
+    assert_eq!(
+        decode_board(&board),
+        Ok(Board {
+            name: PROMICRO,
+            identity: Some(stock)
+        })
+    );
+    assert_eq!(decode_board(&board[..board.len() - 1]), Err(Short));
+}
+
+#[test]
+fn a_board_reply_in_format_3_or_later_gives_the_bootloader_revision() {
+    let board = fixture("frozen/board-3.hex");
     let mut encoded = [0; PAYLOAD_MAX];
     let n = encode_board(&mut encoded, PROMICRO, &identity());
     assert_eq!(encoded[..n], board);
 
     let mut later = board.clone();
-    later[0] = 3;
+    later[0] = 4;
     later.extend([0xaa, 0xbb]);
     later.resize(2 * CHUNK, 0);
     assert_eq!(
