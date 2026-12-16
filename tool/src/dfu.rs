@@ -9,7 +9,11 @@ const START: u32 = 3;
 const INIT: u32 = 1;
 const DATA: u32 = 4;
 const STOP: u32 = 5;
+const MODE_BOOTLOADER: u32 = 2;
 const MODE_APPLICATION: u32 = 4;
+/// The Adafruit bootloader updates itself only when the init packet carries this as the device
+/// revision.
+const BOOTLOADER_UNLOCK: u16 = 52840;
 const DATA_SIZE: usize = 512;
 const HCI_PACKET_TYPE: u8 = 14;
 const DATA_INTEGRITY_CHECK: u8 = 1 << 6;
@@ -19,6 +23,12 @@ const PACKETS_PER_PAGE: usize = PAGE_SIZE / DATA_SIZE;
 const PAGE_ERASE: Duration = Duration::from_micros(89_700);
 const PAGE_WRITE: Duration = Duration::from_micros(102_400);
 const ACK_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Application,
+    Bootloader,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Seq(u8);
@@ -58,10 +68,14 @@ fn frame(seq: Seq, payload: &[u8]) -> Vec<u8> {
     [vec![slip::END], slip::encode(&packet)].concat()
 }
 
-fn init_header(image: &[u8]) -> Vec<u8> {
+fn init_header(target: Target, image: &[u8]) -> Vec<u8> {
+    let revision = match target {
+        Target::Application => 0xffff,
+        Target::Bootloader => BOOTLOADER_UNLOCK,
+    };
     [
         0x0052u16.to_le_bytes().as_slice(),
-        0xffffu16.to_le_bytes().as_slice(),
+        revision.to_le_bytes().as_slice(),
         0xffff_ffffu32.to_le_bytes().as_slice(),
         1u16.to_le_bytes().as_slice(),
         0xfffeu16.to_le_bytes().as_slice(),
@@ -70,12 +84,16 @@ fn init_header(image: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// The payloads of one application upload, in order: start, init header, data, stop.
-fn payloads(image: &[u8]) -> Vec<Vec<u8>> {
+/// The payloads of one upload, in order: start, init header, data, stop.
+fn payloads(target: Target, image: &[u8]) -> Vec<Vec<u8>> {
     let words = |ws: &[u32]| ws.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+    let len = image.len() as u32;
     let mut out = vec![
-        words(&[START, MODE_APPLICATION, 0, 0, image.len() as u32]),
-        [words(&[INIT]), init_header(image), vec![0, 0]].concat(),
+        match target {
+            Target::Application => words(&[START, MODE_APPLICATION, 0, 0, len]),
+            Target::Bootloader => words(&[START, MODE_BOOTLOADER, 0, len, 0]),
+        },
+        [words(&[INIT]), init_header(target, image), vec![0, 0]].concat(),
     ];
     out.extend(
         image
@@ -108,15 +126,16 @@ fn read_ack<P: Read>(port: &mut P) -> Result<u8> {
     Ok((first >> 3) & 7)
 }
 
-/// Sends `image` as an application upload and returns once the bootloader has had time to
+/// Sends `image` as an upload of `target` and returns once the bootloader has had time to
 /// activate it; `wait` sleeps for the flash erase and write times nrfutil allows.
 pub fn upload<P: Read + Write>(
     port: &mut P,
+    target: Target,
     image: &[u8],
     wait: &mut dyn FnMut(Duration),
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<()> {
-    let payloads = payloads(image);
+    let payloads = payloads(target, image);
     let data = 2..payloads.len() - 1;
     let mut seq = Seq::FIRST;
     let mut erased = false;
@@ -174,24 +193,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn bootloader_frames_match_nrfutil() {
+        assert_eq!(
+            frames(Target::Bootloader),
+            fixture_lines("bootloader-dfu-frames.hex")
+        );
+    }
+
+    #[test]
     fn the_sequence_wraps_from_7_to_0() {
         assert_eq!(Seq(7).next(), Seq(0));
         assert_eq!(frame(Seq(7), &[])[1], 0xC7);
     }
 
-    #[test]
-    fn frames_match_nrfutil() {
-        let expected = fixture_lines("dfu-frames.hex");
+    fn frames(target: Target) -> Vec<Vec<u8>> {
         let mut seq = Seq::FIRST;
-        let frames: Vec<_> = payloads(&test_image())
+        payloads(target, &test_image())
             .iter()
             .map(|p| {
                 let framed = frame(seq, p);
                 seq = seq.next();
                 framed
             })
-            .collect();
-        assert_eq!(frames, expected);
+            .collect()
+    }
+
+    #[test]
+    fn frames_match_nrfutil() {
+        assert_eq!(frames(Target::Application), fixture_lines("dfu-frames.hex"));
     }
 
     use std::collections::VecDeque;
@@ -253,6 +282,16 @@ pub(crate) mod tests {
         }
     }
 
+    fn upload_app(port: &mut FakeBootloader) -> Result<()> {
+        upload(
+            port,
+            Target::Application,
+            &test_image(),
+            &mut |_| {},
+            &mut |_, _| {},
+        )
+    }
+
     #[test]
     fn upload_sends_nrfutils_frames_and_waits_for_the_flash() {
         let mut port = FakeBootloader::new(|seq| Some((seq + 1) % 8));
@@ -260,6 +299,7 @@ pub(crate) mod tests {
         let mut progress = Vec::new();
         upload(
             &mut port,
+            Target::Application,
             &test_image(),
             &mut |d| waits.push(d),
             &mut |n, t| progress.push((n, t)),
@@ -281,14 +321,14 @@ pub(crate) mod tests {
     #[test]
     fn a_wrong_acknowledgment_stops_the_upload() {
         let mut port = FakeBootloader::new(Some);
-        let err = upload(&mut port, &test_image(), &mut |_| {}, &mut |_, _| {}).unwrap_err();
+        let err = upload_app(&mut port).unwrap_err();
         assert!(err.to_string().contains("acknowledged"), "{err}");
     }
 
     #[test]
     fn a_silent_bootloader_stops_the_upload() {
         let mut port = FakeBootloader::new(|_| None);
-        let err = upload(&mut port, &test_image(), &mut |_| {}, &mut |_, _| {}).unwrap_err();
+        let err = upload_app(&mut port).unwrap_err();
         assert!(err.to_string().contains("did not answer"), "{err}");
     }
 
@@ -296,7 +336,7 @@ pub(crate) mod tests {
     fn a_silent_bootloader_that_would_block_stops_the_upload() {
         let mut port = FakeBootloader::new(|_| None);
         port.idle = io::ErrorKind::WouldBlock;
-        let err = upload(&mut port, &test_image(), &mut |_| {}, &mut |_, _| {}).unwrap_err();
+        let err = upload_app(&mut port).unwrap_err();
         assert!(err.to_string().contains("did not answer"), "{err}");
     }
 
@@ -304,14 +344,14 @@ pub(crate) mod tests {
     fn a_doubled_frame_delimiter_is_skipped() {
         let mut port = FakeBootloader::new(|seq| Some((seq + 1) % 8));
         port.leading_delimiter = true;
-        upload(&mut port, &test_image(), &mut |_| {}, &mut |_, _| {}).unwrap();
+        upload_app(&mut port).unwrap();
     }
 
     #[test]
     fn a_port_that_vanishes_during_the_erase_is_told_apart() {
         let mut port = FakeBootloader::new(|seq| Some((seq + 1) % 8));
         port.frames_left = Some(1);
-        let err = upload(&mut port, &test_image(), &mut |_| {}, &mut |_, _| {}).unwrap_err();
+        let err = upload_app(&mut port).unwrap_err();
         assert!(err.is::<LostWhileErasing>(), "{err:#}");
     }
 
@@ -319,7 +359,7 @@ pub(crate) mod tests {
     fn a_port_that_vanishes_later_is_an_ordinary_failure() {
         let mut port = FakeBootloader::new(|seq| Some((seq + 1) % 8));
         port.frames_left = Some(2);
-        let err = upload(&mut port, &test_image(), &mut |_| {}, &mut |_, _| {}).unwrap_err();
+        let err = upload_app(&mut port).unwrap_err();
         assert!(!err.is::<LostWhileErasing>(), "{err:#}");
     }
 }

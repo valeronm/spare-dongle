@@ -122,6 +122,13 @@ board still running its factory program, restarting it into the bootloader as ne
 restarts anything, it refuses firmware built for a board with another bootloader and asks with the
 version the board runs and the one it would get. A Pro Micro `spare-dongle flash` does not find
 enters its bootloader when RST is shorted to GND twice quickly.
+
+A release also carries SpareDongle's build of the bootloader for each board, which names the board
+and lets a board whose firmware keeps failing wait for a new one. `spare-dongle flash <firmware>
+--bootloader update-<board>_bootloader-<tag>_nosd.uf2` installs it before the firmware, over the
+same USB link as a flash; the firmware is written again after it, and the stored devices and
+settings stay.
+
 Changes between releases are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Firmware updates

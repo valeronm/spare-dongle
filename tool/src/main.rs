@@ -1,4 +1,5 @@
 mod board;
+mod bootloader;
 mod cli;
 mod device;
 mod dfu;
@@ -117,6 +118,10 @@ enum Cmd {
     Flash {
         /// The firmware file, for example build/app/zephyr/zephyr.uf2
         file: std::path::PathBuf,
+        /// A bootloader update from the release, update-<board>_bootloader-<tag>_nosd.uf2,
+        /// installed before the firmware
+        #[arg(long)]
+        bootloader: Option<std::path::PathBuf>,
         #[command(flatten)]
         confirm: Confirm,
     },
@@ -134,7 +139,11 @@ fn main() -> Result<()> {
     };
     let serial = args.serial.as_deref();
     match command {
-        Cmd::Flash { file, confirm } => cli::flash(&file, serial, confirm.yes),
+        Cmd::Flash {
+            file,
+            bootloader,
+            confirm,
+        } => cli::flash(&file, bootloader.as_deref(), serial, confirm.yes),
         Cmd::Board => cli::board(serial),
         Cmd::Boards => cli::boards(),
         Cmd::Status => {

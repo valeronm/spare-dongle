@@ -10,7 +10,6 @@ const MAGIC_START0: u32 = 0x0A32_4655;
 const MAGIC_START1: u32 = 0x9E5D_5157;
 const MAGIC_END: u32 = 0x0AB1_6F30;
 const FLAG_FAMILY_ID: u32 = 0x2000;
-const NRF52840_FAMILY: u32 = 0xADA5_2840;
 /// The image a `.uf2` file holds, checked to be one gap-free nRF52840 range starting where
 /// `loader` puts an application. The last block's padding stays in the image, since UF2 does not
 /// mark it.
@@ -56,7 +55,15 @@ fn named_release(file_name: &str) -> Option<Release> {
     })
 }
 
-pub fn image(file: &[u8]) -> Result<Image> {
+pub const NRF52840_FAMILY: u32 = 0xADA5_2840;
+
+pub struct Block<'a> {
+    pub addr: u32,
+    pub family: Option<u32>,
+    pub data: &'a [u8],
+}
+
+pub fn blocks(file: &[u8]) -> Result<Vec<Block<'_>>> {
     ensure!(
         !file.is_empty() && file.len().is_multiple_of(BLOCK),
         "not a UF2 file: its size is not a whole number of 512-byte blocks"
@@ -73,14 +80,29 @@ pub fn image(file: &[u8]) -> Result<Image> {
             size <= PAYLOAD_MAX,
             "not a UF2 file: block {i} claims {size} bytes"
         );
-        ensure!(
-            word(8) & FLAG_FAMILY_ID != 0 && word(28) == NRF52840_FAMILY,
-            "the firmware is not for the nRF52840 (block {i} has family {:#x})",
-            word(28)
-        );
-        blocks.push((addr, &block[32..32 + size]));
+        blocks.push(Block {
+            addr,
+            family: (word(8) & FLAG_FAMILY_ID != 0).then(|| word(28)),
+            data: &block[32..32 + size],
+        });
     }
-    let start = blocks[0].0;
+    Ok(blocks)
+}
+
+pub fn family_name(family: Option<u32>) -> String {
+    family.map_or_else(|| "none".into(), |f| format!("{f:#x}"))
+}
+
+pub fn image(file: &[u8]) -> Result<Image> {
+    let blocks = blocks(file)?;
+    for (i, b) in blocks.iter().enumerate() {
+        ensure!(
+            b.family == Some(NRF52840_FAMILY),
+            "the firmware is not for the nRF52840 (block {i} has family {})",
+            family_name(b.family)
+        );
+    }
+    let start = blocks[0].addr;
     let loader = board::loader_at(start).with_context(|| {
         let starts: Vec<_> = Loader::ALL
             .iter()
@@ -92,13 +114,13 @@ pub fn image(file: &[u8]) -> Result<Image> {
         )
     })?;
     let mut image = Vec::new();
-    for (i, (addr, payload)) in blocks.into_iter().enumerate() {
+    for (i, Block { addr, data, .. }) in blocks.into_iter().enumerate() {
         let expected = start + image.len() as u32;
         ensure!(
             addr == expected,
             "the firmware is not one piece: block {i} is at {addr:#x}, expected {expected:#x}"
         );
-        image.extend_from_slice(payload);
+        image.extend_from_slice(data);
     }
     ensure!(!image.is_empty(), "the UF2 file holds no firmware");
     let built = diagwire::find_image_ident(&image)
@@ -124,11 +146,11 @@ pub fn image(file: &[u8]) -> Result<Image> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::protocol::tests::fixture;
 
-    fn block(addr: u32, data: &[u8], family: u32) -> Vec<u8> {
+    pub(crate) fn block(addr: u32, data: &[u8], family: u32) -> Vec<u8> {
         let mut b = vec![0u8; BLOCK];
         let words = [
             MAGIC_START0,

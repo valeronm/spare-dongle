@@ -393,6 +393,7 @@ pub fn move_refused(s: &Status) -> String {
 
 pub struct Flashing<'a> {
     pub file: &'a str,
+    pub bootloader: Option<&'a str>,
     pub release: Option<Release>,
     pub build_id: Option<[u8; diagwire::BUILD_ID_LEN]>,
 }
@@ -516,6 +517,11 @@ pub fn flash_question(serial: &str, runs: &Runs, image: &Flashing) -> Vec<(Strin
             }
             _ => {}
         }
+    }
+    if let Some(tag) = image.bootloader {
+        q.push(plain(format!(
+            " Its bootloader is replaced with {tag} first."
+        )));
     }
     if !matches!(runs, Runs::Loader { .. }) {
         q.push(plain(FLASH_DROPS));
@@ -1434,6 +1440,7 @@ mod tests {
     fn flashing(release: Option<Release>, build_id: Option<[u8; 8]>) -> Flashing<'static> {
         Flashing {
             file: "zephyr.uf2",
+            bootloader: None,
             release,
             build_id,
         }
@@ -1463,6 +1470,19 @@ mod tests {
 
     fn asked(runs: &Runs, image: &Flashing) -> String {
         joined(&flash_question("S", runs, image))
+    }
+
+    #[test]
+    fn the_question_names_a_bootloader_installed_first() {
+        let mut image = flashing(release([0, 13, 0]), Some(OTHER_BUILD));
+        image.bootloader = Some("0.11.0-spare.1");
+        assert!(
+            asked(&spare_dongle(), &image)
+                .contains(" Its bootloader is replaced with 0.11.0-spare.1 first."),
+            "{}",
+            asked(&spare_dongle(), &image)
+        );
+        assert!(asked(&bootloader(), &image).contains("0.11.0-spare.1"));
     }
 
     const OTHER_BUILD: [u8; 8] = [0xe9, 0x99, 0x56, 0x55, 0xd6, 0x64, 0xbe, 0x9c];

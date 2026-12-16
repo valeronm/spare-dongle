@@ -21,7 +21,7 @@ use crate::protocol::{
     NoiseChannel, PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown,
     Status, StoredDevice, Watch, shown_slots,
 };
-use crate::{dfu, format, sdfu, style, uf2};
+use crate::{bootloader, dfu, format, sdfu, style, uf2};
 use ratatui::style::Style;
 
 /// Prints `s`'s link-wide lines and a section per shown slot, asking the dongle for the slots
@@ -810,6 +810,29 @@ fn check_board(runs: &board::Runs, release: Option<&uf2::Release>) -> Result<()>
     Ok(())
 }
 
+fn check_update(
+    update: &bootloader::Update,
+    release: Option<&uf2::Release>,
+    image: Loader,
+) -> Result<()> {
+    ensure!(
+        image == Loader::Adafruit,
+        "--bootloader installs over an Adafruit bootloader, and this firmware is for {}; a HOLYIOT \
+         under it takes the bootloader fork's holyiot-installer.uf2 first",
+        board::loader_name(image)
+    );
+    let Some(release) = release else {
+        bail!("--bootloader needs firmware that names its board; this firmware does not");
+    };
+    ensure!(
+        update.board == release.board,
+        "the bootloader update is for {}; the firmware is for {}",
+        update.board,
+        release.board
+    );
+    Ok(())
+}
+
 fn check_fits(carried: u32, image: Loader) -> Result<()> {
     let loader = board::loader_at(carried);
     let under = loader.map_or(String::new(), |l| {
@@ -830,22 +853,39 @@ fn check_fits(carried: u32, image: Loader) -> Result<()> {
     Ok(())
 }
 
-/// Checks `file` before any board is touched, then restarts the board into its bootloader if
-/// needed, uploads, and waits for the firmware to report back.
-pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
+/// Checks `file` and `update` before any board is touched, then restarts the board into its
+/// bootloader if needed, installs `update` if given, uploads, and waits for the firmware to
+/// report back.
+pub fn flash(file: &Path, update: Option<&Path>, serial: Option<&str>, yes: bool) -> Result<()> {
     let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
     let image =
         uf2::image(&bytes).with_context(|| format!("{} is not usable firmware", file.display()))?;
-    let board = board::pick(board::find()?, serial)?;
+    let update = update
+        .map(|path| {
+            let bytes =
+                std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+            bootloader::update(&bytes).with_context(|| {
+                format!(
+                    "{} is not a bootloader update this tool installs",
+                    path.display()
+                )
+            })
+        })
+        .transpose()?;
     let name = file.file_name().map_or_else(
         || file.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
     let flashing = Flashing {
+        bootloader: update.as_ref().map(|u| u.tag.as_str()),
         release: image.release(&name),
         build_id: image.build_id,
         file: &name,
     };
+    if let Some(update) = &update {
+        check_update(update, flashing.release.as_ref(), image.loader)?;
+    }
+    let board = board::pick(board::find()?, serial)?;
     let runs = board::runs_before_flash(&board)?;
     check_board(&runs, flashing.release.as_ref())?;
     if let Some(start) = runs.image_start() {
@@ -858,6 +898,10 @@ pub fn flash(file: &Path, serial: Option<&str>, yes: bool) -> Result<()> {
     check_fits(board::app_start(loader), image.loader)
         .context("the board stays in its bootloader until firmware built for it is flashed")?;
     let image = image.bytes;
+    let port = match &update {
+        Some(update) => install_bootloader(&board.serial, &port, update)?,
+        None => port,
+    };
     match loader {
         Loader::Adafruit => upload_adafruit(&board.serial, &port, &image).context(
             "the upload broke off; the board stays in its bootloader until it is unplugged and \
@@ -903,24 +947,46 @@ fn show_progress() -> impl FnMut(usize, usize) {
     }
 }
 
+/// Returns the port of the new bootloader, which waits for firmware since the update overwrote
+/// the old.
+fn install_bootloader(serial: &str, port: &str, update: &bootloader::Update) -> Result<String> {
+    println!("installing bootloader {}", update.tag);
+    upload(port, dfu::Target::Bootloader, &update.image).context(
+        "the bootloader update broke off; the board keeps its old bootloader and waits in it, \
+         so run flash again",
+    )?;
+    println!();
+    let port = board::back_in_bootloader(serial).context(
+        "the board did not come back after its bootloader update; if it waits in its old \
+         bootloader the update did not take, so run flash again",
+    )?;
+    println!("bootloader {} installed; flashing the firmware", update.tag);
+    Ok(port)
+}
+
 fn upload_adafruit(serial: &str, port: &str, image: &[u8]) -> Result<()> {
-    match upload(port, image) {
+    match upload(port, dfu::Target::Application, image) {
         // A dongle's watchdog cannot be stopped and keeps counting in the bootloader, which does
         // not feed it while it erases; after that restart no watchdog runs.
         Err(e) if e.is::<dfu::LostWhileErasing>() => {
             println!(
                 "the firmware's watchdog restarted the bootloader while it erased; uploading again"
             );
-            upload(&board::back_in_bootloader(serial)?, image)
+            upload(
+                &board::back_in_bootloader(serial)?,
+                dfu::Target::Application,
+                image,
+            )
         }
         other => other,
     }
 }
 
-fn upload(port: &str, image: &[u8]) -> Result<()> {
+fn upload(port: &str, target: dfu::Target, image: &[u8]) -> Result<()> {
     std::thread::sleep(BOOTLOADER_SETTLE);
     dfu::upload(
         &mut open_bootloader(port)?,
+        target,
         image,
         &mut std::thread::sleep,
         &mut show_progress(),
@@ -939,6 +1005,65 @@ mod tests {
         Command, DeviceKind, HOLYIOT, PRO_MICRO, Pairing, Protocol, SUPERMINI, SlotDevice,
         ZephyrBoard, zephyr_board,
     };
+
+    fn update_for(board: &ZephyrBoard) -> bootloader::Update {
+        bootloader::Update {
+            board: board.clone(),
+            tag: "0.11.0-spare.1".into(),
+            image: vec![],
+        }
+    }
+
+    fn release_for(board: &ZephyrBoard) -> uf2::Release {
+        uf2::Release {
+            version: [0, 15, 0],
+            board: board.clone(),
+        }
+    }
+
+    #[test]
+    fn an_update_for_the_images_board_passes() {
+        assert!(
+            check_update(
+                &update_for(&SUPERMINI),
+                Some(&release_for(&SUPERMINI)),
+                Loader::Adafruit
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn an_update_for_another_board_is_refused() {
+        let err = check_update(
+            &update_for(&PRO_MICRO),
+            Some(&release_for(&SUPERMINI)),
+            Loader::Adafruit,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("promicro_nrf52840") && err.contains("supermini_nrf52840"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn an_update_beside_firmware_for_nordics_bootloader_is_refused() {
+        let err = check_update(
+            &update_for(&HOLYIOT),
+            Some(&release_for(&HOLYIOT)),
+            Loader::Nordic,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("holyiot-installer.uf2"), "{err}");
+    }
+
+    #[test]
+    fn an_update_beside_an_image_that_names_no_board_is_refused() {
+        assert!(check_update(&update_for(&SUPERMINI), None, Loader::Adafruit).is_err());
+    }
 
     #[test]
     fn the_pairing_row_names_the_picked_device() {
@@ -1726,7 +1851,7 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("spare-dongle-not-uf2-{}.bin", std::process::id()));
         std::fs::write(&path, [0u8; 100]).unwrap();
-        let err = flash(&path, Some("no-such-board"), true).unwrap_err();
+        let err = flash(&path, None, Some("no-such-board"), true).unwrap_err();
         std::fs::remove_file(&path).unwrap();
         assert!(format!("{err:#}").contains("UF2"), "{err:#}");
     }
