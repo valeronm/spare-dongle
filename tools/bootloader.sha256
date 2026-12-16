@@ -1,0 +1,5 @@
+tag 0.11.0-spare.1
+ed568471411085064c17648516eb71a7a28429473b2e119e4c37cbcbf5fbc759  update-promicro_nrf52840_bootloader-0.11.0-spare.1_nosd.uf2
+6cfe82b1b3d58e919719e79e3ffe6adc102276676bbd64daab15ae276410f42c  update-supermini_nrf52840_bootloader-0.11.0-spare.1_nosd.uf2
+06da58e458cc8db7f48fd6959b7a6cc6b79584bbed91f20e951962cde043364a  update-holyiot_nrf52840_usb_bootloader-0.11.0-spare.1_nosd.uf2
+5b0d3a07647ea5ff78ccd512cba9305714e81d979a0a0938989804466bbb949b  holyiot-installer.uf2

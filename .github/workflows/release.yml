@@ -48,6 +48,18 @@ jobs:
           name: notes
           path: notes.md
 
+  bootloader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/bootloader-files.sh bootloader
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bootloader
+          path: bootloader/*
+
   firmware:
     needs: check
     runs-on: ubuntu-latest
@@ -156,7 +168,7 @@ jobs:
           path: spare-dongle-*.zip
 
   publish:
-    needs: [ci, check, firmware, tool-linux, tool-macos, tool-windows]
+    needs: [ci, check, bootloader, firmware, tool-linux, tool-macos, tool-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -164,6 +176,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: firmware
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: bootloader
           path: dist
       - uses: actions/download-artifact@v8
         with:
