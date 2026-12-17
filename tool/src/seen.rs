@@ -2,11 +2,11 @@ use std::num::NonZeroU8;
 
 use anyhow::Result;
 
-use crate::board::{self, Found, Kind, Runs, Shown, Unnamed, app_start};
+use crate::board::{self, Found, Kind, Runs, Shown, Unnamed};
 use crate::device;
 use crate::format::version;
 use crate::platform::accessible;
-use crate::protocol::{Bootloader, Identity, Loader, Protocol, ProtocolInfo as _, VersionMismatch};
+use crate::protocol::{Bootloader, Identity, Protocol, ProtocolInfo as _, VersionMismatch};
 
 /// What the board list knows of a board: read once, when the board appears or changes state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,8 +78,8 @@ pub enum Standing {
     ToolBehind,
     CantTell,
     SetUp,
-    NotSupported,
-    NotSupportedForUpdates,
+    /// A HOLYIOT on Nordic's bootloader, or on firmware built for it.
+    Convert,
     CantReach,
     NoSerial,
     /// The build carries nothing to compare with.
@@ -99,8 +99,7 @@ impl Standing {
             Standing::ToolBehind => "update spare-dongle".into(),
             Standing::CantTell => "can't tell which board".into(),
             Standing::SetUp => "set up".into(),
-            Standing::NotSupported => "not supported yet".into(),
-            Standing::NotSupportedForUpdates => "not supported yet for updates".into(),
+            Standing::Convert => "convert bootloader".into(),
             Standing::CantReach => "can't reach".into(),
             Standing::NoSerial => "no USB serial".into(),
         }
@@ -111,18 +110,16 @@ pub fn standing(seen: &Seen, carried: Option<&Carried>) -> Standing {
     match seen {
         Seen::NoSerial => Standing::NoSerial,
         Seen::NoAccess => Standing::CantReach,
+        Seen::Runs { runs, .. } if crate::convert::convertible(runs) => Standing::Convert,
         Seen::Runs { runs, speaks } => match runs {
             Runs::Unread => Standing::CantTell,
             Runs::Loader { shown, .. } => match shown {
-                Shown::Nordic => Standing::NotSupported,
+                Shown::Nordic => Standing::Convert,
                 Shown::Unnamed(Unnamed::Unread) => Standing::CantTell,
                 Shown::Unnamed(Unnamed::NewerFork) => Standing::ToolBehind,
                 Shown::Stock | Shown::Fork(_) => Standing::SetUp,
             },
             Runs::SpareDongle { identity, .. } => {
-                if identity.is_some_and(|i| i.image_start == app_start(Loader::Nordic)) {
-                    return Standing::NotSupportedForUpdates;
-                }
                 if let Some(Speaks::Other(mismatch)) = speaks
                     && mismatch.tool_behind()
                 {
@@ -293,7 +290,7 @@ pub fn refreshed(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::protocol::{HOLYIOT, PRO_MICRO, ZephyrBoard, tests::running};
+    use crate::protocol::{HOLYIOT, Loader, PRO_MICRO, ZephyrBoard, tests::running};
 
     const OLDER: Speaks = Speaks::Other(VersionMismatch {
         dongle: diagwire::VERSION - 1,
@@ -398,12 +395,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_holyiot_built_for_nordics_bootloader_is_not_offered_updates() {
+    fn a_holyiot_built_for_nordics_bootloader_is_offered_the_conversion() {
         let mut identity = running().identity;
         identity.image_start = 0x1000;
         identity.bootloader = Bootloader::Nordic;
         let seen = spare_dongle(&HOLYIOT, Some(identity), Speaks::Ours(Protocol::Bluetooth));
-        assert_eq!(says(&seen), "not supported yet for updates");
+        assert_eq!(says(&seen), "convert bootloader");
     }
 
     #[test]
@@ -412,7 +409,7 @@ pub(crate) mod tests {
             (loader(Shown::Stock, false), "set up"),
             (loader(Shown::Fork(HOLYIOT.clone()), false), "set up"),
             (loader(Shown::Stock, true), "set up"),
-            (loader(Shown::Nordic, false), "not supported yet"),
+            (loader(Shown::Nordic, false), "convert bootloader"),
             (
                 loader(Shown::Unnamed(Unnamed::Unread), false),
                 "can't tell which board",

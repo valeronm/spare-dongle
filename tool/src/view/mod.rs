@@ -31,7 +31,7 @@ use crate::protocol::{
 };
 use crate::seen::{self, Row, Seen};
 use crate::style::tone_style;
-use crate::{board, flashing, images};
+use crate::{board, convert, flashing, images};
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
 
@@ -160,6 +160,12 @@ trait Boards<T: Transport> {
         plan: flashing::Plan,
         report: &mut dyn FnMut(flashing::Step),
     ) -> Result<flashing::Reached>;
+    fn installer(&self) -> Result<convert::Installer>;
+    fn convert(
+        &self,
+        conversion: convert::Conversion,
+        report: &mut dyn FnMut(flashing::Step),
+    ) -> Result<convert::Converted>;
 }
 
 struct Usb;
@@ -180,8 +186,7 @@ impl Boards<device::HidTransport> for Usb {
     }
 
     fn files(&self, named: &ZephyrBoard, bootloader: bool) -> Result<flashing::Files> {
-        let images = images::embedded()?.context("this build of spare-dongle carries no images")?;
-        flashing::carried(images, named, bootloader)
+        flashing::carried(carried_images()?, named, bootloader)
     }
 
     fn flash(
@@ -191,6 +196,22 @@ impl Boards<device::HidTransport> for Usb {
     ) -> Result<flashing::Reached> {
         flashing::run(plan, report)
     }
+
+    fn installer(&self) -> Result<convert::Installer> {
+        convert::carried_installer(carried_images()?)
+    }
+
+    fn convert(
+        &self,
+        conversion: convert::Conversion,
+        report: &mut dyn FnMut(flashing::Step),
+    ) -> Result<convert::Converted> {
+        convert::run(conversion, report)
+    }
+}
+
+fn carried_images() -> Result<&'static images::Images> {
+    images::embedded()?.context("this build of spare-dongle carries no images")
 }
 
 /// The box's sections with any empty one left out, set apart by blank lines.
@@ -249,6 +270,7 @@ enum Asking {
     Which(Vec<ZephyrBoard>),
     Confirm(Box<flashing::Plan>),
     Update(seen::Behind),
+    Convert(Box<convert::Conversion>),
 }
 
 /// The footer of a board's screen, with the key `enter` names first when it does something.
@@ -271,6 +293,7 @@ enum Offer {
     Update(seen::Behind),
     /// Linux grants no access to the board's nodes until the udev rule is installed.
     Udev,
+    Convert,
 }
 
 const UPDATE_KEY: KeyCode = KeyCode::Char('u');
@@ -303,6 +326,8 @@ enum Outcome {
     Poll,
     /// Runs after a redraw, drawing its progress; keys pressed meanwhile are dropped.
     Flash(Box<flashing::Plan>),
+    /// Runs after a redraw, as a flash does.
+    Convert(Box<convert::Conversion>),
     InstallUdev,
 }
 
@@ -402,20 +427,15 @@ impl<T: Transport> App<T> {
                     last_poll = None;
                 }
                 Some(Outcome::Flash(plan)) => {
-                    let name = self
-                        .row(&plan.board().serial)
-                        .map_or(crate::PRODUCT.to_string(), Row::name);
-                    let mut doing = progress_start(&plan.board().kind);
-                    terminal.draw(|f| draw_progress(f, &name, &doing))?;
-                    self.flash(*plan, &mut |step| {
-                        doing = progress(&step);
-                        let _ = terminal.draw(|f| draw_progress(f, &name, &doing));
-                    });
-                    // Keys pressed while the flash ran are queued; none of them was meant for
-                    // what the screen shows now.
-                    while event::poll(Duration::ZERO)? {
-                        event::read()?;
-                    }
+                    let board = plan.board().clone();
+                    self.with_progress(terminal, &board, |app, report| app.flash(*plan, report))?;
+                    last_poll = None;
+                }
+                Some(Outcome::Convert(conversion)) => {
+                    let board = conversion.board().clone();
+                    self.with_progress(terminal, &board, |app, report| {
+                        app.convert(*conversion, report);
+                    })?;
                     last_poll = None;
                 }
                 Some(Outcome::Answer(prompt)) => {
@@ -427,6 +447,29 @@ impl<T: Transport> App<T> {
                 None => {}
             }
         }
+    }
+
+    fn with_progress(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+        board: &board::Board,
+        run: impl FnOnce(&mut Self, &mut dyn FnMut(flashing::Step)),
+    ) -> Result<()> {
+        let name = self
+            .row(&board.serial)
+            .map_or(crate::PRODUCT.to_string(), Row::name);
+        let mut doing = progress_start(&board.kind);
+        terminal.draw(|f| draw_progress(f, &name, &doing))?;
+        run(self, &mut |step| {
+            doing = progress(&step);
+            let _ = terminal.draw(|f| draw_progress(f, &name, &doing));
+        });
+        // Keys pressed while it ran are queued; none of them was meant for what the screen shows
+        // now.
+        while event::poll(Duration::ZERO)? {
+            event::read()?;
+        }
+        Ok(())
     }
 
     /// Skips the reads only a full poll needs.
@@ -457,6 +500,26 @@ impl<T: Transport> App<T> {
         };
     }
 
+    /// The board comes back under a new serial, so its row is dropped.
+    fn convert(&mut self, conversion: convert::Conversion, report: &mut dyn FnMut(flashing::Step)) {
+        self.connection = Connection::Disconnected(None);
+        let serial = conversion.board().serial.clone();
+        self.rows
+            .retain(|r| r.found.serial.as_deref() != Some(serial.as_str()));
+        self.flash_error = match self.boards.convert(conversion, report) {
+            Ok(convert::Converted::Back(_)) => {
+                self.back_to_list();
+                None
+            }
+            Ok(convert::Converted::Refused) => Some(format!(
+                "{}; Enter tries again.",
+                sentence(convert::REFUSED)
+            )),
+            Ok(convert::Converted::NotBack) => Some(format!("{}.", sentence(convert::NOT_BACK))),
+            Err(e) => Some(sentence(&error_text(&e))),
+        };
+    }
+
     /// What the followed board's screen or live view offers to flash, with its row.
     fn offer(&self) -> Option<(&Row, Offer)> {
         let row = self.row(self.shown.as_deref()?)?;
@@ -466,6 +529,7 @@ impl<T: Transport> App<T> {
         ) {
             (Screen::Board, seen::Standing::SetUp) => Offer::SetUp,
             (Screen::Board, seen::Standing::CantReach) => Offer::Udev,
+            (Screen::Board, seen::Standing::Convert) if self.carried.is_some() => Offer::Convert,
             (Screen::Board | Screen::Live, seen::Standing::Behind(behind)) => Offer::Update(behind),
             _ => return None,
         };
@@ -489,6 +553,9 @@ impl<T: Transport> App<T> {
                 None
             }
             Asking::Confirm(plan) => (key == KeyCode::Char('y')).then_some(Outcome::Flash(plan)),
+            Asking::Convert(conversion) => {
+                (key == KeyCode::Char('y')).then_some(Outcome::Convert(conversion))
+            }
             Asking::Update(behind) => {
                 let bootloader = match (key, behind) {
                     (KeyCode::Char('y'), seen::Behind::Firmware(_)) => false,
@@ -520,6 +587,15 @@ impl<T: Transport> App<T> {
         }
         match offer {
             Offer::Udev => return Some(Some(Outcome::InstallUdev)),
+            Offer::Convert => {
+                let planned = self.followed_board().and_then(|(board, runs)| {
+                    convert::conversion(self.boards.installer()?, board, runs)
+                });
+                match planned {
+                    Ok(conversion) => self.asking = Some(Asking::Convert(Box::new(conversion))),
+                    Err(e) => self.plan_failed(&e),
+                }
+            }
             Offer::Update(behind) => self.asking = Some(Asking::Update(behind)),
             Offer::SetUp => {
                 let boards: Vec<ZephyrBoard> = match &row.seen {
@@ -540,14 +616,21 @@ impl<T: Transport> App<T> {
 
     /// The plan for flashing the followed board as `named`, or as the board its firmware names.
     fn planned(&self, named: Option<&ZephyrBoard>, bootloader: bool) -> Result<flashing::Plan> {
-        let (row, _) = self.offer().context("the board is gone")?;
-        let Seen::Runs { runs, .. } = &row.seen else {
-            anyhow::bail!("the board's state is unknown");
-        };
+        let (board, runs) = self.followed_board()?;
         let named = match (named, runs.which()) {
             (Some(named), _) => named.clone(),
             (None, board::Which::Named(named)) => named,
             (None, _) => anyhow::bail!("the tool cannot tell which board it is"),
+        };
+        let files = self.boards.files(&named, bootloader)?;
+        flashing::plan(files, board, runs)
+    }
+
+    /// The followed board and what it runs, as its offer was read.
+    fn followed_board(&self) -> Result<(board::Board, board::Runs)> {
+        let (row, _) = self.offer().context("the board is gone")?;
+        let Seen::Runs { runs, .. } = &row.seen else {
+            anyhow::bail!("the board's state is unknown");
         };
         let board = board::Board {
             serial: row
@@ -557,8 +640,7 @@ impl<T: Transport> App<T> {
                 .context("the board has no serial")?,
             kind: row.found.kind.clone(),
         };
-        let files = self.boards.files(&named, bootloader)?;
-        flashing::plan(files, board, runs.clone())
+        Ok((board, runs.clone()))
     }
 
     /// Asks to confirm setting up the followed board as `named`, with the bootloader update.
@@ -635,6 +717,12 @@ impl<T: Transport> App<T> {
                 .map(|parts| Said::Prose(format!("Update {parts}?")))
                 .into_iter()
                 .collect(),
+            Some(Asking::Convert(conversion)) => {
+                convert::question(&conversion.board().serial, conversion.runs())
+                    .into_iter()
+                    .map(Said::Prose)
+                    .collect()
+            }
         }
     }
 
@@ -671,6 +759,7 @@ impl<T: Transport> App<T> {
         let still_offered = match (&self.asking, self.offer()) {
             (Some(Asking::Which(_) | Asking::Confirm(_)), Some((_, Offer::SetUp))) => true,
             (Some(Asking::Update(asked)), Some((_, Offer::Update(now)))) => *asked == now,
+            (Some(Asking::Convert(_)), Some((_, Offer::Convert))) => true,
             _ => false,
         };
         if !still_offered {
@@ -1275,6 +1364,10 @@ impl<T: Transport> App<T> {
                 None,
                 hints(vec![("y".into(), "set up"), ("esc".into(), "cancel")]),
             ),
+            (Screen::Board, Some(Asking::Convert(_))) => (
+                None,
+                hints(vec![("y".into(), "convert"), ("esc".into(), "cancel")]),
+            ),
             (Screen::Board, Some(Asking::Update(behind))) => (
                 None,
                 hints(
@@ -1290,6 +1383,7 @@ impl<T: Transport> App<T> {
                     Offer::SetUp => "set up",
                     Offer::Update(_) => "update",
                     Offer::Udev => "run these with sudo",
+                    Offer::Convert => "convert",
                 };
                 (None, board_hints(Some(does), self.can_tab(), width))
             }

@@ -283,6 +283,7 @@ pub fn flash_step(step: &crate::flashing::Step) -> String {
             format!("bootloader {tag} installed; flashing the firmware")
         }
         Step::UploadingAgain => "the bootloader restarted while it erased; uploading again".into(),
+        Step::Converting => "converting; keep the board plugged in".into(),
     }
 }
 
@@ -1354,6 +1355,14 @@ mod tests {
 
     use super::*;
     use crate::uf2::Release;
+
+    #[test]
+    fn flash_step_words_the_conversion_wait() {
+        assert_eq!(
+            flash_step(&crate::flashing::Step::Converting),
+            "converting; keep the board plugged in"
+        );
+    }
 
     #[test]
     fn a_minutes_delay_at_the_most_its_field_holds_reads_as_over_it() {

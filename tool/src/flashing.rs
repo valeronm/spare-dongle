@@ -86,7 +86,7 @@ pub fn plan(files: Files, board: board::Board, runs: board::Runs) -> Result<Plan
 }
 
 /// The board's port is left out, since a bootloader that enumerates again may take another.
-fn unchanged(planned: &board::Runs, now: &board::Runs) -> Result<()> {
+pub(crate) fn unchanged(planned: &board::Runs, now: &board::Runs) -> Result<()> {
     if planned == now {
         return Ok(());
     }
@@ -135,6 +135,8 @@ pub enum Step<'a> {
     },
     /// The firmware's watchdog restarted the bootloader while it erased.
     UploadingAgain,
+    /// The installer runs, and the tool waits for the board to come back as a new one.
+    Converting,
 }
 
 /// What the board runs once it is back: its status and identity, or why its status did not read.
@@ -184,7 +186,7 @@ pub fn run(plan: Plan, report: &mut dyn FnMut(Step)) -> Result<Reached> {
     })
 }
 
-fn open_bootloader(port: &str) -> Result<Box<dyn serialport::SerialPort>> {
+pub(crate) fn open_bootloader(port: &str) -> Result<Box<dyn serialport::SerialPort>> {
     let mut bootloader = board::open_port(port, 115_200)?;
     bootloader
         .write_data_terminal_ready(true)

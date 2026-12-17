@@ -61,7 +61,7 @@ impl Images {
         Ok(Images { files })
     }
 
-    fn file(&self, name: &str) -> Option<(&str, &[u8])> {
+    pub(crate) fn file(&self, name: &str) -> Option<(&str, &[u8])> {
         self.files
             .iter()
             .find(|(n, _)| n == name)

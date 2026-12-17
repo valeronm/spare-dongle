@@ -930,10 +930,6 @@ fn board_says(row: &Row, carried: Option<&Carried>) -> Vec<Said> {
             "The dongle's reply does not read, so the tool cannot tell which board it is; \
              spare-dongle flash --board <board> rewrites its firmware.",
         )],
-        Standing::NotSupported => vec![prose(
-            "A HOLYIOT in Nordic's bootloader takes the bootloader fork's installer first, which \
-             spare-dongle cannot run yet.",
-        )],
         Standing::SetUp => {
             let waits = if let Some(Runs::Loader { factory: true, .. }) = runs {
                 "The board runs its factory program."
@@ -947,11 +943,26 @@ fn board_says(row: &Row, carried: Option<&Carried>) -> Vec<Said> {
             };
             vec![prose(waits), how]
         }
-        Standing::NotSupportedForUpdates => firmware
-            .into_iter()
-            .chain(fact)
-            .chain([prose("Updates for this firmware are not supported yet.")])
-            .collect(),
+        Standing::Convert => {
+            let stops = runs.and_then(crate::convert::stops).map(prose);
+            let how = if carried.is_some() {
+                prose("Enter converts it.")
+            } else {
+                prose(
+                    "This build of spare-dongle carries no installer; spare-dongle flash \
+                     <installer> converts it.",
+                )
+            };
+            firmware
+                .into_iter()
+                .chain([prose(
+                    "SpareDongle runs under its own bootloader. Converting installs it, takes \
+                     about 20 seconds, and the board comes back as a new board.",
+                )])
+                .chain(stops)
+                .chain([prose("Keep the board plugged in until it is back."), how])
+                .collect()
+        }
         Standing::ToolBehind | Standing::Behind(_) => firmware.into_iter().chain(fix).collect(),
         Standing::Unknown => firmware
             .into_iter()

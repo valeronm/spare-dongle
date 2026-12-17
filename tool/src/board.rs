@@ -238,8 +238,8 @@ const BOOTLOADER: u16 = 0x00b3;
 const NORDIC: u16 = 0x1915;
 const NORDIC_BOOTLOADER: u16 = 0x521f;
 const FACTORY_PROGRAM: u16 = 0x8029;
-const POLL: Duration = Duration::from_millis(200);
-const BOOTLOADER_WAIT: Duration = Duration::from_secs(10);
+pub const POLL: Duration = Duration::from_millis(200);
+pub const BOOTLOADER_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {

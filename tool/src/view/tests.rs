@@ -162,6 +162,18 @@ impl<T: Transport> Boards<T> for NoDongles {
         anyhow::bail!("no images")
     }
 
+    fn installer(&self) -> Result<crate::convert::Installer> {
+        anyhow::bail!("no images")
+    }
+
+    fn convert(
+        &self,
+        _conversion: crate::convert::Conversion,
+        _report: &mut dyn FnMut(flashing::Step),
+    ) -> Result<crate::convert::Converted> {
+        anyhow::bail!("no board")
+    }
+
     fn flash(
         &self,
         _plan: flashing::Plan,
@@ -193,6 +205,9 @@ type Others = std::rc::Rc<std::cell::RefCell<Vec<(board::Found, Seen)>>>;
 #[derive(Default)]
 struct FlashLog {
     flashed: Vec<(String, String, Option<String>)>,
+    /// The serials converted, and what the next conversion ends in; `Back("NEW")` when unset.
+    converted: Vec<String>,
+    conversion: Option<crate::convert::Converted>,
     fails_with: Option<String>,
     /// The error the next flash reports after the board took the files, as when it comes back
     /// too late for the runner.
@@ -253,6 +268,49 @@ impl Boards<Fake> for FakeDongles {
             },
             None => seen::tests::unread(),
         }
+    }
+
+    fn installer(&self) -> Result<crate::convert::Installer> {
+        Ok(crate::convert::tests::installer())
+    }
+
+    /// The board leaves; it comes back as `NEW` in the fork's bootloader, or as itself in
+    /// Nordic's after a refusal.
+    fn convert(
+        &self,
+        conversion: crate::convert::Conversion,
+        _report: &mut dyn FnMut(flashing::Step),
+    ) -> Result<crate::convert::Converted> {
+        use crate::convert::Converted;
+        let serial = conversion.board().serial.clone();
+        self.2.borrow_mut().converted.push(serial.clone());
+        let result = self
+            .2
+            .borrow_mut()
+            .conversion
+            .take()
+            .unwrap_or(Converted::Back("NEW".into()));
+        self.0.borrow_mut().retain(|(s, _)| *s != serial);
+        let mut others = self.1.borrow_mut();
+        others.retain(|(f, _)| f.serial.as_deref() != Some(serial.as_str()));
+        let back = |serial: &str, shown: board::Shown| {
+            (
+                board::Found {
+                    serial: Some(serial.into()),
+                    kind: board::Kind::Bootloader(shown.clone(), "/dev/ttyACM1".into()),
+                },
+                seen::tests::loader(shown, false),
+            )
+        };
+        match &result {
+            Converted::Back(new) => others.push(back(
+                new,
+                board::Shown::Fork(crate::protocol::HOLYIOT.clone()),
+            )),
+            Converted::Refused => others.push(back(&serial, board::Shown::Nordic)),
+            Converted::NotBack => {}
+        }
+        Ok(result)
     }
 
     fn files(&self, named: &ZephyrBoard, bootloader: bool) -> Result<flashing::Files> {
@@ -3242,11 +3300,7 @@ fn board_screen_of(found: board::Found, seen: Seen, carried: bool) -> String {
     app.carried = carried.then(seen::tests::carried);
     app.poll();
     assert!(app.session_mut().is_none());
-    screen(&drawn(&mut app))
-        .iter()
-        .map(|r| r.trim_matches(['│', ' ']))
-        .collect::<Vec<_>>()
-        .join(" ")
+    board_text(&mut app)
 }
 
 fn in_port(kind: board::Kind) -> board::Found {
@@ -3298,14 +3352,21 @@ fn a_board_running_its_factory_program_says_so() {
 }
 
 #[test]
-fn a_holyiot_in_nordics_bootloader_is_not_supported_yet() {
+fn a_holyiot_in_nordics_bootloader_offers_the_conversion() {
     let (found, seen) = bootloader_showing(board::Shown::Nordic);
-    let text = board_screen_of(found, seen, true);
+    let text = board_screen_of(found.clone(), seen.clone(), true);
+    for said in [
+        "SpareDongle runs under its own bootloader. Converting installs it, takes about 20 seconds, and the board comes back as a new board.",
+        "Keep the board plugged in until it is back.",
+        "Enter converts it.",
+    ] {
+        assert!(text.contains(said), "{said} in {text}");
+    }
+    let (mut app, _, _) = setting_up(found, seen);
     assert!(
-        text.contains(
-            "A HOLYIOT in Nordic's bootloader takes the bootloader fork's installer first, which spare-dongle cannot run yet."
-        ),
-        "{text}"
+        footer(&mut app).contains("enter convert"),
+        "{}",
+        footer(&mut app)
     );
 }
 
@@ -3389,22 +3450,27 @@ fn on_other_protocol(image_start: u32) -> Seen {
 }
 
 #[test]
-fn a_dongle_built_for_nordics_bootloader_is_not_offered_an_update_on_its_screen() {
+fn a_holyiot_on_nordics_layout_offers_the_conversion() {
     let text = board_screen_of(
         in_port(board::Kind::Dongle),
         on_other_protocol(0x1000),
         true,
     );
-    assert!(text.contains("Firmware 0.12.0."), "{text}");
+    for said in [
+        "Firmware 0.12.0.",
+        "SpareDongle runs under its own bootloader. Converting installs it, takes about 20 seconds, and the board comes back as a new board.",
+        "The dongle stops carrying its keyboards and mice until the new board is set up.",
+        "Keep the board plugged in until it is back.",
+        "Enter converts it.",
+    ] {
+        assert!(text.contains(said), "{said} in {text}");
+    }
+    let (mut app, _, _) = setting_up(in_port(board::Kind::Dongle), on_other_protocol(0x1000));
     assert!(
-        text.contains("Updates for this firmware are not supported yet."),
-        "{text}"
+        footer(&mut app).contains("enter convert"),
+        "{}",
+        footer(&mut app)
     );
-    assert!(
-        text.contains("The dongle speaks diagnostic protocol"),
-        "{text}"
-    );
-    assert!(!text.contains("flash"), "{text}");
 }
 
 #[test]
@@ -3482,6 +3548,16 @@ fn boards_failing_to_list(
         ) -> Result<flashing::Reached> {
             self.1.flash(plan, report)
         }
+        fn installer(&self) -> Result<crate::convert::Installer> {
+            self.1.installer()
+        }
+        fn convert(
+            &self,
+            conversion: crate::convert::Conversion,
+            report: &mut dyn FnMut(flashing::Step),
+        ) -> Result<crate::convert::Converted> {
+            self.1.convert(conversion, report)
+        }
     }
     let (_, plugged, others) = boards_in(None, dongles, Vec::new());
     let fails = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -3555,9 +3631,6 @@ fn a_board_in_its_bootloader_offers_setup_on_enter() {
     let (found, seen) = stock_bootloader();
     let (mut app, _, _) = setting_up(found, seen);
     assert!(footer(&mut app).contains("enter"), "{}", footer(&mut app));
-    let (found, seen) = bootloader_showing(board::Shown::Nordic);
-    let (mut nordic, _, _) = setting_up(found, seen);
-    assert!(!footer(&mut nordic).contains("enter"));
     let (mut unread, _, _) = setting_up(in_port(board::Kind::Dongle), seen::tests::unread());
     assert!(!footer(&mut unread).contains("enter"));
 }
@@ -3588,11 +3661,7 @@ fn the_setup_confirmation_names_the_board_picked() {
         let (mut app, _, _) = setting_up(found, seen);
         app.handle(KeyCode::Enter);
         app.handle(KeyCode::Char(key));
-        let text = screen(&drawn(&mut app))
-            .iter()
-            .map(|r| r.trim_matches(['│', ' ']))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let text = board_text(&mut app);
         assert!(text.contains(&format!("for the {name}.")), "{text}");
     }
 }
@@ -3831,8 +3900,6 @@ fn an_older_protocol_dongle_offers_its_update_on_its_board_screen() {
     app.handle(KeyCode::Enter);
     let text = drawn_text(&mut app);
     assert!(text.contains("firmware 0.12.0 → 0.15.0"), "{text}");
-    let (mut nordic, _, _) = setting_up(in_port(board::Kind::Dongle), on_other_protocol(0x1000));
-    assert!(!footer(&mut nordic).contains("enter"));
 }
 
 #[test]
@@ -3933,4 +4000,107 @@ fn the_progress_screen_words_each_step_as_the_command_line_does() {
         }),
         "Installing bootloader 0.11.0-spare.1"
     );
+}
+
+/// The board screen's rows as one line, so wrapped prose reads whole.
+fn board_text<T: Transport>(app: &mut App<T>) -> String {
+    screen(&drawn(app))
+        .iter()
+        .map(|r| r.trim_matches(['│', ' ']))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn nordic_screen() -> (App<Fake>, Flashes) {
+    let (found, seen) = bootloader_showing(board::Shown::Nordic);
+    let (app, _, flashes) = setting_up(found, seen);
+    (app, flashes)
+}
+
+const CONVERT_QUESTION: &str = "Convert board AA to SpareDongle's bootloader? It restarts and comes back as a new board; keep it plugged in until it is back.";
+
+#[test]
+fn enter_then_y_converts_and_returns_to_the_list() {
+    let (mut app, flashes) = nordic_screen();
+    app.handle(KeyCode::Enter);
+    let text = board_text(&mut app);
+    assert!(text.contains(CONVERT_QUESTION), "{text}");
+    assert!(
+        footer(&mut app).contains("y convert"),
+        "{}",
+        footer(&mut app)
+    );
+    let Some(Outcome::Convert(conversion)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no conversion");
+    };
+    app.convert(*conversion, &mut |_| {});
+    assert_eq!(flashes.borrow().converted, ["AA"]);
+    app.poll();
+    assert_eq!(app.screen(), Screen::List);
+    assert_eq!(app.serials(), ["NEW"]);
+    let text = drawn_text(&mut app);
+    assert!(text.contains("set up"), "{text}");
+    assert!(!text.contains("convert bootloader"), "{text}");
+}
+
+#[test]
+fn any_other_key_cancels_the_conversion() {
+    let (mut app, flashes) = nordic_screen();
+    app.handle(KeyCode::Enter);
+    assert!(app.handle(KeyCode::Char('n')).is_none());
+    assert!(flashes.borrow().converted.is_empty());
+    assert!(!board_text(&mut app).contains(CONVERT_QUESTION));
+}
+
+#[test]
+fn the_old_layout_question_says_the_dongle_stops_carrying_devices() {
+    let (mut app, _, _) = setting_up(in_port(board::Kind::Dongle), on_other_protocol(0x1000));
+    app.handle(KeyCode::Enter);
+    let text = board_text(&mut app);
+    assert!(text.contains(CONVERT_QUESTION), "{text}");
+    assert!(
+        text.contains(
+            "The dongle stops carrying its keyboards and mice until the new board is set up."
+        ),
+        "{text}"
+    );
+}
+
+fn converted_to(result: crate::convert::Converted) -> App<Fake> {
+    let (mut app, flashes) = nordic_screen();
+    flashes.borrow_mut().conversion = Some(result);
+    app.handle(KeyCode::Enter);
+    let Some(Outcome::Convert(conversion)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no conversion");
+    };
+    app.convert(*conversion, &mut |_| {});
+    app.poll();
+    app
+}
+
+#[test]
+fn a_refused_conversion_stays_on_the_board_with_its_reason() {
+    let mut app = converted_to(crate::convert::Converted::Refused);
+    assert_eq!(app.screen(), Screen::Board);
+    let text = board_text(&mut app);
+    assert!(
+        text.contains(
+            "The board refused the conversion and waits in Nordic's bootloader; Enter tries again."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_board_that_does_not_come_back_says_so() {
+    let mut app = converted_to(crate::convert::Converted::NotBack);
+    let text = board_text(&mut app);
+    assert!(
+        text.contains(
+            "The board did not come back; if its LED blinks three times over and over, the conversion stopped and the board needs SWD, otherwise replug it."
+        ),
+        "{text}"
+    );
+    app.handle(KeyCode::Esc);
+    assert_eq!(app.screen(), Screen::List);
 }

@@ -12,6 +12,8 @@
   and firmware, then asks which protocol the dongle receives.
 - On Linux, a board the tool cannot reach offers to install the udev rule with sudo from its
   screen.
+- The tool converts a HOLYIOT on Nordic's bootloader, or on firmware built for it, to
+  SpareDongle's bootloader from the board's screen.
 - `spare-dongle flash` with no file writes the firmware the tool carries for the plugged-in board,
   and the tool carries it for every supported board; `--board` names a board its bootloader cannot.
 - Firmware for the SuperMini nRF52840, a nice!nano clone, which shows the dongle's state on its

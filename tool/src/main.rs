@@ -1,6 +1,7 @@
 mod board;
 mod bootloader;
 mod cli;
+mod convert;
 mod device;
 mod dfu;
 mod flashing;
