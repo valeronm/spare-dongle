@@ -9,6 +9,7 @@ use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 
 use crate::board::{self, RETURN_WAIT};
 use crate::device::{self, Device, Refused, Transport};
+use crate::flashing::{BoardChoice, board_choice};
 use crate::format::{
     LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
     describe_event, device_security, flash_question, flashed, hex, joined, last_packet, latency,
@@ -961,36 +962,6 @@ fn carried_files(
         BoardChoice::Ask(boards) => ask_board(&board.serial, &boards, yes)?,
     };
     flashing::carried(images, &named, bootloader)
-}
-
-enum BoardChoice {
-    Use(ZephyrBoard),
-    /// The boards its bootloader may be, which only the user can tell apart.
-    Ask(Vec<ZephyrBoard>),
-}
-
-fn board_choice(which: &board::Which, asked: Option<&ZephyrBoard>) -> Result<BoardChoice> {
-    match which {
-        board::Which::Named(named) => Ok(BoardChoice::Use(asked.unwrap_or(named).clone())),
-        board::Which::Family(_) => {
-            let boards: Vec<ZephyrBoard> = which.boards().into_iter().cloned().collect();
-            match asked {
-                None => match boards.as_slice() {
-                    [only] => Ok(BoardChoice::Use(only.clone())),
-                    _ => Ok(BoardChoice::Ask(boards)),
-                },
-                Some(asked) if boards.contains(asked) => Ok(BoardChoice::Use(asked.clone())),
-                Some(asked) => bail!(
-                    "{asked} is not one of the boards it may be: {}",
-                    which.prose()
-                ),
-            }
-        }
-        board::Which::Unknown => match asked {
-            Some(asked) => Ok(BoardChoice::Use(asked.clone())),
-            None => bail!("the tool cannot tell which board it is; say which with --board"),
-        },
-    }
 }
 
 fn ask_board(serial: &str, boards: &[ZephyrBoard], yes: bool) -> Result<ZephyrBoard> {

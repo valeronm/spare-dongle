@@ -594,16 +594,15 @@ impl<T: Transport> App<T> {
             }
             Offer::Update(behind) => self.asking = Some(Asking::Update(behind)),
             Offer::SetUp => {
-                let boards: Vec<ZephyrBoard> = match &row.seen {
-                    Seen::Runs { runs, .. } => runs.which().boards().into_iter().cloned().collect(),
-                    _ => return None,
+                let Seen::Runs { runs, .. } = &row.seen else {
+                    return None;
                 };
-                match boards.as_slice() {
-                    [named] => {
-                        let named = named.clone();
-                        self.ask_to_confirm(&named);
+                match flashing::board_choice(&runs.which(), None) {
+                    Ok(flashing::BoardChoice::Use(named)) => self.ask_to_confirm(&named),
+                    Ok(flashing::BoardChoice::Ask(boards)) => {
+                        self.asking = Some(Asking::Which(boards));
                     }
-                    _ => self.asking = Some(Asking::Which(boards)),
+                    Err(e) => self.plan_failed("Update", &e),
                 }
             }
         }
@@ -613,10 +612,9 @@ impl<T: Transport> App<T> {
     /// The plan for flashing the followed board as `named`, or as the board its firmware names.
     fn planned(&self, named: Option<&ZephyrBoard>, bootloader: bool) -> Result<flashing::Plan> {
         let (board, runs) = self.followed_board()?;
-        let named = match (named, runs.which()) {
-            (Some(named), _) => named.clone(),
-            (None, board::Which::Named(named)) => named,
-            (None, _) => anyhow::bail!("the tool cannot tell which board it is"),
+        let flashing::BoardChoice::Use(named) = flashing::board_choice(&runs.which(), named)?
+        else {
+            anyhow::bail!("the tool cannot tell which board it is");
         };
         let files = self.boards.files(&named, bootloader)?;
         flashing::plan(files, board, runs)

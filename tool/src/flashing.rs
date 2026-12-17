@@ -319,6 +319,37 @@ fn check_fits(carried: u32, image: Loader) -> Result<()> {
     Ok(())
 }
 
+/// The board to flash as: the one asked for, or the one the board's firmware or bootloader names.
+pub enum BoardChoice {
+    Use(ZephyrBoard),
+    /// The boards its bootloader may be, which only the user can tell apart.
+    Ask(Vec<ZephyrBoard>),
+}
+
+pub fn board_choice(which: &board::Which, asked: Option<&ZephyrBoard>) -> Result<BoardChoice> {
+    match which {
+        board::Which::Named(named) => Ok(BoardChoice::Use(asked.unwrap_or(named).clone())),
+        board::Which::Family(_) => {
+            let boards: Vec<ZephyrBoard> = which.boards().into_iter().cloned().collect();
+            match asked {
+                None => match boards.as_slice() {
+                    [only] => Ok(BoardChoice::Use(only.clone())),
+                    _ => Ok(BoardChoice::Ask(boards)),
+                },
+                Some(asked) if boards.contains(asked) => Ok(BoardChoice::Use(asked.clone())),
+                Some(asked) => bail!(
+                    "{asked} is not one of the boards it may be: {}",
+                    which.prose()
+                ),
+            }
+        }
+        board::Which::Unknown => match asked {
+            Some(asked) => Ok(BoardChoice::Use(asked.clone())),
+            None => bail!("the tool cannot tell which board it is; say which with --board"),
+        },
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
