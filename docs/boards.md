@@ -18,7 +18,7 @@ only the LED tells which image a board needs.
 ## Pro Micro or SuperMini
 
 In their stock bootloader the two look the same over USB, so `spare-dongle boards` lists a board in
-it as `promicro_nrf52840,supermini_nrf52840`, and the installer asks which of the two it is.
+it as `promicro_nrf52840,supermini_nrf52840`, and the tool asks which of the two it is.
 SpareDongle's fork of the bootloader names each board in its USB product name, so a board in it is
 listed by its own name. A board running SpareDongle reports the image it runs, and `spare-dongle
 flash` puts either image on either board, saying so when the board runs the other one. With the

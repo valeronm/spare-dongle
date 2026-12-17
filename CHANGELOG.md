@@ -28,11 +28,13 @@
 - `spare-dongle` with no arguments opens on a list of every board plugged in, whatever it runs,
   with the update or setup each needs, where it opened the first dongle; Enter opens a board, esc
   returns to the list and tab steps through every board.
+- The installer installs the tool and opens it on the board list, where it saved the release's
+  firmware and offered to flash it.
 - The HOLYIOT firmware runs only under SpareDongle's bootloader fork, which a HOLYIOT with Nordic's
   bootloader takes once from the fork's installer, and `spare-dongle flash` says so.
 - `spare-dongle boards` and `spare-dongle board` list a board in a stock Adafruit bootloader as
-  `promicro_nrf52840,supermini_nrf52840`, where they listed `promicro_nrf52840`, and the installer
-  asks which of the two it is.
+  `promicro_nrf52840,supermini_nrf52840`, where they listed `promicro_nrf52840`, and the tool asks
+  which of the two it is.
 - `spare-dongle flash` puts a Pro Micro image on a SuperMini or the reverse, and its question names
   the board the image is for when the board runs the other one's image or waits in the bootloader.
 

@@ -54,8 +54,7 @@ keeps its own pairing, so switching back needs no new pairing.
 No soldering is needed. The Pro Micro ships with the Adafruit UF2 bootloader on SoftDevice S140 6.x,
 under a factory program that [`spare-dongle flash`](#flashing-the-firmware) replaces. A nice!nano
 or another clone with the same bootloader should work with the Pro Micro's image. In that
-bootloader a SuperMini looks the same as a Pro Micro, so the installer asks which one a board in it
-is.
+bootloader a SuperMini looks the same as a Pro Micro, so the tool asks which one a board in it is.
 
 The HOLYIOT dongle ships with Nordic's USB DFU bootloader, which SpareDongle's fork of the Adafruit
 bootloader replaces once through `spare-dongle flash`, as [docs/boards.md](docs/boards.md#holyiot)
@@ -75,26 +74,25 @@ macOS and Windows.
 
 ## Installing the tool
 
-`spare-dongle` flashes the dongle and reads its [diagnostics](#diagnostics). It runs on x86_64 Linux,
-Apple Silicon macOS and x86_64 Windows. To install the latest release into `~/.local/bin`, or into
-`PREFIX` when it is set:
+`spare-dongle` sets up and updates the dongle and reads its [diagnostics](#diagnostics). It runs on
+x86_64 Linux, Apple Silicon macOS and x86_64 Windows. To install the latest release into
+`~/.local/bin`, or into `PREFIX` when it is set:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/valeronm/spare-dongle/main/tools/get.sh | sh
 ```
 
-With a dongle or board plugged in, the installer also saves the release's firmware for it in
-`~/.local/share/spare-dongle` and offers to [flash](#flashing-the-firmware) it. With several, it
-asks which one, or all or none, showing what each runs.
+The installer then opens the tool, which [sets up or updates](#flashing-the-firmware) each board
+plugged in. Run the installer again to install the latest release.
 
 On Windows, download `spare-dongle-<version>-x86_64-windows.zip` from the
 [latest release](https://github.com/valeronm/spare-dongle/releases/latest), unzip it and run
 `spare-dongle.exe` from a terminal.
 
-On Linux, a udev rule lets the tool reach the board without root in every state
-[`spare-dongle flash`](#flashing-the-firmware) handles. The installer offers to install it with
-sudo and leaves it in `~/.local/share/spare-dongle`, and a source checkout has it in `tools/udev`.
-To install it by hand and apply it to a board that is already plugged in:
+On Linux, a udev rule lets the tool reach the board without root in every state. The installer
+offers to install it with sudo and leaves it in `~/.local/share/spare-dongle`, the tool offers the
+same on the screen of a board it cannot reach, and a source checkout has it in `tools/udev`. To
+install it by hand and apply it to a board that is already plugged in:
 
 ```
 sudo cp ~/.local/share/spare-dongle/70-spare-dongle.rules /etc/udev/rules.d/
@@ -104,17 +102,17 @@ sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty
 
 ## Flashing the firmware
 
-Running the [installer](#installing-the-tool) again with the dongle or board plugged in installs the
-latest tool and offers to flash its firmware. Or run:
+`spare-dongle` with no arguments lists every board plugged in, with what each runs and what it
+needs. To set up a board waiting in its bootloader, or a new board still running its factory
+program, open it and press Enter: the tool installs SpareDongle's bootloader and firmware, then
+asks which protocol the dongle receives. In a stock Adafruit bootloader a Pro Micro and a SuperMini
+look alike, so the tool asks which one the board is first. For a dongle running an older version,
+the live view shows the update; press `u` to install it.
 
-```
-spare-dongle flash
-```
-
-The tool carries the firmware of its own version for every supported board and writes the one for
-the plugged-in board. In a stock Adafruit bootloader a Pro Micro and a SuperMini look alike, so
-`flash` asks which one it is; `--board <board>` names it instead. `spare-dongle flash <file>` writes
-a firmware file in place of the one the tool carries, such as an image built from source.
+The tool carries the firmware of its own version for every supported board and downloads none.
+From the command line, `spare-dongle flash` writes the one for the plugged-in board;
+`--board <board>` names the board where its bootloader cannot. `spare-dongle flash <file>` writes a
+firmware file in place of the one the tool carries, such as an image built from source.
 
 `<board>` is `promicro_nrf52840`, `supermini_nrf52840` or `holyiot_nrf52840_usb`; `spare-dongle
 board` prints it for the plugged-in board, and `spare-dongle boards` for each one when several are

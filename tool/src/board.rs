@@ -831,7 +831,7 @@ mod tests {
     }
 
     #[test]
-    fn the_installer_downloads_the_files_the_release_names() {
+    fn the_installer_downloads_the_archive_the_release_names() {
         let release = RELEASE;
         let installer = INSTALLER;
         let assigned = |key: &str| {
@@ -843,15 +843,6 @@ mod tests {
                 .replace("$name", "spare-dongle")
                 .replace("$version", "1.2.3")
         };
-
-        let image = release.lines().find(|l| l.contains("zephyr.uf2")).unwrap();
-        let image = image.rsplit('"').nth(1).unwrap();
-        assert_eq!(
-            assigned("firmware=").replace("$board", "holyiot_nrf52840_usb"),
-            image
-                .replace("$VERSION", "1.2.3")
-                .replace("$name", "holyiot_nrf52840_usb")
-        );
 
         let mut dir = None;
         let archives: Vec<String> = release
@@ -877,41 +868,6 @@ mod tests {
                 .replace("$platform", platform);
             assert!(archives.contains(&archive), "{archive} in {archives:?}");
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_installer_reads_a_boards_line_as_the_tool_writes_it() {
-        let split = INSTALLER
-            .lines()
-            .find(|l| l.starts_with("split_board()"))
-            .unwrap();
-        let script = format!(
-            "{split}\nsplit_board \"$1\"\nprintf '%s|%s|%s' \"$serial\" \"$board\" \"$running\""
-        );
-        let read = |line: &str| {
-            let out = std::process::Command::new("sh")
-                .args(["-c", &script, "sh", line])
-                .output()
-                .unwrap();
-            String::from_utf8(out.stdout).unwrap()
-        };
-        assert_eq!(
-            read(&listing(
-                "BDE2639D26E13345",
-                &Which::Named(PRO_MICRO.clone()),
-                "0.12.0"
-            )),
-            "BDE2639D26E13345|promicro_nrf52840|0.12.0"
-        );
-        assert_eq!(
-            read(&listing(
-                "BDE2639D26E13345",
-                &Which::Family(Loader::Adafruit),
-                "bootloader"
-            )),
-            "BDE2639D26E13345|promicro_nrf52840,supermini_nrf52840|bootloader"
-        );
     }
 
     #[test]

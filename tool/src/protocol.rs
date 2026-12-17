@@ -230,7 +230,8 @@ pub(crate) fn read_board(payload: &[u8]) -> Result<BoardReply> {
     })
 }
 
-/// Only lowercase letters, digits and underscores, because the installer puts the name in a download's URL and file name.
+/// Only lowercase letters, digits and underscores, because the release puts the name in its files'
+/// names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZephyrBoard(Cow<'static, str>);
 
