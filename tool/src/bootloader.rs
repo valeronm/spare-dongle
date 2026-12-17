@@ -1,3 +1,6 @@
+use std::num::NonZeroU8;
+use std::sync::LazyLock;
+
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
@@ -67,21 +70,28 @@ fn pinned(pin: &str) -> Result<Vec<Pinned>> {
     Ok(out)
 }
 
-pub fn update_file(board: &ZephyrBoard) -> Result<Option<String>> {
-    Ok(pinned(PIN)?
-        .into_iter()
+/// A test reads the pin, so one that fails to read never ships.
+static UPDATES: LazyLock<Vec<Pinned>> =
+    LazyLock::new(|| pinned(PIN).expect("the bootloader pin reads"));
+static RELEASE: LazyLock<([u8; 3], NonZeroU8)> = LazyLock::new(|| {
+    let (tag, _) = entries(PIN).expect("the bootloader pin reads");
+    release_of(tag).unwrap_or_else(|| panic!("the bootloader pin's tag {tag} names no release"))
+});
+
+pub fn update_file(board: &ZephyrBoard) -> Option<&'static str> {
+    UPDATES
+        .iter()
         .find(|p| p.board == *board)
-        .map(|p| p.file))
+        .map(|p| p.file.as_str())
 }
 
 /// The bootloader release the pin names, as its version and revision.
-pub fn pinned_release() -> Result<([u8; 3], std::num::NonZeroU8)> {
-    let (tag, _) = entries(PIN)?;
-    release_of(tag).with_context(|| format!("the bootloader pin's tag {tag} names no release"))
+pub fn pinned_release() -> ([u8; 3], NonZeroU8) {
+    *RELEASE
 }
 
 /// A fork's tag is `<version>-spare.<revision>`.
-fn release_of(tag: &str) -> Option<([u8; 3], std::num::NonZeroU8)> {
+fn release_of(tag: &str) -> Option<([u8; 3], NonZeroU8)> {
     let (version, revision) = tag.split_once("-spare.")?;
     Some((
         crate::format::read_version(version)?,
@@ -119,14 +129,18 @@ fn check_pinned_against<'a>(
 }
 
 pub fn update(file: &[u8]) -> Result<Update> {
-    update_from(PIN, file)
+    update_among(&UPDATES, file)
 }
 
+#[cfg(test)]
 fn update_from(pin: &str, file: &[u8]) -> Result<Update> {
-    let mut all = pinned(pin)?;
+    update_among(&pinned(pin)?, file)
+}
+
+fn update_among(all: &[Pinned], file: &[u8]) -> Result<Update> {
     let digest = hex(&Sha256::digest(file));
     let Some(at) = all.iter().position(|p| p.digest == digest) else {
-        let names: Vec<_> = all.into_iter().map(|p| p.file).collect();
+        let names: Vec<_> = all.iter().map(|p| p.file.as_str()).collect();
         bail!(
             "it is none of the bootloader updates this tool installs: {}",
             names.join(", ")
@@ -151,10 +165,10 @@ fn update_from(pin: &str, file: &[u8]) -> Result<Update> {
         found = true;
     }
     ensure!(found, "it holds nothing in the bootloader's region");
-    let p = all.swap_remove(at);
+    let p = &all[at];
     Ok(Update {
-        board: p.board,
-        tag: p.tag,
+        board: p.board.clone(),
+        tag: p.tag.clone(),
         image,
     })
 }
@@ -229,7 +243,7 @@ mod tests {
 
     #[test]
     fn the_real_pin_names_an_update_for_each_known_board() {
-        let pinned = pinned(PIN).unwrap();
+        let pinned = &*UPDATES;
         assert_eq!(pinned.len(), 3);
         let known = [&PRO_MICRO, &SUPERMINI, &HOLYIOT];
         assert!(pinned.iter().all(|p| known.contains(&&p.board)));

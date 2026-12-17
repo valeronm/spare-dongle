@@ -56,7 +56,7 @@ pub fn carried() -> Option<Carried> {
     crate::images::embedded().ok()??;
     Some(Carried {
         firmware: crate::format::read_version(env!("CARGO_PKG_VERSION"))?,
-        bootloader: crate::bootloader::pinned_release().ok()?,
+        bootloader: crate::bootloader::pinned_release(),
     })
 }
 
@@ -365,7 +365,7 @@ pub(crate) mod tests {
     #[test]
     fn the_pin_names_its_bootloader_release() {
         assert_eq!(
-            crate::bootloader::pinned_release().unwrap(),
+            crate::bootloader::pinned_release(),
             ([0, 11, 0], NonZeroU8::new(1).unwrap())
         );
     }

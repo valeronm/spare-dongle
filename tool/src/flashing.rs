@@ -121,7 +121,7 @@ pub fn carried(images: &images::Images, named: &ZephyrBoard, bootloader: bool) -
 
 pub fn carried_update(images: &images::Images, board: &ZephyrBoard) -> Result<bootloader::Update> {
     let bytes = images
-        .bootloader_update(board)?
+        .bootloader_update(board)
         .with_context(|| format!("this spare-dongle carries no bootloader update for {board}"))?;
     bootloader::update(bytes)
 }

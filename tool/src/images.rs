@@ -72,10 +72,10 @@ impl Images {
         self.file(&firmware_name(board))
     }
 
-    pub fn bootloader_update(&self, board: &ZephyrBoard) -> Result<Option<&[u8]>> {
-        Ok(crate::bootloader::update_file(board)?
-            .and_then(|name| self.file(&name))
-            .map(|(_, bytes)| bytes))
+    pub fn bootloader_update(&self, board: &ZephyrBoard) -> Option<&[u8]> {
+        crate::bootloader::update_file(board)
+            .and_then(|name| self.file(name))
+            .map(|(_, bytes)| bytes)
     }
 
     #[cfg(test)]
@@ -170,10 +170,7 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(images.firmware(&SUPERMINI), Some((name.as_str(), &fw[..])));
-        assert_eq!(
-            images.bootloader_update(&SUPERMINI).unwrap(),
-            Some(&update[..])
-        );
+        assert_eq!(images.bootloader_update(&SUPERMINI), Some(&update[..]));
         assert_eq!(images.firmware(&PRO_MICRO), None);
     }
 
