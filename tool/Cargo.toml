@@ -22,4 +22,8 @@ tar = "0.4"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# kqueue, which crossterm's default reader waits with, refuses /dev/tty; use-dev-tty waits with select().
+[target.'cfg(target_os = "macos")'.dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["use-dev-tty"] }
+
 [lints]

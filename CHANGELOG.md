@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- On macOS the tool runs with its input from `/dev/tty`, as the installer opens it, where it
+  stopped with "Failed to initialize input reader".
+
 ## [0.15.0] - 2026-12-17
 
 ### Added
@@ -507,6 +514,7 @@ First release.
 - `open-dongle flash` writes firmware to a running dongle, a board in its bootloader, or a new
   board.
 
+[Unreleased]: https://github.com/valeronm/spare-dongle/compare/v0.15.0...HEAD
 [0.15.0]: https://github.com/valeronm/spare-dongle/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/valeronm/spare-dongle/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/valeronm/spare-dongle/compare/v0.12.0...v0.13.0
