@@ -25,6 +25,9 @@ flash` puts either image on either board, saying so when the board runs the othe
 other board's image, a board works but its LED stays dark, because the two boards have their LEDs on
 different pins.
 
+To correct a board set up as the other one, run `spare-dongle flash --board supermini_nrf52840
+--bootloader`, or `--board promicro_nrf52840` for a Pro Micro.
+
 ## HOLYIOT
 
 The HOLYIOT dongle ships with Nordic's USB DFU bootloader from the nRF5 SDK, and SpareDongle runs
