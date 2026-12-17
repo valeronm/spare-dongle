@@ -18,6 +18,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       ncs: ${{ steps.v.outputs.ncs }}
       rust: ${{ steps.v.outputs.rust }}
+      boards: ${{ steps.v.outputs.boards }}
     steps:
       - uses: actions/checkout@v7
       - id: v
@@ -25,8 +26,9 @@ jobs:
           version=$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' tool/Cargo.toml | head -n1)
           ncs=$(sed -n 's/^NCS_VERSION = "\(.*\)"$/\1/p' mise.toml)
           rust=$(tools/rust-version.sh)
-          if [ -z "$version" ] || [ -z "$ncs" ] || [ -z "$rust" ]; then
-            echo "::error::read version '$version' from tool/Cargo.toml, NCS_VERSION '$ncs' and rust '$rust' from mise.toml"
+          boards=$(sed -n 's/^RELEASE_BOARDS = "\(.*\)"$/\1/p' mise.toml)
+          if [ -z "$version" ] || [ -z "$ncs" ] || [ -z "$rust" ] || [ -z "$boards" ]; then
+            echo "::error::read version '$version' from tool/Cargo.toml, NCS_VERSION '$ncs', rust '$rust' and RELEASE_BOARDS '$boards' from mise.toml"
             exit 1
           fi
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
@@ -42,6 +44,7 @@ jobs:
             echo "version=$version"
             echo "ncs=$ncs"
             echo "rust=$rust"
+            echo "boards=$boards"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
@@ -71,8 +74,7 @@ jobs:
     env:
       NCS: ${{ needs.check.outputs.ncs }}
       VERSION: ${{ needs.check.outputs.version }}
-      # Each entry's name before the first `/` must be a board in the tool's table of known boards.
-      BOARDS: promicro_nrf52840/nrf52840/uf2 supermini_nrf52840 holyiot_nrf52840_usb
+      BOARDS: ${{ needs.check.outputs.boards }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -105,16 +107,41 @@ jobs:
           name: firmware
           path: spare-dongle-*.uf2
 
+  # Every tool build embeds images.tar.xz, so it is checked complete once, before they start.
+  bundle:
+    needs: [firmware, bootloader]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: images
+      - uses: actions/download-artifact@v8
+        with:
+          name: bootloader
+          path: images
+      - run: tools/bundle-images.sh images.tar.xz images
+      - run: SPARE_DONGLE_IMAGES="$PWD/images.tar.xz" cargo test --locked -p spare-dongle the_embedded_images_are_complete -- --ignored
+      - uses: actions/upload-artifact@v7
+        with:
+          name: images
+          path: images.tar.xz
+
   tool-linux:
-    needs: check
+    needs: [check, bundle]
     runs-on: ubuntu-latest
     env:
       DIR: spare-dongle-${{ needs.check.outputs.version }}-x86_64-linux
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: images
       - run: rustup target add x86_64-unknown-linux-musl
-      - run: cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path tool/Cargo.toml
+      - run: SPARE_DONGLE_IMAGES="$PWD/images.tar.xz" cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path tool/Cargo.toml
       - run: |
           mkdir "$DIR"
           cp target/x86_64-unknown-linux-musl/release/spare-dongle LICENSE tools/udev/70-spare-dongle.rules "$DIR"/
@@ -125,14 +152,17 @@ jobs:
           path: spare-dongle-*.tar.gz
 
   tool-macos:
-    needs: check
+    needs: [check, bundle]
     runs-on: macos-latest
     env:
       DIR: spare-dongle-${{ needs.check.outputs.version }}-aarch64-macos
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-      - run: cargo build --release --locked --manifest-path tool/Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          name: images
+      - run: SPARE_DONGLE_IMAGES="$PWD/images.tar.xz" cargo build --release --locked --manifest-path tool/Cargo.toml
       - run: |
           mkdir "$DIR"
           cp target/release/spare-dongle LICENSE "$DIR"/
@@ -143,7 +173,7 @@ jobs:
           path: spare-dongle-*.tar.gz
 
   tool-windows:
-    needs: check
+    needs: [check, bundle]
     runs-on: windows-latest
     defaults:
       run:
@@ -157,7 +187,10 @@ jobs:
       - run: |
           rustup toolchain install "${{ needs.check.outputs.rust }}" --profile minimal
           rustup default "${{ needs.check.outputs.rust }}"
-      - run: cargo build --release --locked --manifest-path tool/Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          name: images
+      - run: SPARE_DONGLE_IMAGES="$PWD/images.tar.xz" cargo build --release --locked --manifest-path tool/Cargo.toml
       - run: |
           mkdir "$DIR"
           cp target/release/spare-dongle.exe LICENSE "$DIR"/

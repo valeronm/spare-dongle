@@ -209,6 +209,13 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a build given SPARE_DONGLE_IMAGES"]
+    fn the_embedded_images_are_complete() {
+        let images = embedded().unwrap().expect("this build carries no images");
+        images.check().unwrap();
+    }
+
+    #[test]
     fn a_stream_that_is_not_xz_is_refused() {
         assert!(Images::decode(b"not xz").is_err());
     }

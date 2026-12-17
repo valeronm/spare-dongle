@@ -777,9 +777,10 @@ mod tests {
 
     #[test]
     fn each_known_board_is_released_and_named_as_its_build_names_it() {
-        let released = RELEASE
+        let released = include_str!("../../mise.toml")
             .lines()
-            .find_map(|l| l.trim().strip_prefix("BOARDS: "))
+            .find_map(|l| l.strip_prefix("RELEASE_BOARDS = \""))
+            .and_then(|l| l.strip_suffix('"'))
             .unwrap();
         let mut released: Vec<_> = released
             .split_whitespace()

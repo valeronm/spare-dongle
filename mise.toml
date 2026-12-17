@@ -12,6 +12,8 @@ NCS_VERSION = "v3.4.2"
 NCS_DIR = "{{ env.NCS_ROOT }}/{{ env.NCS_VERSION }}"
 BOARD = "promicro_nrf52840/nrf52840/uf2"
 FIRMWARE_BUILD = "{{ config_root }}/build/app"
+# Each entry's name before the first `/` must be a board in the tool's table of known boards.
+RELEASE_BOARDS = "promicro_nrf52840/nrf52840/uf2 supermini_nrf52840 holyiot_nrf52840_usb"
 _.python.venv = { path = ".venv", create = true }
 
 [tasks.setup]
@@ -40,6 +42,25 @@ if [ -n "${usage_board:-}" ]; then
 else
 	tools/build-firmware.sh "$NCS_DIR" "$FIRMWARE_BUILD"
 fi
+'''
+
+[tasks.bundle]
+description = "Build each released board's firmware and pack it with the pinned bootloader files into build/images.tar.xz, for SPARE_DONGLE_IMAGES"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+version=$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' tool/Cargo.toml | head -n1)
+rm -rf build/images
+mkdir -p build/images
+for board in $RELEASE_BOARDS; do
+	name=${board%%/*}
+	BOARD=$board tools/build-firmware.sh "$NCS_DIR" "build/$name"
+	cp "build/$name/zephyr/zephyr.uf2" "build/images/spare-dongle-$version-$name.uf2"
+done
+tools/bootloader-files.sh build/images
+tools/bundle-images.sh build/images.tar.xz build/images
+SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz" cargo test --locked -p spare-dongle \
+	the_embedded_images_are_complete -- --ignored
 '''
 
 [tasks.test]
