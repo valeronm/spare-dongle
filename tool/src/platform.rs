@@ -1,8 +1,6 @@
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
-use std::path::{Path, PathBuf};
-
 #[cfg(target_os = "linux")]
 use anyhow::bail;
 use anyhow::{Context, Result};
@@ -43,35 +41,26 @@ pub fn wait_for_access(_path: &str) -> Result<()> {
 
 pub const UDEV_RULE: &str = include_str!("../../tools/udev/70-spare-dongle.rules");
 
-/// Where the tool leaves the udev rule for the commands to copy, under the home directory `home`.
-fn rule_path(home: &Path) -> PathBuf {
-    let tool = crate::TOOL;
-    home.join(format!(".local/share/{tool}/70-{tool}.rules"))
-}
-
-/// Writes the udev rule where the commands copy it from, and returns that path.
-fn write_udev_rule(home: &Path) -> Result<PathBuf> {
-    let rule = rule_path(home);
-    if let Some(dir) = rule.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
-    std::fs::write(&rule, UDEV_RULE).with_context(|| format!("writing {}", rule.display()))?;
-    Ok(rule)
-}
-
-/// The commands that install the rule at `rule`, as their arguments.
-fn udev_argv(rule: &Path) -> [Vec<String>; 3] {
+/// The commands that install the rule, as their arguments and what each reads on stdin.
+fn udev_argv() -> [(Vec<String>, Option<&'static str>); 3] {
     let args = |args: &[&str]| args.iter().map(|a| a.to_string()).collect();
+    let tool = crate::TOOL;
     [
-        args(&["sudo", "cp", &rule.to_string_lossy(), "/etc/udev/rules.d/"]),
-        args(&["sudo", "udevadm", "control", "--reload"]),
-        args(&[
-            "sudo",
-            "udevadm",
-            "trigger",
-            "--subsystem-match=hidraw",
-            "--subsystem-match=tty",
-        ]),
+        (
+            args(&["sudo", "tee", &format!("/etc/udev/rules.d/70-{tool}.rules")]),
+            Some(UDEV_RULE),
+        ),
+        (args(&["sudo", "udevadm", "control", "--reload"]), None),
+        (
+            args(&[
+                "sudo",
+                "udevadm",
+                "trigger",
+                "--subsystem-match=hidraw",
+                "--subsystem-match=tty",
+            ]),
+            None,
+        ),
     ]
 }
 
@@ -80,16 +69,26 @@ pub fn udev_command() -> String {
     format!("{} udev", crate::TOOL)
 }
 
-/// Writes the rule and runs the commands that install it, in the terminal so that sudo can ask
-/// for the password; stops at the first that fails.
+/// Runs the commands that install the rule, in the terminal so that sudo can ask for the
+/// password; stops at the first that fails.
 pub fn install_udev_rule() -> Result<()> {
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
-    let rule = write_udev_rule(Path::new(&home))?;
-    for argv in udev_argv(&rule) {
-        let status = std::process::Command::new(&argv[0])
-            .args(&argv[1..])
-            .status()
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    for (argv, input) in udev_argv() {
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        if input.is_some() {
+            command.stdin(Stdio::piped()).stdout(Stdio::null());
+        }
+        let mut child = command
+            .spawn()
             .with_context(|| format!("running {}", argv.join(" ")))?;
+        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+            stdin
+                .write_all(input.as_bytes())
+                .with_context(|| format!("writing the rule to {}", argv.join(" ")))?;
+        }
+        let status = child.wait()?;
         anyhow::ensure!(status.success(), "{} failed: {status}", argv.join(" "));
     }
     Ok(())
@@ -174,12 +173,15 @@ mod tests {
     }
 
     #[test]
-    fn the_rule_is_written_where_the_commands_copy_it_from() {
-        let home = std::env::temp_dir().join(format!("spare-dongle-home-{}", std::process::id()));
-        let rule = write_udev_rule(&home).unwrap();
-        assert_eq!(std::fs::read_to_string(&rule).unwrap(), UDEV_RULE);
-        assert_eq!(udev_argv(&rule)[0][2], rule.to_str().unwrap());
-        assert_eq!(write_udev_rule(&home).unwrap(), rule);
-        std::fs::remove_dir_all(&home).unwrap();
+    fn sudo_writes_the_rule_into_udevs_rules_with_tee() {
+        assert_eq!(
+            udev_argv()[0],
+            (
+                ["sudo", "tee", "/etc/udev/rules.d/70-spare-dongle.rules"]
+                    .map(String::from)
+                    .to_vec(),
+                Some(UDEV_RULE),
+            )
+        );
     }
 }
