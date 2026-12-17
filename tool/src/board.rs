@@ -386,6 +386,8 @@ fn location(kind: &Kind) -> &str {
     }
 }
 
+pub const RETURN_WAIT: Duration = Duration::from_secs(10);
+
 pub fn wait_for(serial: &str, state: State, timeout: Duration) -> Result<Board> {
     let deadline = Instant::now() + timeout;
     loop {

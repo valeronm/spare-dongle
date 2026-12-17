@@ -1,8 +1,17 @@
-use anyhow::{Result, bail, ensure};
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail, ensure};
+
+use crate::board::{self, RETURN_WAIT, State};
 use crate::format::Flashing;
-use crate::protocol::Loader;
-use crate::{board, bootloader, uf2};
+use crate::protocol::{Loader, Running, Status, VersionMismatch};
+use crate::{bootloader, device, dfu, sdfu, uf2};
+
+/// The Adafruit bootloader stops answering if its drive is read during an upload, and the host
+/// scans the drive 1-2 s after the bootloader starts.
+const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
 
 /// The files to write, checked against each other before any board is looked for.
 pub struct Files {
@@ -61,6 +70,131 @@ pub fn plan(files: Files, runs: &board::Runs) -> Result<Plan> {
         check_fits(start, files.image.loader)?;
     }
     Ok(Plan { files })
+}
+
+pub enum Step<'a> {
+    InstallingBootloader {
+        tag: &'a str,
+    },
+    /// Bytes sent of the image being uploaded, bootloader or firmware.
+    Uploading {
+        done: usize,
+        total: usize,
+    },
+    UploadDone,
+    BootloaderInstalled {
+        tag: &'a str,
+    },
+    /// The firmware's watchdog restarted the bootloader while it erased.
+    UploadingAgain,
+}
+
+/// What the board runs once it is back: its status and identity, or why its status did not read.
+pub type Reached = std::result::Result<(Status, Running), VersionMismatch>;
+
+/// Restarts `board` into its bootloader if needed, checks the image fits the bootloader reached,
+/// installs the bootloader update if planned, uploads, waits for the board by serial and reads it.
+pub fn run(board: &board::Board, plan: Plan, report: &mut dyn FnMut(Step)) -> Result<Reached> {
+    let (image, update) = plan.into_parts();
+    let (loader, port) = board::into_bootloader(board)?;
+    check_fits(board::app_start(loader), image.loader)
+        .context("the board stays in its bootloader until firmware built for it is flashed")?;
+    let image = image.bytes;
+    let port = match &update {
+        Some(update) => install_bootloader(&board.serial, &port, update, report)?,
+        None => port,
+    };
+    match loader {
+        Loader::Adafruit => upload_adafruit(&board.serial, &port, &image, report).context(
+            "the upload broke off; the board stays in its bootloader until it is unplugged and \
+             plugged back in, then run flash again",
+        ),
+        Loader::Nordic => sdfu::upload(&mut open_bootloader(&port)?, &image, &mut |done, total| {
+            report(Step::Uploading { done, total })
+        })
+        .context(
+            "the upload broke off; the board stays in its bootloader, even across a replug, \
+             until flash runs again",
+        ),
+    }?;
+    report(Step::UploadDone);
+    board::wait_for(&board.serial, State::Dongle, RETURN_WAIT).context(
+        "the board did not come back after flashing; if a replug doesn't bring it back, this \
+         firmware can't run on it",
+    )?;
+    let mut dongle = device::open_unchecked(Some(&board.serial))?;
+    Ok(match dongle.read_status()? {
+        Ok(status) => Ok((status, dongle.board()?.running()?)),
+        Err(mismatch) => Err(mismatch),
+    })
+}
+
+fn open_bootloader(port: &str) -> Result<Box<dyn serialport::SerialPort>> {
+    let mut bootloader = board::open_port(port, 115_200)?;
+    bootloader
+        .write_data_terminal_ready(true)
+        .context("raising DTR")?;
+    Ok(bootloader)
+}
+
+/// Returns the port of the new bootloader, which waits for firmware since the update overwrote
+/// the old.
+fn install_bootloader(
+    serial: &str,
+    port: &str,
+    update: &bootloader::Update,
+    report: &mut dyn FnMut(Step),
+) -> Result<String> {
+    report(Step::InstallingBootloader { tag: &update.tag });
+    upload(port, dfu::Target::Bootloader, &update.image, report).context(
+        "the bootloader update broke off; the board keeps its old bootloader and waits in it, \
+         so run flash again",
+    )?;
+    report(Step::UploadDone);
+    let port = board::back_in_bootloader(serial).context(
+        "the board did not come back after its bootloader update; if it waits in its old \
+         bootloader the update did not take, so run flash again",
+    )?;
+    report(Step::BootloaderInstalled { tag: &update.tag });
+    Ok(port)
+}
+
+fn upload_adafruit(
+    serial: &str,
+    port: &str,
+    image: &[u8],
+    report: &mut dyn FnMut(Step),
+) -> Result<()> {
+    match upload(port, dfu::Target::Application, image, report) {
+        // A dongle's watchdog cannot be stopped and keeps counting in the bootloader, which does
+        // not feed it while it erases; after that restart no watchdog runs.
+        Err(e) if e.is::<dfu::LostWhileErasing>() => {
+            report(Step::UploadingAgain);
+            upload(
+                &board::back_in_bootloader(serial)?,
+                dfu::Target::Application,
+                image,
+                report,
+            )
+        }
+        other => other,
+    }
+}
+
+fn upload(
+    port: &str,
+    target: dfu::Target,
+    image: &[u8],
+    report: &mut dyn FnMut(Step),
+) -> Result<()> {
+    std::thread::sleep(BOOTLOADER_SETTLE);
+    dfu::upload(
+        &mut open_bootloader(port)?,
+        target,
+        image,
+        &mut std::thread::sleep,
+        &mut |done, total| report(Step::Uploading { done, total }),
+    )
 }
 
 /// An image that does not name its board passes.

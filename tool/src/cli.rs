@@ -7,9 +7,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use chrono::Local;
 use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 
-use crate::board::{self, State};
+use crate::board;
+use crate::board::RETURN_WAIT;
 use crate::device::{self, Device, Refused, Transport};
-use crate::flashing::{self, check_fits};
+use crate::flashing;
 use crate::format::{
     LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
     describe_event, device_security, flash_question, flashed, hex, joined, last_packet, latency,
@@ -18,11 +19,11 @@ use crate::format::{
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
-    Action, Counter, Detail, DeviceKind, ErrorCode, Link, Loader, Minute, NOISE_BUCKETS,
-    NoiseChannel, PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown,
-    Status, StoredDevice, Watch, shown_slots,
+    Action, Counter, Detail, DeviceKind, ErrorCode, Link, Minute, NOISE_BUCKETS, NoiseChannel,
+    PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown, Status,
+    StoredDevice, Watch, shown_slots,
 };
-use crate::{bootloader, dfu, format, sdfu, style, uf2};
+use crate::{bootloader, format, style, uf2};
 use ratatui::style::Style;
 
 /// Prints `s`'s link-wide lines and a section per shown slot, asking the dongle for the slots
@@ -792,11 +793,6 @@ pub fn action<T: Transport>(dev: &mut Device<T>, action: Action, yes: bool) -> R
     Ok(())
 }
 
-const RETURN_WAIT: Duration = Duration::from_secs(10);
-/// The Adafruit bootloader stops answering if its drive is read during an upload, and the host
-/// scans the drive 1-2 s after the bootloader starts.
-const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
-
 /// Checks `file` and `update` before any board is touched, then restarts the board into its
 /// bootloader if needed, installs `update` if given, uploads, and waits for the firmware to
 /// report back.
@@ -830,115 +826,118 @@ pub fn flash(file: &Path, update: Option<&Path>, serial: Option<&str>, yes: bool
     )? {
         return Ok(());
     }
-    let (image, update) = plan.into_parts();
-    let (loader, port) = board::into_bootloader(&board)?;
-    check_fits(board::app_start(loader), image.loader)
-        .context("the board stays in its bootloader until firmware built for it is flashed")?;
-    let image = image.bytes;
-    let port = match &update {
-        Some(update) => install_bootloader(&board.serial, &port, update)?,
-        None => port,
-    };
-    match loader {
-        Loader::Adafruit => upload_adafruit(&board.serial, &port, &image).context(
-            "the upload broke off; the board stays in its bootloader until it is unplugged and \
-             plugged back in, then run flash again",
-        ),
-        Loader::Nordic => sdfu::upload(&mut open_bootloader(&port)?, &image, &mut show_progress())
-            .context(
-                "the upload broke off; the board stays in its bootloader, even across a replug, \
-             until flash runs again",
-            ),
-    }?;
-    println!();
-    board::wait_for(&board.serial, State::Dongle, RETURN_WAIT).context(
-        "the board did not come back after flashing; if a replug doesn't bring it back, this \
-         firmware can't run on it",
-    )?;
-    let mut dongle = device::open_unchecked(Some(&board.serial))?;
-    let reached = match dongle.read_status()? {
-        Ok(status) => Ok((status, dongle.board()?.running()?)),
-        Err(mismatch) => Err(mismatch),
-    };
+    let mut printer = Printer::new(std::io::stdout());
+    let reached = flashing::run(&board, plan, &mut |step| {
+        let _ = printer.step(step);
+    })?;
     println!("{}", flashed(reached));
     Ok(())
 }
 
-fn open_bootloader(port: &str) -> Result<Box<dyn serialport::SerialPort>> {
-    let mut bootloader = board::open_port(port, 115_200)?;
-    bootloader
-        .write_data_terminal_ready(true)
-        .context("raising DTR")?;
-    Ok(bootloader)
+struct Printer<W: Write> {
+    out: W,
+    shown_percent: Option<usize>,
 }
 
-fn show_progress() -> impl FnMut(usize, usize) {
-    let mut shown = None;
-    move |done, total| {
-        let percent = done * 100 / total;
-        if shown != Some(percent) {
-            shown = Some(percent);
-            print!("\ruploading {percent:3}%");
-            let _ = std::io::stdout().flush();
+impl<W: Write> Printer<W> {
+    fn new(out: W) -> Self {
+        Printer {
+            out,
+            shown_percent: None,
         }
     }
-}
 
-/// Returns the port of the new bootloader, which waits for firmware since the update overwrote
-/// the old.
-fn install_bootloader(serial: &str, port: &str, update: &bootloader::Update) -> Result<String> {
-    println!("installing bootloader {}", update.tag);
-    upload(port, dfu::Target::Bootloader, &update.image).context(
-        "the bootloader update broke off; the board keeps its old bootloader and waits in it, \
-         so run flash again",
-    )?;
-    println!();
-    let port = board::back_in_bootloader(serial).context(
-        "the board did not come back after its bootloader update; if it waits in its old \
-         bootloader the update did not take, so run flash again",
-    )?;
-    println!("bootloader {} installed; flashing the firmware", update.tag);
-    Ok(port)
-}
-
-fn upload_adafruit(serial: &str, port: &str, image: &[u8]) -> Result<()> {
-    match upload(port, dfu::Target::Application, image) {
-        // A dongle's watchdog cannot be stopped and keeps counting in the bootloader, which does
-        // not feed it while it erases; after that restart no watchdog runs.
-        Err(e) if e.is::<dfu::LostWhileErasing>() => {
-            println!(
-                "the firmware's watchdog restarted the bootloader while it erased; uploading again"
-            );
-            upload(
-                &board::back_in_bootloader(serial)?,
-                dfu::Target::Application,
-                image,
-            )
+    fn step(&mut self, step: flashing::Step) -> std::io::Result<()> {
+        use flashing::Step;
+        if !matches!(step, Step::Uploading { .. }) {
+            self.shown_percent = None;
         }
-        other => other,
+        match step {
+            Step::InstallingBootloader { tag } => writeln!(self.out, "installing bootloader {tag}"),
+            Step::Uploading { done, total } => {
+                let percent = done * 100 / total;
+                if self.shown_percent == Some(percent) {
+                    return Ok(());
+                }
+                self.shown_percent = Some(percent);
+                write!(self.out, "\ruploading {percent:3}%")?;
+                self.out.flush()
+            }
+            Step::UploadDone => writeln!(self.out),
+            Step::BootloaderInstalled { tag } => writeln!(
+                self.out,
+                "bootloader {tag} installed; flashing the firmware"
+            ),
+            Step::UploadingAgain => {
+                writeln!(
+                    self.out,
+                    "the firmware's watchdog restarted the bootloader while it erased; uploading \
+                     again"
+                )
+            }
+        }
     }
-}
-
-fn upload(port: &str, target: dfu::Target, image: &[u8]) -> Result<()> {
-    std::thread::sleep(BOOTLOADER_SETTLE);
-    dfu::upload(
-        &mut open_bootloader(port)?,
-        target,
-        image,
-        &mut std::thread::sleep,
-        &mut show_progress(),
-    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flashing::Step;
+
     use crate::device::tests::{Fake, error_part, parts};
     use crate::protocol::tests::{
         awaited, clicked, clicked_entered, held, mouse_status, nuphy, opened, running, status_of,
         status_with_window, unifying, unpaired,
     };
     use crate::protocol::{Command, DeviceKind, Pairing, Protocol, SlotDevice};
+
+    #[test]
+    fn the_printer_writes_each_step_as_its_line() {
+        let tag = "0.11.0-spare.1";
+        let mut printer = Printer::new(Vec::new());
+        for step in [
+            Step::InstallingBootloader { tag },
+            Step::Uploading {
+                done: 0,
+                total: 100,
+            },
+            Step::Uploading {
+                done: 1,
+                total: 100,
+            },
+            Step::Uploading {
+                done: 1,
+                total: 100,
+            },
+            Step::Uploading {
+                done: 100,
+                total: 100,
+            },
+            Step::UploadDone,
+            Step::BootloaderInstalled { tag },
+            Step::Uploading {
+                done: 50,
+                total: 100,
+            },
+            Step::UploadingAgain,
+            Step::Uploading {
+                done: 100,
+                total: 100,
+            },
+            Step::UploadDone,
+        ] {
+            printer.step(step).unwrap();
+        }
+        assert_eq!(
+            String::from_utf8(printer.out).unwrap(),
+            "installing bootloader 0.11.0-spare.1\n\
+             \ruploading   0%\ruploading   1%\ruploading 100%\n\
+             bootloader 0.11.0-spare.1 installed; flashing the firmware\n\
+             \ruploading  50%the firmware's watchdog restarted the bootloader while it erased; \
+             uploading again\n\
+             \ruploading 100%\n"
+        );
+    }
 
     #[test]
     fn the_pairing_row_names_the_picked_device() {

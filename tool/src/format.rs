@@ -1,4 +1,3 @@
-use anyhow::Result;
 use chrono::{DateTime, Duration, Local};
 
 use crate::board::Runs;
@@ -7,8 +6,7 @@ use crate::protocol::{
     Action, AddrParts, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState,
     Detail, DeviceKind, Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice, Latency, Link,
     LinkParams, Moved, Noise, Pairing, PairingWindow, PasskeyEntry, Phy, Protocol, Running,
-    STRONG_DBM, Slot, SoftDevice, Status, StoredDevice, Up, VersionMismatch, Watch, Wheel,
-    bucket_floor,
+    STRONG_DBM, Slot, SoftDevice, Status, StoredDevice, Up, Watch, Wheel, bucket_floor,
 };
 use crate::uf2::Release;
 
@@ -1003,7 +1001,7 @@ pub fn wall_clock(now: DateTime<Local>, uptime_now_ms: u64, at_ms: u64) -> DateT
 }
 
 /// Firmware in a protocol this tool cannot read still counts as flashed.
-pub fn flashed(reached: Result<(Status, Running), VersionMismatch>) -> String {
+pub fn flashed(reached: crate::flashing::Reached) -> String {
     match reached {
         Ok((s, running)) => format!(
             "flashed; {} {} running, up {}",
