@@ -184,6 +184,8 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
+    // Windows joins the path with a backslash.
+    #[cfg(unix)]
     #[test]
     fn the_displayed_commands_are_the_ones_run_with_home_as_a_tilde() {
         let shown = udev_commands();
