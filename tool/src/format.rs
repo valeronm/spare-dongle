@@ -270,13 +270,17 @@ pub fn pairing_how(protocol: Protocol) -> &'static str {
     }
 }
 
+pub fn upload_percent(done: usize, total: usize) -> usize {
+    done * 100 / total.max(1)
+}
+
 /// What a flash is doing at `step`, for the command line and the progress screen alike.
 pub fn flash_step(step: &crate::flashing::Step) -> String {
     use crate::flashing::Step;
     match step {
         Step::InstallingBootloader { tag } => format!("installing bootloader {tag}"),
         Step::Uploading { done, total } => {
-            format!("uploading {:3}%", done * 100 / total.max(&1))
+            format!("uploading {:3}%", upload_percent(*done, *total))
         }
         Step::UploadDone => "waiting for the board to start".into(),
         Step::BootloaderInstalled { tag } => {

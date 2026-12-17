@@ -940,9 +940,7 @@ fn files_from(
         Err(image) => image,
     };
     let update = if bootloader {
-        let Some(release) = image.release(&name) else {
-            bail!("--bootloader needs firmware that names its board; this firmware does not");
-        };
+        let release = flashing::named_for_bootloader(image.release(&name))?;
         Some(flashing::carried_update(carried()?, &release.board)?)
     } else {
         None
@@ -1041,7 +1039,7 @@ impl<W: Write> Printer<W> {
         }
         match step {
             Step::Uploading { done, total } => {
-                let percent = done * 100 / total;
+                let percent = format::upload_percent(done, total);
                 if self.shown_percent == Some(percent) {
                     return Ok(());
                 }

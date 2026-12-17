@@ -70,7 +70,7 @@ pub(super) fn first_protocol_choice(running: &Running) -> Modal {
         paragraph(&format!(
             "SpareDongle {} installed on {}. Which keyboard or mouse will it receive?",
             version(running.identity.firmware_version),
-            crate::board::name(&running.board).unwrap_or(running.board.as_str())
+            crate::board::display_name(&running.board)
         )),
         Protocol::ALL
             .into_iter()

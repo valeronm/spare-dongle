@@ -85,8 +85,15 @@ pub fn plan(files: Files, board: board::Board, runs: board::Runs) -> Result<Plan
     Ok(Plan { files, board, runs })
 }
 
+/// Finds `board` again by its serial and checks it still runs what it was checked against.
+pub(crate) fn refind(board: &board::Board, runs: &board::Runs) -> Result<board::Board> {
+    let now = board::pick(board::find()?, Some(&board.serial))?;
+    unchanged(runs, &board::runs_before_flash(&now)?)?;
+    Ok(now)
+}
+
 /// The board's port is left out, since a bootloader that enumerates again may take another.
-pub(crate) fn unchanged(planned: &board::Runs, now: &board::Runs) -> Result<()> {
+fn unchanged(planned: &board::Runs, now: &board::Runs) -> Result<()> {
     if planned == now {
         return Ok(());
     }
@@ -151,8 +158,7 @@ pub fn run(plan: Plan, report: &mut dyn FnMut(Step)) -> Result<Reached> {
         board,
         runs,
     } = plan;
-    let board = &board::pick(board::find()?, Some(&board.serial))?;
-    unchanged(&runs, &board::runs_before_flash(board)?)?;
+    let board = &refind(&board, &runs)?;
     let (loader, port) = board::into_bootloader(board)?;
     check_fits(board::app_start(loader), image.loader)
         .context("the board stays in its bootloader until firmware built for it is flashed")?;
@@ -268,6 +274,10 @@ fn check_board(runs: &board::Runs, release: Option<&uf2::Release>) -> Result<()>
     Ok(())
 }
 
+pub(crate) fn named_for_bootloader<R>(release: Option<R>) -> Result<R> {
+    release.context("--bootloader needs firmware that names its board; this firmware does not")
+}
+
 fn check_update(
     update: &bootloader::Update,
     release: Option<&uf2::Release>,
@@ -279,9 +289,7 @@ fn check_update(
          convert a HOLYIOT under it, run spare-dongle flash with no file",
         board::loader_name(image)
     );
-    let Some(release) = release else {
-        bail!("--bootloader needs firmware that names its board; this firmware does not");
-    };
+    let release = named_for_bootloader(release)?;
     ensure!(
         update.board == release.board,
         "the bootloader update is for {}; the firmware is for {}",

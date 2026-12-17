@@ -17,6 +17,15 @@ use crate::style::BOLT_COLOR;
 use chrono::{DateTime, Local, TimeZone};
 use ratatui::{Terminal, backend::TestBackend};
 
+fn update_parts(
+    identity: Option<&crate::protocol::Identity>,
+    behind: seen::Behind,
+    carried: &crate::seen::Carried,
+    parts: Parts,
+) -> String {
+    update_part_list(identity, behind, carried, parts).join(", ")
+}
+
 fn events(indexes: Range<u32>) -> Vec<(u32, Event)> {
     let event = Event {
         time_ms: 0,

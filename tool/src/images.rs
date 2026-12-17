@@ -153,8 +153,7 @@ mod tests {
     }
 
     fn this_version() -> [u8; 3] {
-        let parts: Vec<u8> = VERSION.split('.').map(|p| p.parse().unwrap()).collect();
-        parts.try_into().unwrap()
+        crate::format::read_version(VERSION).unwrap()
     }
 
     #[test]

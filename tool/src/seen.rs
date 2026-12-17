@@ -87,21 +87,24 @@ pub enum Standing {
 }
 
 impl Standing {
-    pub fn words(&self) -> String {
+    /// The words in parts, which a narrow column wraps between.
+    pub fn parts(&self) -> Vec<String> {
+        let one = |words: &str| vec![words.to_string()];
         match self {
-            Standing::Current => "up to date".into(),
-            Standing::Behind(Behind::Firmware(to)) => format!("update to {}", version(*to)),
-            Standing::Behind(Behind::Bootloader) => "bootloader update available".into(),
-            Standing::Behind(Behind::Both(to)) => {
-                format!("update to {}, bootloader update", version(*to))
-            }
-            Standing::Ahead | Standing::Unknown => String::new(),
-            Standing::ToolBehind => "update spare-dongle".into(),
-            Standing::CantTell => "can't tell which board".into(),
-            Standing::SetUp => "set up".into(),
-            Standing::Convert => "convert bootloader".into(),
-            Standing::CantReach => "can't reach".into(),
-            Standing::NoSerial => "no USB serial".into(),
+            Standing::Current => one("up to date"),
+            Standing::Behind(Behind::Firmware(to)) => vec![format!("update to {}", version(*to))],
+            Standing::Behind(Behind::Bootloader) => one("bootloader update available"),
+            Standing::Behind(Behind::Both(to)) => vec![
+                format!("update to {}", version(*to)),
+                "bootloader update".into(),
+            ],
+            Standing::Ahead | Standing::Unknown => Vec::new(),
+            Standing::ToolBehind => one("update spare-dongle"),
+            Standing::CantTell => one("can't tell which board"),
+            Standing::SetUp => one("set up"),
+            Standing::Convert => one("convert bootloader"),
+            Standing::CantReach => one("can't reach"),
+            Standing::NoSerial => one("no USB serial"),
         }
     }
 }
@@ -290,7 +293,13 @@ pub fn refreshed(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::protocol::{HOLYIOT, Loader, PRO_MICRO, ZephyrBoard, tests::running};
+    use crate::protocol::{HOLYIOT, PRO_MICRO, ZephyrBoard, tests::running};
+
+    impl Standing {
+        pub(crate) fn words(&self) -> String {
+            self.parts().join(", ")
+        }
+    }
 
     const OLDER: Speaks = Speaks::Other(VersionMismatch {
         dongle: diagwire::VERSION - 1,
@@ -432,15 +441,6 @@ pub(crate) mod tests {
         assert_eq!(without(&ours([0, 14, 0], fork(1))), "");
         assert_eq!(without(&dongle([0, 12, 0], fork(1), OLDER)), "");
         assert_eq!(without(&loader(Shown::Stock, false)), "set up");
-    }
-
-    #[test]
-    fn a_board_is_named_as_its_buyer_knows_it() {
-        assert_eq!(crate::board::name(&HOLYIOT), Some("HOLYIOT"));
-        assert_eq!(
-            crate::board::Which::Family(Loader::Adafruit).named(),
-            "Pro Micro/SuperMini"
-        );
     }
 
     fn found(serial: Option<&str>, kind: Kind) -> Found {

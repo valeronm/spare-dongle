@@ -804,23 +804,25 @@ pub(super) fn list_lines(
     carried: Option<&Carried>,
     width: usize,
 ) -> Vec<Line<'static>> {
-    let cells: Vec<[String; 5]> = rows
+    let cells: Vec<([String; 4], Vec<String>)> = rows
         .iter()
         .enumerate()
         .map(|(i, row)| {
-            [
-                (i + 1).to_string(),
-                row.name(),
-                row.runs(),
-                row.protocol().to_string(),
-                standing(&row.seen, carried).words(),
-            ]
+            (
+                [
+                    (i + 1).to_string(),
+                    row.name(),
+                    row.runs(),
+                    row.protocol().to_string(),
+                ],
+                standing(&row.seen, carried).parts(),
+            )
         })
         .collect();
     let widest = |column: usize| {
         cells
             .iter()
-            .map(|c| c[column].chars().count())
+            .map(|(c, _)| c[column].chars().count())
             .max()
             .unwrap_or(0)
     };
@@ -828,7 +830,7 @@ pub(super) fn list_lines(
     cells
         .iter()
         .enumerate()
-        .flat_map(|(i, [n, name, runs, protocol, offer])| {
+        .flat_map(|(i, ([n, name, runs, protocol], offer))| {
             let marker = if i == at { '▸' } else { ' ' };
             let lead = format!(
                 " {marker} {n:>w0$}  {name:<w1$}  {runs:<w2$}  {protocol:<w3$}  ",
@@ -838,15 +840,9 @@ pub(super) fn list_lines(
                 w3 = widths[3],
             );
             let indent = lead.chars().count();
-            let mut parts = flow(
-                offer
-                    .split_inclusive(", ")
-                    .map(|part| part.trim_end().to_string()),
-                " ",
-                width.saturating_sub(indent),
-            )
-            .into_iter()
-            .map(|l| l.to_string());
+            let mut parts = flow(with_commas(offer), " ", width.saturating_sub(indent))
+                .into_iter()
+                .map(|l| l.to_string());
             let first = parts.next().unwrap_or_default();
             let style = if i == at { BOLD } else { Style::new() };
             std::iter::once(format!("{lead}{first}"))
@@ -982,13 +978,25 @@ pub(super) enum Parts {
     Short,
 }
 
+/// Each part but the last with the comma that ends it, so text wrapped between them reads as one.
+fn with_commas(parts: &[String]) -> impl Iterator<Item = String> + '_ {
+    let last = parts.len().saturating_sub(1);
+    parts.iter().enumerate().map(move |(i, part)| {
+        if i < last {
+            format!("{part},")
+        } else {
+            part.clone()
+        }
+    })
+}
+
 /// Each part of an update, with the version it changes from where the firmware reports it.
-pub(super) fn update_parts(
+pub(super) fn update_part_list(
     identity: Option<&crate::protocol::Identity>,
     behind: seen::Behind,
     carried: &Carried,
     parts: Parts,
-) -> String {
+) -> Vec<String> {
     let (to_version, revision) = carried.bootloader;
     let to_loader = crate::format::bootloader_name(&crate::protocol::Bootloader::SpareDongle {
         version: to_version,
@@ -1006,29 +1014,32 @@ pub(super) fn update_parts(
         None => format!("firmware before 0.12.0 → {}", version(to)),
     };
     match behind {
-        seen::Behind::Firmware(to) => firmware(to),
+        seen::Behind::Firmware(to) => vec![firmware(to)],
         // The bootloader update overwrites the firmware, so the firmware goes on again after it.
         seen::Behind::Bootloader => match parts {
-            Parts::All => format!(
-                "{bootloader}, firmware {} written again",
-                version(carried.firmware)
-            ),
-            Parts::Short => bootloader,
+            Parts::All => vec![
+                bootloader,
+                format!("firmware {} written again", version(carried.firmware)),
+            ],
+            Parts::Short => vec![bootloader],
         },
         seen::Behind::Both(to) => match parts {
-            Parts::All => format!("{bootloader}, {}", firmware(to)),
-            Parts::Short => format!("{}, bootloader {to_loader}", firmware(to)),
+            Parts::All => vec![bootloader, firmware(to)],
+            Parts::Short => vec![firmware(to), format!("bootloader {to_loader}")],
         },
     }
 }
 
 /// The dongle panel's update or conversion line, wrapped between its parts under `label`, with
 /// the key that starts it.
-pub(super) fn offer_rows(label: &'static str, parts: &str, width: usize) -> Vec<Line<'static>> {
+pub(super) fn offer_rows(
+    label: &'static str,
+    parts: &[String],
+    width: usize,
+) -> Vec<Line<'static>> {
     let indent = status_label("").chars().count();
-    let pieces = parts
-        .split_inclusive(", ")
-        .map(|part| Line::from(part.trim_end().to_string()))
+    let pieces = with_commas(parts)
+        .map(Line::from)
         .chain([Line::from(vec![Span::styled(
             "u",
             Style::new().fg(super::modal::HINT_COLOR),

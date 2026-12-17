@@ -251,7 +251,7 @@ struct App<T: Transport = device::HidTransport> {
     asking: Option<Asking>,
     /// Why the last flash, or the plan for it, failed; shown on the board's screen until it is
     /// left or flashed again, or in a box when its live view opens.
-    flash_error: Option<String>,
+    screen_error: Option<String>,
     /// The board flashed last, until its live view opens.
     flashed: Option<Flashed>,
 }
@@ -412,7 +412,7 @@ impl<T: Transport> App<T> {
                         std::io::stdout(),
                         ratatui::crossterm::event::EnableBracketedPaste
                     )?;
-                    self.flash_error = installed.err().map(|e| sentence(&error_text(&e)));
+                    self.screen_error = installed.err().map(|e| sentence(&error_text(&e)));
                     last_poll = None;
                 }
                 Some(Outcome::Flash(plan)) => {
@@ -470,32 +470,33 @@ impl<T: Transport> App<T> {
         }
     }
 
+    /// The board restarts while no poll runs, so its row would keep the old read.
+    fn before_restart(&mut self, serial: &str) {
+        self.connection = Connection::Disconnected(None);
+        self.rows
+            .retain(|r| r.found.serial.as_deref() != Some(serial));
+    }
+
     /// Runs `plan`, then follows its board into whatever it runs now.
     fn flash(&mut self, plan: flashing::Plan, report: &mut dyn FnMut(flashing::Step)) {
-        self.connection = Connection::Disconnected(None);
         let serial = plan.board().serial.clone();
+        self.before_restart(&serial);
         self.flashed = Some(Flashed {
-            serial: serial.clone(),
+            serial,
             version: plan.files().flashing().release.map(|r| r.version),
             setup: matches!(plan.runs(), board::Runs::Loader { .. }),
         });
-        // A flash restarts the board while no poll runs, so its row would keep the old read.
-        self.rows
-            .retain(|r| r.found.serial.as_deref() != Some(serial.as_str()));
-        self.flash_error = match self.boards.flash(plan, report) {
+        self.screen_error = match self.boards.flash(plan, report) {
             Ok(Ok(_)) => None,
             Ok(Err(mismatch)) => Some(sentence(&mismatch.to_string())),
             Err(e) => Some(sentence(&error_text(&e))),
         };
     }
 
-    /// The board restarts during the conversion.
     fn convert(&mut self, conversion: convert::Conversion, report: &mut dyn FnMut(flashing::Step)) {
-        self.connection = Connection::Disconnected(None);
         let serial = conversion.board().serial.clone();
-        self.rows
-            .retain(|r| r.found.serial.as_deref() != Some(serial.as_str()));
-        self.flash_error = match self.boards.convert(conversion, report) {
+        self.before_restart(&serial);
+        self.screen_error = match self.boards.convert(conversion, report) {
             Ok(convert::Converted::Back(_)) => {
                 self.back_to_list();
                 None
@@ -653,12 +654,19 @@ impl<T: Transport> App<T> {
             Some(session) => {
                 session.overlay = Some(Overlay::Notice(Modal::trouble(title, &text, None)));
             }
-            None => self.flash_error = Some(text),
+            None => self.screen_error = Some(text),
         }
     }
 
+    fn update_question(&self, behind: seen::Behind) -> Option<String> {
+        Some(format!(
+            "Update {}?",
+            self.update_text(behind, Parts::All)?.join(", ")
+        ))
+    }
+
     /// The update the followed dongle is offered, as its parts.
-    fn update_text(&self, behind: seen::Behind, parts: Parts) -> Option<String> {
+    fn update_text(&self, behind: seen::Behind, parts: Parts) -> Option<Vec<String>> {
         let (row, _) = self.offer()?;
         let identity = match &row.seen {
             Seen::Runs {
@@ -667,7 +675,7 @@ impl<T: Transport> App<T> {
             } => identity.as_ref(),
             _ => None,
         };
-        Some(update_parts(
+        Some(update_part_list(
             identity,
             behind,
             self.carried.as_ref()?,
@@ -679,26 +687,24 @@ impl<T: Transport> App<T> {
     fn asks(&self) -> Vec<Said> {
         match &self.asking {
             None => Vec::new(),
-            Some(Asking::Which(boards)) => [
-                Said::Prose("Which board is it? The boards page shows each one:".into()),
-                Said::Command(format!("  {BOARDS_PAGE}")),
-            ]
-            .into_iter()
-            .chain(boards.iter().enumerate().map(|(i, b)| {
-                Said::Command(format!(
-                    "  {}  {}",
-                    i + 1,
-                    board::name(b).unwrap_or(b.as_str())
-                ))
-            }))
-            .collect(),
+            Some(Asking::Which(boards)) => {
+                [
+                    Said::Prose("Which board is it? The boards page shows each one:".into()),
+                    Said::Command(format!("  {BOARDS_PAGE}")),
+                ]
+                .into_iter()
+                .chain(boards.iter().enumerate().map(|(i, b)| {
+                    Said::Command(format!("  {}  {}", i + 1, board::display_name(b)))
+                }))
+                .collect()
+            }
             Some(Asking::Confirm(plan)) => {
                 let flashing = plan.files().flashing();
                 let firmware = flashing.release.map_or(flashing.file.to_string(), |r| {
                     format!(
                         "SpareDongle {} for the {}",
                         crate::format::version(r.version),
-                        board::name(&r.board).unwrap_or(r.board.as_str())
+                        board::display_name(&r.board)
                     )
                 });
                 let what = match flashing.bootloader {
@@ -708,8 +714,8 @@ impl<T: Transport> App<T> {
                 vec![Said::Prose(what)]
             }
             Some(Asking::Update(behind)) => self
-                .update_text(*behind, Parts::All)
-                .map(|parts| Said::Prose(format!("Update {parts}?")))
+                .update_question(*behind)
+                .map(Said::Prose)
                 .into_iter()
                 .collect(),
             Some(Asking::Convert(conversion)) => {
@@ -726,10 +732,7 @@ impl<T: Transport> App<T> {
         match &self.asking {
             Some(Asking::Update(behind)) => Some(Modal::question(
                 "Update",
-                paragraph(&format!(
-                    "Update {}?",
-                    self.update_text(*behind, Parts::All)?
-                )),
+                paragraph(&self.update_question(*behind)?),
                 update_keys(*behind),
             )),
             Some(Asking::Convert(conversion)) => Some(Modal::question(
@@ -790,12 +793,12 @@ impl<T: Transport> App<T> {
                             session.overlay = Some(Overlay::Info);
                         }
                         if let Some(reached) = reached {
-                            self.flash_error = None;
+                            self.screen_error = None;
                             if reached.setup {
                                 session.overlay = Some(Overlay::FirstProtocol);
                             }
                         }
-                        if let Some(text) = self.flash_error.take() {
+                        if let Some(text) = self.screen_error.take() {
                             session.overlay =
                                 Some(Overlay::Notice(Modal::trouble("Flash", &text, None)));
                         }
@@ -1332,7 +1335,7 @@ impl<T: Transport> App<T> {
             drawn: Drawn::default(),
             info_on_connect: false,
             asking: None,
-            flash_error: None,
+            screen_error: None,
             flashed: None,
         }
     }
@@ -1501,7 +1504,7 @@ impl<T: Transport> App<T> {
         self.shown = Some(serial);
         self.connection = Connection::Disconnected(None);
         self.asking = None;
-        self.flash_error = None;
+        self.screen_error = None;
     }
 
     /// Closes the followed board's session, with the cursor on its row.
@@ -1516,7 +1519,7 @@ impl<T: Transport> App<T> {
         self.connection = Connection::Disconnected(None);
         self.info_on_connect = false;
         self.asking = None;
-        self.flash_error = None;
+        self.screen_error = None;
     }
 
     fn row(&self, serial: &str) -> Option<&Row> {
@@ -1578,7 +1581,7 @@ impl<T: Transport> App<T> {
                         row,
                         self.carried.as_ref(),
                         matches!(self.offer(), Some((_, Offer::Convert))),
-                        self.flash_error.as_deref(),
+                        self.screen_error.as_deref(),
                         self.asks(),
                     );
                 }
@@ -1609,7 +1612,7 @@ impl<T: Transport> App<T> {
             }
             Some((_, Offer::Convert)) => dongle_rows.extend(offer_rows(
                 "convert",
-                "to SpareDongle's bootloader",
+                &["to SpareDongle's bootloader".into()],
                 usize::from(width),
             )),
             _ => {}

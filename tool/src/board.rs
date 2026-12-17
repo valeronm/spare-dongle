@@ -45,6 +45,11 @@ pub fn name(board: &ZephyrBoard) -> Option<&'static str> {
     KNOWN.iter().find(|k| k.board == board).map(|k| k.name)
 }
 
+/// The name a buyer knows `board` by, or its Zephyr name for a board the tool does not know.
+pub fn display_name(board: &ZephyrBoard) -> &str {
+    name(board).unwrap_or(board.as_str())
+}
+
 pub fn known() -> impl Iterator<Item = &'static ZephyrBoard> {
     KNOWN.iter().map(|k| k.board)
 }
@@ -420,23 +425,36 @@ fn location(kind: &Kind) -> &str {
 
 pub const RETURN_WAIT: Duration = Duration::from_secs(10);
 
-pub fn wait_for(serial: &str, state: State, timeout: Duration) -> Result<Board> {
+/// Lists the boards every `POLL` until `pick` takes one from the listing, or `timeout` passes.
+pub fn poll_found<T>(
+    timeout: Duration,
+    mut pick: impl FnMut(Vec<Found>) -> Option<T>,
+) -> Result<Option<T>> {
     let deadline = Instant::now() + timeout;
     loop {
-        let hit = find()?
-            .into_iter()
-            .find(|f| f.serial.as_deref() == Some(serial) && f.kind.state() == state);
-        if let Some(f) = hit {
-            return Ok(Board {
-                serial: serial.to_string(),
-                kind: f.kind,
-            });
+        if let Some(hit) = pick(find()?) {
+            return Ok(Some(hit));
         }
         if Instant::now() > deadline {
-            bail!("the board {serial} did not appear {state:?} within {timeout:?}");
+            return Ok(None);
         }
         std::thread::sleep(POLL);
     }
+}
+
+pub fn wait_for(serial: &str, state: State, timeout: Duration) -> Result<Board> {
+    let hit = poll_found(timeout, |found| {
+        found
+            .into_iter()
+            .find(|f| f.serial.as_deref() == Some(serial) && f.kind.state() == state)
+    })?;
+    let Some(f) = hit else {
+        bail!("the board {serial} did not appear {state:?} within {timeout:?}");
+    };
+    Ok(Board {
+        serial: serial.to_string(),
+        kind: f.kind,
+    })
 }
 
 /// Restarts `board` into its bootloader if it is not there yet, and returns the bootloader and
@@ -641,6 +659,15 @@ mod tests {
 
     fn bootloader(shown: Shown) -> Option<Kind> {
         Some(Kind::Bootloader(shown, "/dev/ttyACM0".into()))
+    }
+
+    #[test]
+    fn a_board_is_named_as_its_buyer_knows_it() {
+        assert_eq!(name(&HOLYIOT), Some("HOLYIOT"));
+        assert_eq!(
+            Which::Family(Loader::Adafruit).named(),
+            "Pro Micro/SuperMini"
+        );
     }
 
     #[test]

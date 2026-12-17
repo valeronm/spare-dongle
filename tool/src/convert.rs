@@ -181,8 +181,7 @@ pub fn run(conversion: Conversion, report: &mut dyn FnMut(Step)) -> Result<Conve
         board,
         runs,
     } = conversion;
-    let board = board::pick(board::find()?, Some(&board.serial))?;
-    flashing::unchanged(&runs, &board::runs_before_flash(&board)?)?;
+    let board = flashing::refind(&board, &runs)?;
     let first_serial = board.serial.clone();
     let nordic = match board.kind {
         Kind::Dongle => into_nordic(&board.serial)?,
@@ -225,16 +224,10 @@ pub fn run(conversion: Conversion, report: &mut dyn FnMut(Step)) -> Result<Conve
 fn into_nordic(serial: &str) -> Result<board::Board> {
     let before = serials(&board::find()?);
     device::open_unchecked(Some(serial))?.action(Action::Bootloader)?;
-    let deadline = Instant::now() + board::BOOTLOADER_WAIT;
-    loop {
-        if let Some(nordic) = appeared_nordic(&before, &board::find()?) {
-            return Ok(nordic);
-        }
-        if Instant::now() > deadline {
-            bail!("the dongle did not restart into Nordic's bootloader");
-        }
-        std::thread::sleep(board::POLL);
-    }
+    board::poll_found(board::BOOTLOADER_WAIT, |found| {
+        appeared_nordic(&before, &found)
+    })?
+    .context("the dongle did not restart into Nordic's bootloader")
 }
 
 /// A dongle on firmware built for Nordic's layout comes back in the fork's bootloader under the
