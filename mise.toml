@@ -62,6 +62,16 @@ tools/bundle-images.sh build/images.tar.xz build/images
 tools/check-images.sh build/images.tar.xz
 '''
 
+[tasks.tool]
+description = "Build the release tool carrying every released board's firmware and the pinned bootloader files"
+depends = ["bundle"]
+run = 'SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz" cargo build --locked --release -p spare-dongle'
+
+[tasks.install]
+description = "Install the tool into cargo's bin directory carrying every released board's firmware and the pinned bootloader files"
+depends = ["bundle"]
+run = 'SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz" cargo install --locked --path tool'
+
 [tasks.test]
 description = "Run the firmware modules' tests on the host and the tool's tests"
 run = [
