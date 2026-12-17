@@ -792,9 +792,10 @@ pub fn action<T: Transport>(dev: &mut Device<T>, action: Action, yes: bool) -> R
     Ok(())
 }
 
-/// Checks the files before any board is touched, then restarts the board into its bootloader if
-/// needed, installs the bootloader update if asked, uploads, and waits for the firmware to report
-/// back. Without `file`, the firmware is the one this tool carries for the board.
+/// Checks the files, or that this build carries images, before any board is touched, then
+/// restarts the board into its bootloader if needed, installs the bootloader update if asked,
+/// uploads, and waits for the firmware to report back. Without `file`, the firmware is the one
+/// this tool carries for the board.
 pub fn flash(
     file: Option<&Path>,
     bootloader: bool,
@@ -802,14 +803,25 @@ pub fn flash(
     serial: Option<&str>,
     yes: bool,
 ) -> Result<()> {
-    let carried = || {
-        images::embedded()?.context(
+    flash_from(images::embedded, file, bootloader, asked, serial, yes)
+}
+
+fn flash_from(
+    embedded: impl Fn() -> Result<Option<&'static images::Images>>,
+    file: Option<&Path>,
+    bootloader: bool,
+    asked: Option<ZephyrBoard>,
+    serial: Option<&str>,
+    yes: bool,
+) -> Result<()> {
+    let carried = move || {
+        embedded()?.context(
             "this build of spare-dongle carries no images: give a firmware file without \
              --bootloader, or use a release build of the tool",
         )
     };
     let from_file = file
-        .map(|f| files_from(f, bootloader, carried))
+        .map(|f| files_from(f, bootloader, &carried))
         .transpose()?;
     if from_file.is_none() {
         carried()?;
@@ -900,7 +912,10 @@ fn board_choice(which: &board::Which, asked: Option<&ZephyrBoard>) -> Result<Boa
         board::Which::Family(_) => {
             let boards: Vec<ZephyrBoard> = which.boards().into_iter().cloned().collect();
             match asked {
-                None => Ok(BoardChoice::Ask(boards)),
+                None => match boards.as_slice() {
+                    [only] => Ok(BoardChoice::Use(only.clone())),
+                    _ => Ok(BoardChoice::Ask(boards)),
+                },
                 Some(asked) if boards.contains(asked) => Ok(BoardChoice::Use(asked.clone())),
                 Some(asked) => bail!(
                     "{asked} is not one of the boards it may be: {}",
@@ -1013,7 +1028,29 @@ mod tests {
     #[test]
     fn board_names_what_the_running_firmware_takes() {
         let choice = board_choice(&board::Which::Named(HOLYIOT.clone()), Some(&PRO_MICRO)).unwrap();
-        assert!(matches!(&choice, BoardChoice::Use(b) if *b == PRO_MICRO));
+        let BoardChoice::Use(chosen) = choice else {
+            unreachable!()
+        };
+        let files = flashing::Files::new(
+            flashing::tests::image(),
+            None,
+            flashing::tests::named(&chosen),
+        )
+        .unwrap();
+        assert_eq!(
+            flashing::plan(files, &flashing::tests::running(&HOLYIOT))
+                .err()
+                .unwrap()
+                .to_string(),
+            "this firmware is built for promicro_nrf52840; the board is holyiot_nrf52840_usb"
+        );
+    }
+
+    #[test]
+    fn a_family_of_one_board_is_used_without_asking() {
+        let nordic = board::Which::Family(crate::protocol::Loader::Nordic);
+        let choice = board_choice(&nordic, None).unwrap();
+        assert!(matches!(&choice, BoardChoice::Use(b) if *b == HOLYIOT));
     }
 
     #[test]
@@ -1047,7 +1084,7 @@ mod tests {
 
     #[test]
     fn a_build_without_images_says_so_before_looking_for_a_board() {
-        let err = flash(None, false, None, Some("no-such-board"), true)
+        let err = flash_from(|| Ok(None), None, false, None, Some("no-such-board"), true)
             .unwrap_err()
             .to_string();
         assert!(err.contains("carries no images"), "{err}");

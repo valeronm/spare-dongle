@@ -59,8 +59,7 @@ for board in $RELEASE_BOARDS; do
 done
 tools/bootloader-files.sh build/images
 tools/bundle-images.sh build/images.tar.xz build/images
-SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz" cargo test --locked -p spare-dongle \
-	the_embedded_images_are_complete -- --ignored
+tools/check-images.sh build/images.tar.xz
 '''
 
 [tasks.test]

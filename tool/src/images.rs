@@ -89,10 +89,11 @@ impl Images {
             let (_, bytes) = self
                 .file(name)
                 .with_context(|| format!("the image stream has no firmware for {board}"))?;
-            let release = uf2::image(bytes)
-                .with_context(|| format!("{name} in the image stream is not usable firmware"))?
-                .release(name)
-                .with_context(|| format!("{name} in the image stream names no release"))?;
+            let image = uf2::image(bytes)
+                .with_context(|| format!("{name} in the image stream is not usable firmware"))?;
+            let release = image
+                .built()
+                .with_context(|| format!("{name} in the image stream holds no identity record"))?;
             let shipped = version(release.version);
             ensure!(
                 shipped == env!("CARGO_PKG_VERSION") && release.board == *board,
@@ -144,6 +145,18 @@ mod tests {
             .collect()
     }
 
+    fn firmware_stating(version: [u8; 3], board: &ZephyrBoard) -> Vec<u8> {
+        firmware(&crate::uf2::tests::identity_payload(
+            version,
+            board.as_str().as_bytes(),
+        ))
+    }
+
+    fn this_version() -> [u8; 3] {
+        let parts: Vec<u8> = VERSION.split('.').map(|p| p.parse().unwrap()).collect();
+        parts.try_into().unwrap()
+    }
+
     #[test]
     fn a_stream_gives_back_every_file_byte_for_byte() {
         let fw = firmware(&[0xee; 256]);
@@ -178,9 +191,12 @@ mod tests {
 
     #[test]
     fn a_bundle_without_a_boards_firmware_is_refused() {
-        let fw = firmware(&[0xee; 256]);
         let (a, b) = (firmware_name(&PRO_MICRO), firmware_name(&SUPERMINI));
-        let err = Images::decode(&stream(&[(&a, &fw), (&b, &fw)]))
+        let (fa, fb) = (
+            firmware_stating(this_version(), &PRO_MICRO),
+            firmware_stating(this_version(), &SUPERMINI),
+        );
+        let err = Images::decode(&stream(&[(&a, &fa), (&b, &fb)]))
             .unwrap()
             .check()
             .unwrap_err()
@@ -190,16 +206,11 @@ mod tests {
 
     #[test]
     fn a_bundle_with_firmware_of_another_version_is_refused() {
-        let fw = firmware(&[0xee; 256]);
-        let mut payload = vec![0xee; 700];
-        payload.extend(crate::protocol::tests::fixture("frozen/image-ident.hex"));
-        payload.resize(1024, 0xee);
-        let old = firmware(&payload);
         let names = [&PRO_MICRO, &SUPERMINI, &HOLYIOT].map(firmware_name);
         let err = Images::decode(&stream(&[
-            (&names[0], &fw),
-            (&names[1], &fw),
-            (&names[2], &old),
+            (&names[0], &firmware_stating(this_version(), &PRO_MICRO)),
+            (&names[1], &firmware_stating(this_version(), &SUPERMINI)),
+            (&names[2], &firmware_stating([1, 2, 3], &HOLYIOT)),
         ]))
         .unwrap()
         .check()
@@ -213,6 +224,21 @@ mod tests {
     fn the_embedded_images_are_complete() {
         let images = embedded().unwrap().expect("this build carries no images");
         images.check().unwrap();
+    }
+
+    #[test]
+    fn a_bundle_with_firmware_stating_no_release_is_refused() {
+        let names = [&PRO_MICRO, &SUPERMINI, &HOLYIOT].map(firmware_name);
+        let err = Images::decode(&stream(&[
+            (&names[0], &firmware_stating(this_version(), &PRO_MICRO)),
+            (&names[1], &firmware(&[0xee; 256])),
+            (&names[2], &firmware_stating(this_version(), &HOLYIOT)),
+        ]))
+        .unwrap()
+        .check()
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(&names[1]), "{err}");
     }
 
     #[test]

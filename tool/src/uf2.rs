@@ -31,6 +31,11 @@ pub struct Release {
 }
 
 impl Image {
+    #[cfg(test)]
+    pub fn built(&self) -> Option<&Release> {
+        self.built.as_ref()
+    }
+
     pub fn release(&self, file_name: &str) -> Option<Release> {
         self.built.clone().or_else(|| named_release(file_name))
     }
@@ -266,6 +271,18 @@ pub(crate) mod tests {
         assert_eq!(super::image(&file_of(&[0xee; 512])).unwrap().build_id, None);
     }
 
+    pub(crate) fn identity_payload(version: [u8; 3], board: &[u8]) -> Vec<u8> {
+        let mut record = fixture("frozen/image-ident.hex");
+        record[9..12].copy_from_slice(&version);
+        record[22] = board.len() as u8;
+        record[23..55].fill(0);
+        record[23..23 + board.len()].copy_from_slice(board);
+        let mut payload = vec![0xee; 700];
+        payload.extend(record);
+        payload.resize(1024, 0xee);
+        payload
+    }
+
     #[test]
     fn an_image_states_its_release_in_its_identity_record_whatever_its_file_is_called() {
         let mut payload = vec![0xee; 700];
@@ -286,14 +303,7 @@ pub(crate) mod tests {
     #[test]
     fn an_image_whose_record_names_a_board_zephyr_would_not_give_is_refused() {
         for name in [&b"Holyiot-USB"[..], b""] {
-            let mut record = fixture("frozen/image-ident.hex");
-            record[22] = name.len() as u8;
-            record[23..55].fill(0);
-            record[23..23 + name.len()].copy_from_slice(name);
-            let mut payload = vec![0xee; 700];
-            payload.extend(record);
-            payload.resize(1024, 0xee);
-            let err = image(&file_of(&payload)).unwrap_err();
+            let err = image(&file_of(&identity_payload([1, 2, 3], name))).unwrap_err();
             assert!(
                 err.to_string()
                     .contains("names a board Zephyr would not give"),

@@ -262,11 +262,11 @@ fn check_fits(carried: u32, image: Loader) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::protocol::{HOLYIOT, PRO_MICRO, SUPERMINI, ZephyrBoard, zephyr_board};
 
-    fn image() -> uf2::Image {
+    pub(crate) fn image() -> uf2::Image {
         uf2::image(&uf2::tests::block(
             0x26000,
             &[0xee; 256],
@@ -275,11 +275,11 @@ mod tests {
         .unwrap()
     }
 
-    fn named(board: &ZephyrBoard) -> String {
+    pub(crate) fn named(board: &ZephyrBoard) -> String {
         format!("spare-dongle-0.15.0-{board}.uf2")
     }
 
-    fn running(board: &ZephyrBoard) -> board::Runs {
+    pub(crate) fn running(board: &ZephyrBoard) -> board::Runs {
         board::Runs::SpareDongle {
             board: board.clone(),
             identity: None,
