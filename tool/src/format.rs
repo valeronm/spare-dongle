@@ -1,6 +1,7 @@
 use chrono::{DateTime, Duration, Local};
 
 use crate::board::Runs;
+use crate::flashing::Flashing;
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, AddrParts, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState,
@@ -8,7 +9,6 @@ use crate::protocol::{
     LinkParams, Moved, Noise, Pairing, PairingWindow, PasskeyEntry, Phy, Protocol, Running,
     STRONG_DBM, Slot, SoftDevice, Status, StoredDevice, Up, Watch, Wheel, bucket_floor,
 };
-use crate::uf2::Release;
 
 fn plain(text: impl Into<String>) -> (String, Tone) {
     (text.into(), Tone::Plain)
@@ -387,13 +387,6 @@ pub fn move_refused(s: &Status) -> String {
         "the keyboard does not use that channel: give one of {}",
         channels.join(" ")
     )
-}
-
-pub struct Flashing<'a> {
-    pub file: &'a str,
-    pub bootloader: Option<&'a str>,
-    pub release: Option<Release>,
-    pub build_id: Option<[u8; diagwire::BUILD_ID_LEN]>,
 }
 
 /// The first release whose dongles report their version.
@@ -1330,6 +1323,7 @@ mod tests {
     use std::num::NonZeroU8;
 
     use super::*;
+    use crate::uf2::Release;
 
     #[test]
     fn a_minutes_delay_at_the_most_its_field_holds_reads_as_over_it() {

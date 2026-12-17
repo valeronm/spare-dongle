@@ -5,13 +5,19 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::board::{self, RETURN_WAIT, State};
-use crate::format::Flashing;
 use crate::protocol::{Loader, Running, Status, VersionMismatch};
 use crate::{bootloader, device, dfu, sdfu, uf2};
 
 /// The Adafruit bootloader stops answering if its drive is read during an upload, and the host
 /// scans the drive 1-2 s after the bootloader starts.
 const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
+
+pub struct Flashing<'a> {
+    pub file: &'a str,
+    pub bootloader: Option<&'a str>,
+    pub release: Option<uf2::Release>,
+    pub build_id: Option<[u8; diagwire::BUILD_ID_LEN]>,
+}
 
 /// The files to write, checked against each other before any board is looked for.
 pub struct Files {
@@ -72,6 +78,7 @@ pub fn plan(files: Files, runs: &board::Runs) -> Result<Plan> {
     Ok(Plan { files })
 }
 
+/// Reported in the order the runner takes them.
 pub enum Step<'a> {
     InstallingBootloader {
         tag: &'a str,
@@ -234,7 +241,7 @@ fn check_update(
     Ok(())
 }
 
-pub(crate) fn check_fits(carried: u32, image: Loader) -> Result<()> {
+fn check_fits(carried: u32, image: Loader) -> Result<()> {
     let loader = board::loader_at(carried);
     let under = loader.map_or(String::new(), |l| {
         format!(" under {}", board::loader_name(l))

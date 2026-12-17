@@ -7,8 +7,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use chrono::Local;
 use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 
-use crate::board;
-use crate::board::RETURN_WAIT;
+use crate::board::{self, RETURN_WAIT};
 use crate::device::{self, Device, Refused, Transport};
 use crate::flashing;
 use crate::format::{
