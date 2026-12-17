@@ -199,9 +199,25 @@ fn read_dongle(serial: &str) -> Result<Seen> {
 pub struct Row {
     pub found: Found,
     pub seen: Seen,
+    unread: u8,
 }
 
+/// A dongle that just enumerated may not answer yet.
+const UNREAD_READS: u8 = 4;
+
 impl Row {
+    /// Linux grants access a moment after a node appears, and again when the udev rule is
+    /// installed with the board plugged in.
+    fn read_again(&self) -> bool {
+        match &self.seen {
+            Seen::NoAccess => true,
+            Seen::Runs {
+                runs: Runs::Unread, ..
+            } => self.unread < UNREAD_READS,
+            _ => false,
+        }
+    }
+
     /// The name a buyer knows the board by, or each name it may have where its bootloader cannot
     /// tell.
     pub fn name(&self) -> String {
@@ -232,7 +248,7 @@ impl Row {
 }
 
 /// The rows for `found`, sorted by serial with boards that have none last; a board equal to one of
-/// `rows` keeps its read, and any other is read.
+/// `rows` keeps its read unless its row is to be read again, and any other is read.
 pub fn refreshed(
     mut rows: Vec<Row>,
     found: Vec<Found>,
@@ -240,12 +256,28 @@ pub fn refreshed(
 ) -> Vec<Row> {
     let mut fresh: Vec<Row> = found
         .into_iter()
-        .map(|found| match rows.iter().position(|r| r.found == found) {
-            Some(at) => rows.swap_remove(at),
-            None => Row {
-                seen: read(&found),
-                found,
-            },
+        .map(|found| {
+            let before = rows
+                .iter()
+                .position(|r| r.found == found)
+                .map(|at| rows.swap_remove(at));
+            match before {
+                Some(row) if !row.read_again() => row,
+                before => {
+                    let seen = read(&found);
+                    let unread = match seen {
+                        Seen::Runs {
+                            runs: Runs::Unread, ..
+                        } => before.map_or(0, |r| r.unread) + 1,
+                        _ => 0,
+                    };
+                    Row {
+                        seen,
+                        found,
+                        unread,
+                    }
+                }
+            }
         })
         .collect();
     fresh.sort_by_key(|r| (r.found.serial.is_none(), r.found.serial.clone()));
@@ -422,7 +454,7 @@ pub(crate) mod tests {
     fn refresh(rows: Vec<Row>, found: &[Found], reads: &mut usize) -> Vec<Row> {
         refreshed(rows, found.to_vec(), |_| {
             *reads += 1;
-            unread()
+            loader(Shown::Stock, false)
         })
     }
 
@@ -452,6 +484,7 @@ pub(crate) mod tests {
             [Row {
                 found: found(Some("AA"), stock("/dev/ttyACM0")),
                 seen: loader(Shown::Stock, false),
+                unread: 0,
             }]
         );
     }
@@ -466,6 +499,50 @@ pub(crate) mod tests {
         let rows = refresh(rows, &board, &mut reads);
         assert_eq!(rows.len(), 1);
         assert_eq!(reads, 2);
+    }
+
+    fn reads_over(polls: usize, found: &[Found], seen: Seen) -> usize {
+        let mut reads = 0;
+        let mut rows = Vec::new();
+        for _ in 0..polls {
+            rows = refreshed(rows, found.to_vec(), |_| {
+                reads += 1;
+                seen.clone()
+            });
+        }
+        reads
+    }
+
+    #[test]
+    fn a_board_without_access_is_read_again_on_every_poll() {
+        let board = [found(Some("AA"), stock("/dev/ttyACM0"))];
+        assert_eq!(reads_over(5, &board, Seen::NoAccess), 5);
+    }
+
+    #[test]
+    fn a_dongle_whose_reply_does_not_read_is_tried_three_more_times() {
+        let board = [found(Some("AA"), Kind::Dongle)];
+        assert_eq!(reads_over(8, &board, unread()), 4);
+    }
+
+    #[test]
+    fn a_dongle_that_gains_access_then_does_not_answer_gets_its_tries() {
+        let board = [found(Some("AA"), Kind::Dongle)];
+        let mut reads = 0;
+        let mut rows = Vec::new();
+        for poll in 0..400 {
+            rows = refreshed(rows, board.to_vec(), |_| {
+                reads += 1;
+                if poll < 300 { Seen::NoAccess } else { unread() }
+            });
+        }
+        assert_eq!(reads, 300 + 4);
+    }
+
+    #[test]
+    fn a_board_read_well_is_not_read_again() {
+        let board = [found(Some("AA"), stock("/dev/ttyACM0"))];
+        assert_eq!(reads_over(5, &board, loader(Shown::Stock, false)), 1);
     }
 
     #[test]

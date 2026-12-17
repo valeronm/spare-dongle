@@ -795,7 +795,14 @@ pub(super) fn draw_events(f: &mut Frame, area: Rect, history: Option<&History>) 
     rows
 }
 
-pub(super) fn list_lines(rows: &[Row], at: usize, carried: Option<&Carried>) -> Vec<Line<'static>> {
+/// An offer wider than what its row leaves at `width` continues on lines of its own, under its
+/// column, breaking only between its parts.
+pub(super) fn list_lines(
+    rows: &[Row],
+    at: usize,
+    carried: Option<&Carried>,
+    width: usize,
+) -> Vec<Line<'static>> {
     let cells: Vec<[String; 5]> = rows
         .iter()
         .enumerate()
@@ -809,28 +816,42 @@ pub(super) fn list_lines(rows: &[Row], at: usize, carried: Option<&Carried>) -> 
             ]
         })
         .collect();
-    let width = |column: usize| {
+    let widest = |column: usize| {
         cells
             .iter()
             .map(|c| c[column].chars().count())
             .max()
             .unwrap_or(0)
     };
-    let widths = [width(0), width(1), width(2), width(3)];
+    let widths = [widest(0), widest(1), widest(2), widest(3)];
     cells
         .iter()
         .enumerate()
-        .map(|(i, [n, name, runs, protocol, offer])| {
+        .flat_map(|(i, [n, name, runs, protocol, offer])| {
             let marker = if i == at { '▸' } else { ' ' };
-            let text = format!(
-                " {marker} {n:>w0$}  {name:<w1$}  {runs:<w2$}  {protocol:<w3$}  {offer}",
+            let lead = format!(
+                " {marker} {n:>w0$}  {name:<w1$}  {runs:<w2$}  {protocol:<w3$}  ",
                 w0 = widths[0],
                 w1 = widths[1],
                 w2 = widths[2],
                 w3 = widths[3],
             );
-            let line = Line::from(text.trim_end().to_string());
-            if i == at { line.style(BOLD) } else { line }
+            let indent = lead.chars().count();
+            let mut parts = flow(
+                offer
+                    .split_inclusive(", ")
+                    .map(|part| part.trim_end().to_string()),
+                " ",
+                width.saturating_sub(indent),
+            )
+            .into_iter()
+            .map(|l| l.to_string());
+            let first = parts.next().unwrap_or_default();
+            let style = if i == at { BOLD } else { Style::new() };
+            std::iter::once(format!("{lead}{first}"))
+                .chain(parts.map(|p| format!("{:indent$}{p}", "")))
+                .map(|text| Line::from(text.trim_end().to_string()).style(style))
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -848,7 +869,7 @@ pub(super) fn draw_list(
             .into_iter()
             .map(indented)
             .collect(),
-        None => list_lines(rows, at, carried),
+        None => list_lines(rows, at, carried, usize::from(area.width.saturating_sub(2))),
     };
     f.render_widget(
         Paragraph::new(lines).block(Block::bordered().title(padded("Boards"))),

@@ -3313,3 +3313,30 @@ fn a_build_without_images_says_so_on_an_older_dongles_screen() {
         "{text}"
     );
 }
+
+#[test]
+fn an_offer_too_wide_for_its_row_continues_under_its_column() {
+    let (mut app, _, _) = boards_in(
+        None,
+        &[("AA", Protocol::Bluetooth)],
+        vec![in_stock_bootloader("BB")],
+    );
+    app.carried = Some(seen::tests::carried());
+    app.poll();
+    let rows: Vec<Vec<char>> = screen(&drawn(&mut app))
+        .iter()
+        .map(|r| r.chars().collect())
+        .collect();
+    let text = |r: &[char]| r.iter().collect::<String>();
+    let at = rows
+        .iter()
+        .position(|r| text(r).contains("update to 0.15.0,"))
+        .expect("the dongle's offer");
+    let column = text(&rows[at]).find("update to").unwrap();
+    let column = text(&rows[at])[..column].chars().count();
+    let next = text(&rows[at + 1][column..]);
+    assert!(next.starts_with("bootloader update"), "{next:?}");
+    let below = text(&rows[at + 1][..column]);
+    assert!(below.trim_matches(['│', ' ']).is_empty(), "{below:?}");
+    assert!(text(&rows[at + 2]).contains("2  Pro Micro/SuperMini"));
+}
