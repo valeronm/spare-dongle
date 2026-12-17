@@ -26,6 +26,14 @@ impl VersionMismatch {
     pub fn tool_behind(&self) -> bool {
         self.dongle > VERSION
     }
+
+    /// The mismatch, without what fixes it.
+    pub fn fact(&self) -> String {
+        format!(
+            "the dongle speaks diagnostic protocol {}, this tool {VERSION}",
+            self.dongle
+        )
+    }
 }
 
 impl std::fmt::Display for VersionMismatch {
@@ -43,11 +51,7 @@ impl std::fmt::Display for VersionMismatch {
                 " tool from the firmware's release"
             )
         };
-        write!(
-            f,
-            "the dongle speaks diagnostic protocol {}, this tool {VERSION}; {fix}",
-            self.dongle
-        )
+        write!(f, "{}; {fix}", self.fact())
     }
 }
 

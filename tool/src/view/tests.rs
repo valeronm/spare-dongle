@@ -3296,6 +3296,10 @@ fn a_dongle_built_for_nordics_bootloader_is_not_offered_an_update_on_its_screen(
         text.contains("Updates for this firmware are not supported yet."),
         "{text}"
     );
+    assert!(
+        text.contains("The dongle speaks diagnostic protocol"),
+        "{text}"
+    );
     assert!(!text.contains("flash"), "{text}");
 }
 
@@ -3312,6 +3316,11 @@ fn a_build_without_images_says_so_on_an_older_dongles_screen() {
         ),
         "{text}"
     );
+    assert!(
+        text.contains("The dongle speaks diagnostic protocol"),
+        "{text}"
+    );
+    assert!(!text.contains("this tool's release"), "{text}");
 }
 
 #[test]
@@ -3339,4 +3348,74 @@ fn an_offer_too_wide_for_its_row_continues_under_its_column() {
     let below = text(&rows[at + 1][..column]);
     assert!(below.trim_matches(['│', ' ']).is_empty(), "{below:?}");
     assert!(text(&rows[at + 2]).contains("2  Pro Micro/SuperMini"));
+}
+
+/// The boards of `dongles`, whose listing fails while the returned flag is set.
+fn boards_failing_to_list(
+    dongles: &[(&str, Protocol)],
+) -> (App<Fake>, std::rc::Rc<std::cell::Cell<bool>>) {
+    struct FindFails(std::rc::Rc<std::cell::Cell<bool>>, FakeDongles);
+    impl Boards<Fake> for FindFails {
+        fn find(&self) -> Result<Vec<board::Found>> {
+            if self.0.get() {
+                anyhow::bail!("listing the USB devices failed");
+            }
+            self.1.find()
+        }
+        fn read(&self, found: &board::Found) -> Seen {
+            self.1.read(found)
+        }
+        fn open(&self, serial: &str) -> Result<(Device<Fake>, Status, Running)> {
+            self.1.open(serial)
+        }
+    }
+    let (_, plugged, others) = boards_in(None, dongles, Vec::new());
+    let fails = std::rc::Rc::new(std::cell::Cell::new(false));
+    let app = App::new(
+        None,
+        Box::new(FindFails(fails.clone(), FakeDongles(plugged, others))),
+    );
+    (app, fails)
+}
+
+#[test]
+fn the_cursor_stays_on_its_board_when_one_appears_above_it() {
+    let (mut app, plugged, _) = boards_in(
+        None,
+        &[("BB", Protocol::Nuphy)],
+        vec![in_stock_bootloader("CC")],
+    );
+    app.poll();
+    app.handle(KeyCode::Down);
+    plugged
+        .borrow_mut()
+        .push(("AA".into(), Some(status_of(Protocol::Nuphy))));
+    app.poll();
+    app.handle(KeyCode::Enter);
+    app.poll();
+    assert!(drawn_text(&mut app).contains("The board waits in its bootloader."));
+}
+
+#[test]
+fn a_failed_listing_shows_beside_the_rows_on_the_list() {
+    let (mut app, fails) =
+        boards_failing_to_list(&[("AA", Protocol::Nuphy), ("BB", Protocol::Nuphy)]);
+    app.poll();
+    app.back_to_list();
+    fails.set(true);
+    app.poll();
+    let text = drawn_text(&mut app);
+    assert!(text.contains("listing the USB devices failed"), "{text}");
+    assert!(text.contains("2  Pro Micro"), "{text}");
+}
+
+#[test]
+fn a_failed_listing_shows_on_a_dongles_live_view() {
+    let (mut app, fails) = boards_failing_to_list(&[("AA", Protocol::Nuphy)]);
+    app.poll();
+    assert!(app.session_mut().is_some());
+    fails.set(true);
+    app.poll();
+    let text = drawn_text(&mut app);
+    assert!(text.contains("listing the USB devices failed"), "{text}");
 }

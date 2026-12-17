@@ -304,6 +304,7 @@ impl<T: Transport> App<T> {
     }
 
     fn poll(&mut self) {
+        let picked = self.rows.get(self.at).map(|r| r.found.clone());
         match self.boards.find() {
             Ok(found) => {
                 let boards = &self.boards;
@@ -313,7 +314,10 @@ impl<T: Transport> App<T> {
             }
             Err(e) => self.find_error = Some(error_text(&e)),
         }
-        self.at = self.at.min(self.rows.len().saturating_sub(1));
+        self.at = picked
+            .and_then(|picked| self.rows.iter().position(|r| r.found.same_board(&picked)))
+            .unwrap_or(self.at)
+            .min(self.rows.len().saturating_sub(1));
         if std::mem::take(&mut self.first_poll)
             && self.shown.is_none()
             && let [only] = self.rows.as_slice()
@@ -860,14 +864,22 @@ impl<T: Transport> App<T> {
         }
     }
 
+    /// The list and tab keep the boards of the last listing, so a listing error shows on every
+    /// screen.
     fn view(&self, width: usize) -> (Option<&Session<T>>, Vec<Line<'static>>) {
-        if self.screen() != Screen::List {
-            return self.connection.view(width, self.can_tab());
-        }
-        let hints = [("↑/↓", "pick"), ("enter", "open"), ("q", "quit")]
-            .into_iter()
-            .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
-        (None, flow(hints, "  ", width))
+        let (session, help) = if self.screen() == Screen::List {
+            let hints = [("↑/↓", "pick"), ("enter", "open"), ("q", "quit")]
+                .into_iter()
+                .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
+            (None, flow(hints, "  ", width))
+        } else {
+            self.connection.view(width, self.can_tab())
+        };
+        let error = self
+            .find_error
+            .iter()
+            .flat_map(|e| flow(words(e), " ", width));
+        (session, error.chain(help).collect())
     }
 
     fn serials(&self) -> Vec<String> {
@@ -1034,15 +1046,11 @@ impl<T: Transport> App<T> {
         }
     }
 
-    fn list_note(&self) -> Option<String> {
-        if let Some(e) = &self.find_error {
-            return Some(e.clone());
-        }
-        self.rows.is_empty().then(|| {
+    fn list_note(&self) -> Option<&'static str> {
+        (self.rows.is_empty() && self.find_error.is_none()).then_some(
             "Plug in a board. A Pro Micro the tool does not find enters its bootloader when RST \
-             is shorted to GND twice quickly."
-                .to_string()
-        })
+             is shorted to GND twice quickly.",
+        )
     }
 
     fn draw_live(&mut self, f: &mut Frame) {

@@ -862,10 +862,10 @@ pub(super) fn draw_list(
     rows: &[Row],
     at: usize,
     carried: Option<&Carried>,
-    note: Option<String>,
+    note: Option<&str>,
 ) {
     let lines = match note {
-        Some(note) => flow(words(&note), " ", usize::from(area.width.saturating_sub(4)))
+        Some(note) => flow(words(note), " ", usize::from(area.width.saturating_sub(4)))
             .into_iter()
             .map(indented)
             .collect(),
@@ -910,6 +910,7 @@ fn board_says(row: &Row, carried: Option<&Carried>) -> Vec<Said> {
         _ => Vec::new(),
     };
     let fix = mismatch.map(|m| Said::Prose(sentence(&m.to_string())));
+    let fact = mismatch.map(|m| Said::Prose(sentence(&m.fact())));
     match standing(&row.seen, carried) {
         // A board without a serial is never followed, so it has no screen.
         Standing::NoSerial | Standing::Current | Standing::Ahead => Vec::new(),
@@ -947,12 +948,13 @@ fn board_says(row: &Row, carried: Option<&Carried>) -> Vec<Said> {
         }
         Standing::NotSupportedForUpdates => firmware
             .into_iter()
+            .chain(fact)
             .chain([prose("Updates for this firmware are not supported yet.")])
             .collect(),
         Standing::ToolBehind | Standing::Behind(_) => firmware.into_iter().chain(fix).collect(),
         Standing::Unknown => firmware
             .into_iter()
-            .chain(fix)
+            .chain(fact)
             .chain([no_firmware()])
             .collect(),
     }

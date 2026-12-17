@@ -291,6 +291,16 @@ pub struct Found {
     pub kind: Kind,
 }
 
+impl Found {
+    /// Whether `other` is this board, known by its serial where it has one.
+    pub fn same_board(&self, other: &Found) -> bool {
+        match (&self.serial, &other.serial) {
+            (Some(a), Some(b)) => a == b,
+            _ => self == other,
+        }
+    }
+}
+
 /// A board the tool can act on, followed across restarts by its USB serial.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Board {
