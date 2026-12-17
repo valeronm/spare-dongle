@@ -28,6 +28,11 @@
 - `spare-dongle flash` puts a Pro Micro image on a SuperMini or the reverse, and its question names
   the board the image is for when the board runs the other one's image or waits in the bootloader.
 
+### Fixed
+
+- `spare-dongle flash` refuses a board that changed between its question and the flash, such as
+  one replugged in another state, before writing anything.
+
 ## [0.14.0] - 2026-12-14
 
 ### Added

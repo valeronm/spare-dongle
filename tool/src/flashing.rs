@@ -5,8 +5,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::board::{self, RETURN_WAIT, State};
-use crate::protocol::{Loader, Running, Status, VersionMismatch};
-use crate::{bootloader, device, dfu, sdfu, uf2};
+use crate::protocol::{Loader, Running, Status, VersionMismatch, ZephyrBoard};
+use crate::{bootloader, device, dfu, images, sdfu, uf2};
 
 /// The Adafruit bootloader stops answering if its drive is read during an upload, and the host
 /// scans the drive 1-2 s after the bootloader starts.
@@ -55,9 +55,12 @@ impl Files {
     }
 }
 
-/// `files`, checked against what the board runs before it restarts.
+/// `files`, checked against what `board` runs before it restarts; the runner flashes only that
+/// board, and only while it still runs what it ran when checked.
 pub struct Plan {
     files: Files,
+    board: board::Board,
+    runs: board::Runs,
 }
 
 impl Plan {
@@ -65,17 +68,55 @@ impl Plan {
         &self.files
     }
 
-    pub fn into_parts(self) -> (uf2::Image, Option<bootloader::Update>) {
-        (self.files.image, self.files.update)
+    pub fn board(&self) -> &board::Board {
+        &self.board
+    }
+
+    pub fn runs(&self) -> &board::Runs {
+        &self.runs
     }
 }
 
-pub fn plan(files: Files, runs: &board::Runs) -> Result<Plan> {
-    check_board(runs, files.release.as_ref())?;
+pub fn plan(files: Files, board: board::Board, runs: board::Runs) -> Result<Plan> {
+    check_board(&runs, files.release.as_ref())?;
     if let Some(start) = runs.image_start() {
         check_fits(start, files.image.loader)?;
     }
-    Ok(Plan { files })
+    Ok(Plan { files, board, runs })
+}
+
+/// The board's port is left out, since a bootloader that enumerates again may take another.
+fn unchanged(planned: &board::Runs, now: &board::Runs) -> Result<()> {
+    if planned == now {
+        return Ok(());
+    }
+    let (ran, runs) = (planned.word(), now.word());
+    if ran == runs {
+        bail!("the board changed since it was checked; nothing was written");
+    }
+    bail!(
+        "the board changed since it was checked: it ran {ran}, it runs {runs}; nothing was written"
+    )
+}
+
+/// The firmware this tool carries for `named`, with its bootloader update if `bootloader`.
+pub fn carried(images: &images::Images, named: &ZephyrBoard, bootloader: bool) -> Result<Files> {
+    let (name, bytes) = images
+        .firmware(named)
+        .with_context(|| format!("this spare-dongle carries no firmware for {named}"))?;
+    let image = uf2::image(bytes)
+        .with_context(|| format!("{name} in this spare-dongle is not usable firmware"))?;
+    let update = bootloader
+        .then(|| carried_update(images, named))
+        .transpose()?;
+    Files::new(image, update, name.to_string())
+}
+
+pub fn carried_update(images: &images::Images, board: &ZephyrBoard) -> Result<bootloader::Update> {
+    let bytes = images
+        .bootloader_update(board)?
+        .with_context(|| format!("this spare-dongle carries no bootloader update for {board}"))?;
+    bootloader::update(bytes)
 }
 
 /// Reported in the order the runner takes them.
@@ -99,10 +140,17 @@ pub enum Step<'a> {
 /// What the board runs once it is back: its status and identity, or why its status did not read.
 pub type Reached = std::result::Result<(Status, Running), VersionMismatch>;
 
-/// Restarts `board` into its bootloader if needed, checks the image fits the bootloader reached,
+/// Finds the plan's board again and checks it still runs what the plan was checked against, then
+/// restarts it into its bootloader if needed, checks the image fits the bootloader reached,
 /// installs the bootloader update if planned, uploads, waits for the board by serial and reads it.
-pub fn run(board: &board::Board, plan: Plan, report: &mut dyn FnMut(Step)) -> Result<Reached> {
-    let (image, update) = plan.into_parts();
+pub fn run(plan: Plan, report: &mut dyn FnMut(Step)) -> Result<Reached> {
+    let Plan {
+        files: Files { image, update, .. },
+        board,
+        runs,
+    } = plan;
+    let board = &board::pick(board::find()?, Some(&board.serial))?;
+    unchanged(&runs, &board::runs_before_flash(board)?)?;
     let (loader, port) = board::into_bootloader(board)?;
     check_fits(board::app_start(loader), image.loader)
         .context("the board stays in its bootloader until firmware built for it is flashed")?;
@@ -279,11 +327,50 @@ pub(crate) mod tests {
         format!("spare-dongle-0.15.0-{board}.uf2")
     }
 
+    pub(crate) fn a_board() -> board::Board {
+        board::Board {
+            serial: "AA".into(),
+            kind: board::Kind::Dongle,
+        }
+    }
+
     pub(crate) fn running(board: &ZephyrBoard) -> board::Runs {
         board::Runs::SpareDongle {
             board: board.clone(),
             identity: None,
         }
+    }
+
+    #[test]
+    fn a_plan_refuses_a_board_that_changed_since_it_was_checked() {
+        let planned = running(&PRO_MICRO);
+        let now = board::Runs::Loader {
+            shown: board::Shown::Stock,
+            factory: false,
+        };
+        let err = unchanged(&planned, &now).err().unwrap().to_string();
+        assert!(err.contains("changed since it was checked"), "{err}");
+        assert!(err.contains("nothing was written"), "{err}");
+        assert!(unchanged(&planned, &planned).is_ok());
+    }
+
+    #[test]
+    fn a_change_the_boards_word_cannot_show_is_not_named_twice() {
+        let loader = |shown| board::Runs::Loader {
+            shown,
+            factory: false,
+        };
+        let err = unchanged(
+            &loader(board::Shown::Stock),
+            &loader(board::Shown::Fork(PRO_MICRO.clone())),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert_eq!(
+            err,
+            "the board changed since it was checked; nothing was written"
+        );
     }
 
     #[test]
@@ -302,7 +389,10 @@ pub(crate) mod tests {
     fn a_plan_refuses_firmware_for_another_board() {
         let files = Files::new(image(), None, named(&HOLYIOT)).unwrap();
         assert_eq!(
-            plan(files, &running(&PRO_MICRO)).err().unwrap().to_string(),
+            plan(files, a_board(), running(&PRO_MICRO))
+                .err()
+                .unwrap()
+                .to_string(),
             "this firmware is built for holyiot_nrf52840_usb; the board is promicro_nrf52840"
         );
     }
@@ -315,7 +405,7 @@ pub(crate) mod tests {
             factory: false,
         };
         assert_eq!(
-            plan(files, &nordic).err().unwrap().to_string(),
+            plan(files, a_board(), nordic).err().unwrap().to_string(),
             "this firmware is built for the Adafruit UF2 bootloader and starts at 0x26000; the \
              board puts firmware at 0x1000 under Nordic's USB DFU bootloader. A HOLYIOT under it \
              takes the bootloader fork's holyiot-installer.uf2 first"
@@ -325,14 +415,14 @@ pub(crate) mod tests {
     #[test]
     fn a_plan_keeps_the_files() {
         let files = Files::new(image(), Some(update_for(&SUPERMINI)), named(&SUPERMINI)).unwrap();
-        let planned = plan(files, &running(&SUPERMINI)).unwrap();
+        let planned = plan(files, a_board(), running(&SUPERMINI)).unwrap();
         assert_eq!(
-            planned.into_parts().1.map(|u| u.tag).as_deref(),
+            planned.files().flashing().bootloader,
             Some("0.11.0-spare.1")
         );
     }
 
-    fn update_for(board: &ZephyrBoard) -> bootloader::Update {
+    pub(crate) fn update_for(board: &ZephyrBoard) -> bootloader::Update {
         bootloader::Update {
             board: board.clone(),
             tag: "0.11.0-spare.1".into(),

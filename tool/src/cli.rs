@@ -22,7 +22,7 @@ use crate::protocol::{
     PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown, Status,
     StoredDevice, Watch, ZephyrBoard, shown_slots,
 };
-use crate::{bootloader, format, images, style, uf2};
+use crate::{format, images, style, uf2};
 use ratatui::style::Style;
 
 /// Prints `s`'s link-wide lines and a section per shown slot, asking the dongle for the slots
@@ -832,15 +832,15 @@ fn flash_from(
         Some(files) => files,
         None => carried_files(carried()?, &board, &runs, asked.as_ref(), bootloader, yes)?,
     };
-    let plan = flashing::plan(files, &runs)?;
+    let plan = flashing::plan(files, board, runs)?;
     if !confirm(
-        &flash_question(&board.serial, &runs, &plan.files().flashing()),
+        &flash_question(&plan.board().serial, plan.runs(), &plan.files().flashing()),
         yes,
     )? {
         return Ok(());
     }
     let mut printer = Printer::new(std::io::stdout());
-    let reached = flashing::run(&board, plan, &mut |step| {
+    let reached = flashing::run(plan, &mut |step| {
         let _ = printer.step(step);
     })?;
     println!("{}", flashed(reached));
@@ -863,7 +863,7 @@ fn files_from(
         let Some(release) = image.release(&name) else {
             bail!("--bootloader needs firmware that names its board; this firmware does not");
         };
-        Some(carried_update(carried()?, &release.board)?)
+        Some(flashing::carried_update(carried()?, &release.board)?)
     } else {
         None
     };
@@ -882,22 +882,7 @@ fn carried_files(
         BoardChoice::Use(named) => named,
         BoardChoice::Ask(boards) => ask_board(&board.serial, &boards, yes)?,
     };
-    let (name, bytes) = images
-        .firmware(&named)
-        .with_context(|| format!("this spare-dongle carries no firmware for {named}"))?;
-    let image = uf2::image(bytes)
-        .with_context(|| format!("{name} in this spare-dongle is not usable firmware"))?;
-    let update = bootloader
-        .then(|| carried_update(images, &named))
-        .transpose()?;
-    flashing::Files::new(image, update, name.to_string())
-}
-
-fn carried_update(images: &images::Images, board: &ZephyrBoard) -> Result<bootloader::Update> {
-    let bytes = images
-        .bootloader_update(board)?
-        .with_context(|| format!("this spare-dongle carries no bootloader update for {board}"))?;
-    bootloader::update(bytes)
+    flashing::carried(images, &named, bootloader)
 }
 
 enum BoardChoice {
@@ -1038,10 +1023,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            flashing::plan(files, &flashing::tests::running(&HOLYIOT))
-                .err()
-                .unwrap()
-                .to_string(),
+            flashing::plan(
+                files,
+                flashing::tests::a_board(),
+                flashing::tests::running(&HOLYIOT)
+            )
+            .err()
+            .unwrap()
+            .to_string(),
             "this firmware is built for promicro_nrf52840; the board is holyiot_nrf52840_usb"
         );
     }
