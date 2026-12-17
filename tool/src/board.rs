@@ -11,6 +11,7 @@ use crate::protocol::{
 
 struct Known {
     board: &'static ZephyrBoard,
+    name: &'static str,
     ships_with: Loader,
     /// Must match `UF2_PRODUCT_NAME` in the SpareDongle bootloader fork's board.h for this board.
     fork_product: &'static str,
@@ -21,20 +22,28 @@ struct Known {
 static KNOWN: [Known; 3] = [
     Known {
         board: &PRO_MICRO,
+        name: "Pro Micro",
         ships_with: Loader::Adafruit,
         fork_product: "Pro Micro nRF52840",
     },
     Known {
         board: &SUPERMINI,
+        name: "SuperMini",
         ships_with: Loader::Adafruit,
         fork_product: "SuperMini nRF52840",
     },
     Known {
         board: &HOLYIOT,
+        name: "HOLYIOT",
         ships_with: Loader::Nordic,
         fork_product: "HOLYIOT nRF52840 USB",
     },
 ];
+
+/// The name a buyer knows the board by; `None` for a board this tool does not know.
+pub fn name(board: &ZephyrBoard) -> Option<&'static str> {
+    KNOWN.iter().find(|k| k.board == board).map(|k| k.name)
+}
 
 pub fn known() -> impl Iterator<Item = &'static ZephyrBoard> {
     KNOWN.iter().map(|k| k.board)
@@ -99,6 +108,11 @@ impl Which {
         self.names().join(",")
     }
 
+    pub fn named(&self) -> String {
+        let names: Vec<_> = self.boards().into_iter().filter_map(name).collect();
+        names.join("/")
+    }
+
     pub fn prose(&self) -> String {
         self.names().join(" or ")
     }
@@ -144,7 +158,7 @@ impl Shown {
         }
     }
 
-    fn which(&self) -> Which {
+    pub fn which(&self) -> Which {
         match self {
             Shown::Nordic => Which::Family(Loader::Nordic),
             Shown::Stock => Which::Family(Loader::Adafruit),
@@ -489,7 +503,7 @@ impl Runs {
         }
     }
 
-    fn word(&self) -> String {
+    pub fn word(&self) -> String {
         match self {
             Runs::SpareDongle { identity, .. } => {
                 identity.map_or("older".into(), |i| version(i.firmware_version))
@@ -501,7 +515,7 @@ impl Runs {
     }
 }
 
-fn loader_runs(kind: &Kind) -> Option<Runs> {
+pub fn loader_runs(kind: &Kind) -> Option<Runs> {
     match kind {
         Kind::Dongle => None,
         Kind::Bootloader(shown, _) => Some(Runs::Loader {
@@ -561,7 +575,7 @@ fn listed(runs: &Runs) -> (Which, String) {
 }
 
 /// Firmware from before the command ran only on the Pro Micro.
-fn reported(reply: Result<BoardReply>) -> Result<Runs> {
+pub(crate) fn reported(reply: Result<BoardReply>) -> Result<Runs> {
     match reply {
         Ok(BoardReply { name, identity }) => Ok(Runs::SpareDongle {
             board: name,

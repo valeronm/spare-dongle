@@ -13,6 +13,7 @@ use ratatui::{
 };
 
 use super::history::{History, SlotHistory, events_window};
+use super::modal::{flow, words};
 use crate::format::{
     ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
     channel_role, closes_in, counted_share, describe_event, device_lines, device_security, latency,
@@ -24,6 +25,7 @@ use crate::protocol::{
     BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow, Protocol,
     ProtocolInfo as _, Running, SlotStatus, Status, StoredDevice, Watch,
 };
+use crate::seen::{Carried, Row, standing};
 use crate::style::{protocol_color, tone_style};
 
 pub(super) const EVENT_ROWS: usize = 8;
@@ -376,7 +378,7 @@ pub(super) fn dongle_title(
         ));
     }
     if let Some(a) = among {
-        let place = a.place.map(|(at, of)| format!("dongle {at} of {of} · "));
+        let place = a.place.map(|(at, of)| format!("board {at} of {of} · "));
         title.push_span(Span::raw(format!(
             " · {}{}",
             place.unwrap_or_default(),
@@ -789,4 +791,91 @@ pub(super) fn draw_events(f: &mut Frame, area: Rect, history: Option<&History>) 
         area,
     );
     rows
+}
+
+pub(super) fn list_lines(rows: &[Row], at: usize, carried: Option<&Carried>) -> Vec<Line<'static>> {
+    let cells: Vec<[String; 5]> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            [
+                (i + 1).to_string(),
+                row.name(),
+                row.runs(),
+                row.protocol().to_string(),
+                standing(&row.seen, carried).words(),
+            ]
+        })
+        .collect();
+    let width = |column: usize| {
+        cells
+            .iter()
+            .map(|c| c[column].chars().count())
+            .max()
+            .unwrap_or(0)
+    };
+    let widths = [width(0), width(1), width(2), width(3)];
+    cells
+        .iter()
+        .enumerate()
+        .map(|(i, [n, name, runs, protocol, offer])| {
+            let marker = if i == at { '▸' } else { ' ' };
+            let text = format!(
+                " {marker} {n:>w0$}  {name:<w1$}  {runs:<w2$}  {protocol:<w3$}  {offer}",
+                w0 = widths[0],
+                w1 = widths[1],
+                w2 = widths[2],
+                w3 = widths[3],
+            );
+            let line = Line::from(text.trim_end().to_string());
+            if i == at { line.style(BOLD) } else { line }
+        })
+        .collect()
+}
+
+pub(super) fn draw_list(
+    f: &mut Frame,
+    area: Rect,
+    rows: &[Row],
+    at: usize,
+    carried: Option<&Carried>,
+    note: Option<String>,
+) {
+    let lines = match note {
+        Some(note) => flow(words(&note), " ", usize::from(area.width.saturating_sub(4)))
+            .into_iter()
+            .map(|l| {
+                let mut spans = vec![Span::raw(" ")];
+                spans.extend(l.spans);
+                Line::from(spans)
+            })
+            .collect(),
+        None => list_lines(rows, at, carried),
+    };
+    f.render_widget(
+        Paragraph::new(lines).block(Block::bordered().title(padded("Boards"))),
+        area,
+    );
+}
+
+/// A board that does not run SpareDongle speaking this tool's diagnostic protocol.
+pub(super) fn draw_board(f: &mut Frame, area: Rect, row: Option<&Row>, carried: Option<&Carried>) {
+    let (title, lines) = match row {
+        Some(row) => (
+            row.name(),
+            [row.runs(), standing(&row.seen, carried).words()]
+                .into_iter()
+                .filter(|l| !l.is_empty())
+                .map(|l| Line::from(format!(" {l}")))
+                .collect(),
+        ),
+        None => (
+            crate::PRODUCT.to_string(),
+            vec![Line::from(" The board is not plugged in.")],
+        ),
+    };
+    f.render_widget(
+        Paragraph::new(lines).block(Block::bordered().title(padded(title))),
+        area,
+    );
 }

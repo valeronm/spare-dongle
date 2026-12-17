@@ -926,6 +926,16 @@ pub fn version<T: std::fmt::Display>([major, minor, patch]: [T; 3]) -> String {
     format!("{major}.{minor}.{patch}")
 }
 
+/// Reads what `version` writes.
+pub fn read_version(text: &str) -> Option<[u8; 3]> {
+    let parts: Vec<u8> = text
+        .split('.')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    <[u8; 3]>::try_from(parts).ok()
+}
+
 pub fn board_and_firmware(r: &Running) -> [String; 2] {
     let [(_, board), (_, bootloader), (_, softdevice)] = board_facts(r);
     let softdevice = match r.identity.softdevice {

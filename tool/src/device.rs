@@ -358,11 +358,12 @@ pub fn dongles(api: &hidapi::HidApi) -> impl Iterator<Item = &hidapi::DeviceInfo
         .filter(|d| d.vendor_id() == VID && d.product_id() == PID && d.usage_page() == USAGE_PAGE)
 }
 
-pub fn serials() -> Result<Vec<String>> {
+/// The node the dongle with `serial` is opened through, while it is found.
+pub fn path_of(serial: &str) -> Result<Option<String>> {
     let api = hidapi::HidApi::new().context("starting hidapi")?;
     Ok(dongles(&api)
-        .filter_map(|d| d.serial_number().map(str::to_string))
-        .collect())
+        .find(|d| d.serial_number() == Some(serial))
+        .map(|d| d.path().to_string_lossy().into_owned()))
 }
 
 pub fn none_found() -> anyhow::Error {

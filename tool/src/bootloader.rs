@@ -74,6 +74,21 @@ pub fn update_file(board: &ZephyrBoard) -> Result<Option<String>> {
         .map(|p| p.file))
 }
 
+/// The bootloader release the pin names, as its version and revision.
+pub fn pinned_release() -> Result<([u8; 3], std::num::NonZeroU8)> {
+    let (tag, _) = entries(PIN)?;
+    release_of(tag).with_context(|| format!("the bootloader pin's tag {tag} names no release"))
+}
+
+/// A fork's tag is `<version>-spare.<revision>`.
+fn release_of(tag: &str) -> Option<([u8; 3], std::num::NonZeroU8)> {
+    let (version, revision) = tag.split_once("-spare.")?;
+    Some((
+        crate::format::read_version(version)?,
+        revision.parse().ok()?,
+    ))
+}
+
 /// Refuses `files` unless they are exactly the files the pin lists, each with its SHA-256.
 #[cfg(test)]
 pub fn check_pinned<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<()> {

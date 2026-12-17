@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 #[cfg(unix)]
-use anyhow::{Context, bail};
+use anyhow::bail;
 
 #[cfg(unix)]
 const ACCESS_RETRY: Duration = Duration::from_millis(100);
@@ -38,14 +38,27 @@ pub fn wait_for_access(_path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether the node at `path` can be opened for reading and writing as far as permissions go;
+/// any other failure is left for the open to report.
+#[cfg(unix)]
+pub fn accessible(path: &str) -> bool {
+    let Ok(c_path) = std::ffi::CString::new(path) else {
+        return true;
+    };
+    // Checked with access(2) because opening a serial port can restart the board.
+    (unsafe { libc::access(c_path.as_ptr(), libc::R_OK | libc::W_OK) }) == 0
+        || std::io::Error::last_os_error().kind() != std::io::ErrorKind::PermissionDenied
+}
+
+#[cfg(not(unix))]
+pub fn accessible(_path: &str) -> bool {
+    true
+}
+
 #[cfg(unix)]
 fn wait_for_access_within(path: &str, wait: Duration) -> Result<()> {
-    let c_path = std::ffi::CString::new(path).with_context(|| format!("device path {path:?}"))?;
     let deadline = Instant::now() + wait;
-    // Checked with access(2) because opening a serial port can restart the board.
-    while unsafe { libc::access(c_path.as_ptr(), libc::R_OK | libc::W_OK) } != 0
-        && std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied
-    {
+    while !accessible(path) {
         if Instant::now() >= deadline {
             bail!(
                 "no access to {path}: install 70-{tool}.rules from ~/.local/share/{tool} \
@@ -69,6 +82,24 @@ mod tests {
         assert!(usable_port("/dev/ttyACM0"));
         assert!(usable_port("/dev/cu.usbmodem1101"));
         assert!(!usable_port("/dev/tty.usbmodem1101"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_node_without_access_is_not_accessible() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!(
+            "spare-dongle-not-accessible-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"").unwrap();
+        let path_text = path.to_str().unwrap();
+        assert!(accessible(path_text));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let without = accessible(path_text);
+        std::fs::remove_file(&path).unwrap();
+        assert!(!without);
+        assert!(accessible("/nonexistent/spare-dongle-node"));
     }
 
     #[cfg(unix)]

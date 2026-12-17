@@ -9,6 +9,7 @@ mod images;
 mod platform;
 mod protocol;
 mod sdfu;
+mod seen;
 mod slip;
 mod style;
 mod uf2;

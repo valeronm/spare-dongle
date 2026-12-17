@@ -17,6 +17,9 @@
 
 ### Changed
 
+- `spare-dongle` with no arguments opens on a list of every board plugged in, whatever it runs,
+  with the update or setup each needs, where it opened the first dongle; Enter opens a board, esc
+  returns to the list and tab steps through every board.
 - The HOLYIOT firmware runs only under SpareDongle's bootloader fork, which a HOLYIOT with Nordic's
   bootloader takes once from the fork's installer, and `spare-dongle flash` says so.
 - `spare-dongle boards` and `spare-dongle board` list a board in a stock Adafruit bootloader as

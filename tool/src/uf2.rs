@@ -48,14 +48,8 @@ fn named_release(file_name: &str) -> Option<Release> {
         .strip_prefix('-')?
         .strip_suffix(".uf2")?;
     let (version, board) = rest.split_once('-')?;
-    let parts: Vec<u8> = version
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let version = <[u8; 3]>::try_from(parts).ok()?;
     Some(Release {
-        version,
+        version: crate::format::read_version(version)?,
         board: crate::protocol::zephyr_board(board.as_bytes())?,
     })
 }

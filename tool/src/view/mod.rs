@@ -20,6 +20,7 @@ use draw::*;
 use history::*;
 use modal::*;
 
+use crate::board;
 use crate::device::{self, Device, Lost, Transport};
 use crate::format::{
     KEYBOARD_PAIRING, LinkHealth, Tone, closes_in, device_at, heard_lines, pairing_how,
@@ -29,6 +30,7 @@ use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, PasskeyEntry, Protocol,
     ProtocolInfo as _, Running, Status, Step, StoredDevice, Watch, step_channel,
 };
+use crate::seen::{self, Row, Seen};
 use crate::style::tone_style;
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
@@ -44,7 +46,7 @@ enum Key {
     Info,
 }
 
-pub(super) const TAB_HINT: (&str, &str) = ("tab", "dongle");
+pub(super) const TAB_HINT: (&str, &str) = ("tab", "board");
 
 /// The key that steps each kind's panel, in the panels' order from left to right.
 const PANEL_KEYS: [(char, DeviceKind, &str); 2] = [
@@ -121,7 +123,7 @@ enum Overlay {
     Confirming(Prompt),
     /// Closed by any key.
     Notice(Modal),
-    /// Closed by any key but tab, which keeps it open on the next dongle.
+    /// Closed by any key but tab, which keeps it open on the next board.
     Info,
 }
 
@@ -144,17 +146,22 @@ enum Connection<T: Transport> {
     Connected(Session<T>),
 }
 
-/// The dongles the view can reach, so a test can hand it fakes.
-trait Dongles<T: Transport> {
-    fn serials(&self) -> Result<Vec<String>>;
+/// The boards the view can reach, so a test can hand it fakes.
+trait Boards<T: Transport> {
+    fn find(&self) -> Result<Vec<board::Found>>;
+    fn read(&self, found: &board::Found) -> Seen;
     fn open(&self, serial: &str) -> Result<(Device<T>, Status, Running)>;
 }
 
 struct Usb;
 
-impl Dongles<device::HidTransport> for Usb {
-    fn serials(&self) -> Result<Vec<String>> {
-        device::serials()
+impl Boards<device::HidTransport> for Usb {
+    fn find(&self) -> Result<Vec<board::Found>> {
+        board::find()
+    }
+
+    fn read(&self, found: &board::Found) -> Seen {
+        seen::read(found)
     }
 
     fn open(&self, serial: &str) -> Result<(Device<device::HidTransport>, Status, Running)> {
@@ -173,23 +180,38 @@ fn sections<const N: usize>(parts: [Vec<Vec<Line<'static>>>; N]) -> Vec<Vec<Line
     shown.join(&vec![Line::default()])
 }
 
-/// The dongle `tab` steps to: the one after `shown` among `found`, or the first while `shown` is
-/// not found; `None` while no other dongle is found.
-fn next_dongle<'a>(found: &'a [String], shown: Option<&str>) -> Option<&'a String> {
+/// The board `tab` steps to: the one after `shown` among `found`, or the first while `shown` is
+/// not found; `None` while no other board is found.
+fn next_board<'a>(found: &'a [String], shown: Option<&str>) -> Option<&'a String> {
     let at = found.iter().position(|s| Some(s.as_str()) == shown);
     let next = found.get(at.map_or(0, |i| (i + 1) % found.len()))?;
     (Some(next.as_str()) != shown).then_some(next)
 }
 
 struct App<T: Transport = device::HidTransport> {
-    dongles: Box<dyn Dongles<T>>,
-    /// The serial of the dongle shown, or waited for while it is gone.
+    boards: Box<dyn Boards<T>>,
+    /// The serial of the board followed, also while it is gone; `None` shows the list.
     shown: Option<String>,
-    found: Vec<String>,
+    rows: Vec<Row>,
+    /// Why the boards could not be listed on the last poll; the rows are those listed before.
+    find_error: Option<String>,
+    /// The list's cursor.
+    at: usize,
+    /// Set until the first poll, which opens the only board found without showing the list.
+    first_poll: bool,
+    carried: Option<seen::Carried>,
     connection: Connection<T>,
     drawn: Drawn,
-    /// Whether the info box was open when tab left the previous dongle.
+    /// Whether the info box was open when tab left the previous board.
     info_on_connect: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Screen {
+    List,
+    /// The followed board's live view, or the wait for its dongle while it is gone.
+    Live,
+    Board,
 }
 
 enum Outcome {
@@ -237,7 +259,10 @@ impl<T: Transport> App<T> {
                 self.tick_window();
                 last_tick = Some(Instant::now());
             }
-            let now = terminal_title(self.connection.status());
+            let now = match self.screen() {
+                Screen::Live => terminal_title(self.connection.status()),
+                Screen::List | Screen::Board => crate::PRODUCT.to_string(),
+            };
             if now != title {
                 ratatui::crossterm::execute!(
                     std::io::stdout(),
@@ -279,20 +304,29 @@ impl<T: Transport> App<T> {
     }
 
     fn poll(&mut self) {
-        let found = self.dongles.serials();
-        self.found = found.as_ref().cloned().unwrap_or_default();
-        self.found.sort();
+        match self.boards.find() {
+            Ok(found) => {
+                let boards = &self.boards;
+                self.rows =
+                    seen::refreshed(std::mem::take(&mut self.rows), found, |f| boards.read(f));
+                self.find_error = None;
+            }
+            Err(e) => self.find_error = Some(error_text(&e)),
+        }
+        self.at = self.at.min(self.rows.len().saturating_sub(1));
+        if std::mem::take(&mut self.first_poll)
+            && self.shown.is_none()
+            && let [only] = self.rows.as_slice()
+        {
+            self.shown = only.found.serial.clone();
+        }
         let status = match self.session_mut() {
             Some(session) => session.device.status(),
             None => {
-                if self.shown.is_none() {
-                    self.shown = self.found.first().cloned();
-                }
-                let Some(serial) = &self.shown else {
-                    self.disconnect(&found.err().unwrap_or_else(device::none_found));
+                let Some(serial) = self.shown.as_deref().filter(|s| self.speaks(s)) else {
                     return;
                 };
-                match self.dongles.open(serial) {
+                match self.boards.open(serial) {
                     Ok((device, status, running)) => {
                         let mut session = Session::new(device, status.clone(), running);
                         if std::mem::take(&mut self.info_on_connect) {
@@ -649,6 +683,12 @@ impl<T: Transport> Session<T> {
         }
     }
 
+    /// Whether esc has nothing to close: no box, pane or pairing box.
+    fn at_rest(&self) -> bool {
+        matches!(self.pane, Pane::History)
+            && !matches!(self.shown(), Some(Shown::Overlay | Shown::Pairing))
+    }
+
     /// An overlay covers a failed reply, which covers the pairing box; the overlay takes keys first.
     fn shown(&self) -> Option<Shown> {
         if self.overlay.is_some() {
@@ -805,11 +845,15 @@ impl<T: Transport> Session<T> {
 }
 
 impl<T: Transport> App<T> {
-    fn new(shown: Option<String>, dongles: Box<dyn Dongles<T>>) -> Self {
+    fn new(shown: Option<String>, boards: Box<dyn Boards<T>>) -> Self {
         App {
-            dongles,
+            boards,
             shown,
-            found: Vec::new(),
+            rows: Vec::new(),
+            find_error: None,
+            at: 0,
+            first_poll: true,
+            carried: seen::carried(),
             connection: Connection::Disconnected(None),
             drawn: Drawn::default(),
             info_on_connect: false,
@@ -817,22 +861,35 @@ impl<T: Transport> App<T> {
     }
 
     fn view(&self, width: usize) -> (Option<&Session<T>>, Vec<Line<'static>>) {
-        self.connection.view(width, self.can_tab())
+        if self.screen() != Screen::List {
+            return self.connection.view(width, self.can_tab());
+        }
+        let hints = [("↑/↓", "pick"), ("enter", "open"), ("q", "quit")]
+            .into_iter()
+            .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
+        (None, flow(hints, "  ", width))
+    }
+
+    fn serials(&self) -> Vec<String> {
+        self.rows
+            .iter()
+            .filter_map(|r| r.found.serial.clone())
+            .collect()
     }
 
     fn can_tab(&self) -> bool {
-        next_dongle(&self.found, self.shown.as_deref()).is_some()
+        next_board(&self.serials(), self.shown.as_deref()).is_some()
     }
 
-    /// `None` while no other dongle is found.
+    /// `None` while no other board is found.
     fn among(&self) -> Option<Among> {
-        next_dongle(&self.found, self.shown.as_deref())?;
+        let found = self.serials();
+        next_board(&found, self.shown.as_deref())?;
         let serial = self.shown.clone()?;
-        let place = self
-            .found
+        let place = found
             .iter()
             .position(|s| *s == serial)
-            .map(|i| (i + 1, self.found.len()));
+            .map(|i| (i + 1, found.len()));
         Some(Among { place, serial })
     }
 
@@ -857,20 +914,91 @@ impl<T: Transport> App<T> {
     }
 
     fn handle(&mut self, key: KeyCode) -> Option<Outcome> {
+        if key == KeyCode::Char('q') && self.session_mut().is_none() {
+            return Some(Outcome::Quit);
+        }
+        if self.screen() == Screen::List {
+            return self.handle_list(key);
+        }
         if key == KeyCode::Tab
-            && let Some(next) = next_dongle(&self.found, self.shown.as_deref())
+            && let Some(next) = next_board(&self.serials(), self.shown.as_deref())
         {
             if let Connection::Connected(session) = &self.connection {
                 self.info_on_connect = matches!(session.overlay, Some(Overlay::Info));
             }
-            self.shown = Some(next.clone());
-            self.connection = Connection::Disconnected(None);
+            self.follow(next.clone());
             return Some(Outcome::Poll);
         }
         let drawn = self.drawn;
         match self.session_mut() {
-            Some(session) => session.handle(key, drawn),
-            None => (key == KeyCode::Char('q')).then_some(Outcome::Quit),
+            Some(session) if !(key == KeyCode::Esc && session.at_rest()) => {
+                session.handle(key, drawn)
+            }
+            _ if key == KeyCode::Esc => {
+                self.back_to_list();
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn handle_list(&mut self, key: KeyCode) -> Option<Outcome> {
+        match key {
+            KeyCode::Up => self.at = self.at.saturating_sub(1),
+            KeyCode::Down => self.at = (self.at + 1).min(self.rows.len().saturating_sub(1)),
+            KeyCode::Enter => {
+                let serial = self.rows.get(self.at)?.found.serial.clone()?;
+                self.follow(serial);
+                return Some(Outcome::Poll);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn follow(&mut self, serial: String) {
+        self.shown = Some(serial);
+        self.connection = Connection::Disconnected(None);
+    }
+
+    /// Closes the followed board's session, with the cursor on its row.
+    fn back_to_list(&mut self) {
+        if let Some(serial) = self.shown.take() {
+            self.at = self
+                .rows
+                .iter()
+                .position(|r| r.found.serial.as_deref() == Some(serial.as_str()))
+                .unwrap_or(self.at);
+        }
+        self.connection = Connection::Disconnected(None);
+        self.info_on_connect = false;
+    }
+
+    fn row(&self, serial: &str) -> Option<&Row> {
+        self.rows
+            .iter()
+            .find(|r| r.found.serial.as_deref() == Some(serial))
+    }
+
+    /// Whether the board with `serial` runs SpareDongle speaking this tool's diagnostic protocol.
+    fn speaks(&self, serial: &str) -> bool {
+        self.row(serial)
+            .is_some_and(|r| r.seen.protocol().is_some())
+    }
+
+    /// The screen follows the board's row: a board gone from the list keeps the live view only
+    /// while the view waits for its dongle after losing it.
+    fn screen(&self) -> Screen {
+        if let Connection::Connected(_) = self.connection {
+            return Screen::Live;
+        }
+        let Some(serial) = &self.shown else {
+            return Screen::List;
+        };
+        match self.row(serial) {
+            Some(r) if r.seen.protocol().is_some() => Screen::Live,
+            None if matches!(self.connection, Connection::Disconnected(Some(_))) => Screen::Live,
+            _ => Screen::Board,
         }
     }
 
@@ -887,6 +1015,37 @@ impl<T: Transport> App<T> {
     }
 
     fn draw(&mut self, f: &mut Frame) {
+        match self.screen() {
+            Screen::Live => self.draw_live(f),
+            screen => {
+                let (_, help) = self.view(usize::from(f.area().width));
+                let [body, footer] =
+                    Layout::vertical([Constraint::Min(0), Constraint::Length(help.len() as u16)])
+                        .areas(f.area());
+                if screen == Screen::List {
+                    let note = self.list_note();
+                    draw_list(f, body, &self.rows, self.at, self.carried.as_ref(), note);
+                } else {
+                    let row = self.shown.as_deref().and_then(|s| self.row(s));
+                    draw_board(f, body, row, self.carried.as_ref());
+                }
+                f.render_widget(Paragraph::new(help), footer);
+            }
+        }
+    }
+
+    fn list_note(&self) -> Option<String> {
+        if let Some(e) = &self.find_error {
+            return Some(e.clone());
+        }
+        self.rows.is_empty().then(|| {
+            "Plug in a board. A Pro Micro the tool does not find enters its bootloader when RST \
+             is shorted to GND twice quickly."
+                .to_string()
+        })
+    }
+
+    fn draw_live(&mut self, f: &mut Frame) {
         let width = f.area().width;
         let (session, help) = self.view(usize::from(width));
         let history = session.map(|s| &s.history);
@@ -975,10 +1134,14 @@ impl<T: Transport> Connection<T> {
         match self {
             Connection::Connected(session) => (Some(session), session.help(width, tab)),
             Connection::Disconnected(_) => {
-                let hints = [tab.then_some(TAB_HINT), Some(("q", "quit"))]
-                    .into_iter()
-                    .flatten()
-                    .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
+                let hints = [
+                    tab.then_some(TAB_HINT),
+                    Some(("esc", "back")),
+                    Some(("q", "quit")),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
                 (None, flow(hints, "  ", width))
             }
         }
