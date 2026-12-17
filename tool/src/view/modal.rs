@@ -11,7 +11,7 @@ use super::TAB_HINT;
 use super::draw::{BOLD, padded};
 use crate::format::{
     Tone, action_question, board_facts, firmware_facts, forget_question, reset_causes,
-    switch_question,
+    switch_question, version,
 };
 use crate::protocol::{Action, Protocol, ProtocolInfo as _, Running, Status, StoredDevice};
 use crate::style::tone_style;
@@ -48,6 +48,36 @@ pub(super) fn protocol_key(protocol: Protocol) -> char {
 pub(super) fn chosen(running: Protocol, key: KeyCode) -> Option<Protocol> {
     let KeyCode::Char(c) = key else { return None };
     other_protocols(running).find(|p| protocol_key(*p) == c)
+}
+
+/// What a user knows each protocol by, before any keyboard or mouse is paired.
+fn known_by(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Nuphy => "NuPhy (Air75 V2 and others)",
+        Protocol::Unifying => "Logitech Unifying",
+        Protocol::Bluetooth => "Bluetooth (also Logi Bolt devices)",
+    }
+}
+
+pub(super) fn first_protocol(key: KeyCode) -> Option<Protocol> {
+    let KeyCode::Char(c) = key else { return None };
+    crate::format::device_at(&Protocol::ALL, c.to_digit(10)? as usize).copied()
+}
+
+pub(super) fn first_protocol_choice(running: &Running) -> Modal {
+    Modal::question(
+        "Choose protocol",
+        paragraph(&format!(
+            "SpareDongle {} installed on {}. Which keyboard or mouse will it receive?",
+            version(running.identity.firmware_version),
+            crate::board::name(&running.board).unwrap_or(running.board.as_str())
+        )),
+        Protocol::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| ((i + 1).to_string(), known_by(p).to_string()))
+            .collect(),
+    )
 }
 
 pub(super) fn protocol_choice(running: Protocol) -> Modal {

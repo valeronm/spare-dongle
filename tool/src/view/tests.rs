@@ -9,8 +9,8 @@ use crate::protocol::tests::{
     running, six_unifying_keyboards, status_of, status_running, unpaired,
 };
 use crate::protocol::{
-    BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, Pairing, Protocol,
-    Rssi, Running, Slot, SlotDevice, SlotMinute, SlotStatus,
+    BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, PRO_MICRO, Pairing,
+    Protocol, Rssi, Running, Slot, SlotDevice, SlotMinute, SlotStatus,
 };
 use crate::seen::Speaks;
 use crate::style::BOLT_COLOR;
@@ -158,6 +158,18 @@ fn silent() -> Device<Fake> {
 struct NoDongles;
 
 impl<T: Transport> Boards<T> for NoDongles {
+    fn files(&self, _named: &ZephyrBoard, _bootloader: bool) -> Result<flashing::Files> {
+        anyhow::bail!("no images")
+    }
+
+    fn flash(
+        &self,
+        _plan: flashing::Plan,
+        _report: &mut dyn FnMut(flashing::Step),
+    ) -> Result<flashing::Reached> {
+        anyhow::bail!("no board")
+    }
+
     fn find(&self) -> Result<Vec<board::Found>> {
         Ok(Vec::new())
     }
@@ -176,8 +188,30 @@ type Plugged = std::rc::Rc<std::cell::RefCell<Vec<(String, Option<Status>)>>>;
 /// Boards other than dongles, each found as it is and read as given.
 type Others = std::rc::Rc<std::cell::RefCell<Vec<(board::Found, Seen)>>>;
 
-/// A dongle without a status fails to open.
-struct FakeDongles(Plugged, Others);
+/// What the fake flashed: the board's serial, the firmware's name and the bootloader tag; and the
+/// error the next flash fails with, if any.
+#[derive(Default)]
+struct FlashLog {
+    flashed: Vec<(String, String, Option<String>)>,
+    fails_with: Option<String>,
+    /// The error the next flash reports after the board took the files, as when it comes back
+    /// too late for the runner.
+    fails_after_writing: Option<String>,
+    /// What a dongle runs where it differs from `running()`, as set by a test or a flash.
+    running: std::collections::HashMap<String, Running>,
+}
+
+impl FlashLog {
+    fn running(&self, serial: &str) -> Running {
+        self.running.get(serial).cloned().unwrap_or_else(running)
+    }
+}
+
+type Flashes = std::rc::Rc<std::cell::RefCell<FlashLog>>;
+
+/// A dongle without a status fails to open. A flash that succeeds leaves the board running
+/// SpareDongle on NuPhy.
+struct FakeDongles(Plugged, Others, Flashes);
 
 impl Boards<Fake> for FakeDongles {
     fn find(&self) -> Result<Vec<board::Found>> {
@@ -205,14 +239,70 @@ impl Boards<Fake> for FakeDongles {
             .and_then(|(_, status)| status.as_ref());
         match status {
             Some(status) => Seen::Runs {
-                runs: board::Runs::SpareDongle {
-                    board: running().board,
-                    identity: Some(running().identity),
+                runs: {
+                    let running = self
+                        .2
+                        .borrow()
+                        .running(found.serial.as_deref().unwrap_or(""));
+                    board::Runs::SpareDongle {
+                        board: running.board,
+                        identity: Some(running.identity),
+                    }
                 },
                 speaks: Some(Speaks::Ours(status.protocol())),
             },
             None => seen::tests::unread(),
         }
+    }
+
+    fn files(&self, named: &ZephyrBoard, bootloader: bool) -> Result<flashing::Files> {
+        flashing::Files::new(
+            flashing::tests::image(),
+            bootloader.then(|| flashing::tests::update_for(named)),
+            flashing::tests::named(named),
+        )
+    }
+
+    fn flash(
+        &self,
+        plan: flashing::Plan,
+        _report: &mut dyn FnMut(flashing::Step),
+    ) -> Result<flashing::Reached> {
+        let serial = plan.board().serial.clone();
+        let flashing = plan.files().flashing();
+        self.2.borrow_mut().flashed.push((
+            serial.clone(),
+            flashing.file.to_string(),
+            flashing.bootloader.map(str::to_string),
+        ));
+        if let Some(e) = self.2.borrow_mut().fails_with.take() {
+            anyhow::bail!("{e}");
+        }
+        let mut now = self.2.borrow().running(&serial);
+        now.identity.firmware_version = [0, 15, 0];
+        if flashing.bootloader.is_some() {
+            now.identity.bootloader = crate::protocol::Bootloader::SpareDongle {
+                version: [0, 11, 0],
+                revision: std::num::NonZeroU8::new(1).unwrap(),
+            };
+        }
+        if let Some(release) = flashing.release {
+            now.board = release.board;
+        }
+        self.2
+            .borrow_mut()
+            .running
+            .insert(serial.clone(), now.clone());
+        self.1
+            .borrow_mut()
+            .retain(|(f, _)| f.serial.as_deref() != Some(serial.as_str()));
+        let mut plugged = self.0.borrow_mut();
+        plugged.retain(|(s, _)| *s != serial);
+        plugged.push((serial, Some(status_of(Protocol::Nuphy))));
+        if let Some(e) = self.2.borrow_mut().fails_after_writing.take() {
+            anyhow::bail!("{e}");
+        }
+        Ok(Ok((status_of(Protocol::Nuphy), now)))
     }
 
     fn open(&self, serial: &str) -> Result<(Device<Fake>, Status, Running)> {
@@ -224,7 +314,7 @@ impl Boards<Fake> for FakeDongles {
         let status = status
             .clone()
             .ok_or_else(|| anyhow::anyhow!("opening the dongle"))?;
-        Ok((silent(), status, running()))
+        Ok((silent(), status, self.2.borrow().running(serial)))
     }
 }
 
@@ -245,11 +335,25 @@ fn boards_in(
             .collect(),
     ));
     let others: Others = std::rc::Rc::new(std::cell::RefCell::new(others));
+    let (app, plugged, others, _) = boards_flashing(shown, plugged, others);
+    (app, plugged, others)
+}
+
+fn boards_flashing(
+    shown: Option<&str>,
+    plugged: Plugged,
+    others: Others,
+) -> (App<Fake>, Plugged, Others, Flashes) {
+    let flashes = Flashes::default();
     let app = App::new(
         shown.map(str::to_string),
-        Box::new(FakeDongles(plugged.clone(), others.clone())),
+        Box::new(FakeDongles(
+            plugged.clone(),
+            others.clone(),
+            flashes.clone(),
+        )),
     );
-    (app, plugged, others)
+    (app, plugged, others, flashes)
 }
 
 fn in_stock_bootloader(serial: &str) -> (board::Found, Seen) {
@@ -3170,7 +3274,7 @@ fn a_board_in_its_bootloader_says_flash_sets_it_up() {
         text.contains("The board waits in its bootloader."),
         "{text}"
     );
-    assert!(text.contains("spare-dongle flash sets it up."), "{text}");
+    assert!(text.contains("Enter sets it up."), "{text}");
     let text = board_screen_of(found, seen, false);
     assert!(
         text.contains(
@@ -3368,12 +3472,25 @@ fn boards_failing_to_list(
         fn open(&self, serial: &str) -> Result<(Device<Fake>, Status, Running)> {
             self.1.open(serial)
         }
+        fn files(&self, named: &ZephyrBoard, bootloader: bool) -> Result<flashing::Files> {
+            self.1.files(named, bootloader)
+        }
+        fn flash(
+            &self,
+            plan: flashing::Plan,
+            report: &mut dyn FnMut(flashing::Step),
+        ) -> Result<flashing::Reached> {
+            self.1.flash(plan, report)
+        }
     }
     let (_, plugged, others) = boards_in(None, dongles, Vec::new());
     let fails = std::rc::Rc::new(std::cell::Cell::new(false));
     let app = App::new(
         None,
-        Box::new(FindFails(fails.clone(), FakeDongles(plugged, others))),
+        Box::new(FindFails(
+            fails.clone(),
+            FakeDongles(plugged, others, Flashes::default()),
+        )),
     );
     (app, fails)
 }
@@ -3418,4 +3535,402 @@ fn a_failed_listing_shows_on_a_dongles_live_view() {
     app.poll();
     let text = drawn_text(&mut app);
     assert!(text.contains("listing the USB devices failed"), "{text}");
+}
+
+/// The board screen of AA, followed alone, as `seen`, in a build carrying images.
+fn setting_up(found: board::Found, seen: Seen) -> (App<Fake>, Others, Flashes) {
+    let others: Others = std::rc::Rc::new(std::cell::RefCell::new(vec![(found, seen)]));
+    let (mut app, _, others, flashes) = boards_flashing(None, Plugged::default(), others);
+    app.carried = Some(seen::tests::carried());
+    app.poll();
+    (app, others, flashes)
+}
+
+fn stock_bootloader() -> (board::Found, Seen) {
+    in_stock_bootloader("AA")
+}
+
+#[test]
+fn a_board_in_its_bootloader_offers_setup_on_enter() {
+    let (found, seen) = stock_bootloader();
+    let (mut app, _, _) = setting_up(found, seen);
+    assert!(footer(&mut app).contains("enter"), "{}", footer(&mut app));
+    let (found, seen) = bootloader_showing(board::Shown::Nordic);
+    let (mut nordic, _, _) = setting_up(found, seen);
+    assert!(!footer(&mut nordic).contains("enter"));
+    let (mut unread, _, _) = setting_up(in_port(board::Kind::Dongle), seen::tests::unread());
+    assert!(!footer(&mut unread).contains("enter"));
+}
+
+#[test]
+fn setting_up_a_family_board_asks_which_board_first() {
+    let (found, seen) = stock_bootloader();
+    let (mut app, _, flashes) = setting_up(found, seen);
+    app.handle(KeyCode::Enter);
+    let text = drawn_text(&mut app);
+    assert!(text.contains("1  Pro Micro"), "{text}");
+    assert!(text.contains("2  SuperMini"), "{text}");
+    assert!(
+        text.contains("https://github.com/valeronm/spare-dongle/blob/main/docs/boards.md"),
+        "{text}"
+    );
+    app.handle(KeyCode::Char('1'));
+    let text = drawn_text(&mut app);
+    assert!(text.contains("0.11.0-spare.1"), "{text}");
+    assert!(text.contains("0.15.0"), "{text}");
+    assert!(flashes.borrow().flashed.is_empty());
+}
+
+#[test]
+fn the_setup_confirmation_names_the_board_picked() {
+    for (key, name) in [('1', "Pro Micro"), ('2', "SuperMini")] {
+        let (found, seen) = stock_bootloader();
+        let (mut app, _, _) = setting_up(found, seen);
+        app.handle(KeyCode::Enter);
+        app.handle(KeyCode::Char(key));
+        let text = screen(&drawn(&mut app))
+            .iter()
+            .map(|r| r.trim_matches(['│', ' ']))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(text.contains(&format!("for the {name}.")), "{text}");
+    }
+}
+
+#[test]
+fn a_fork_bootloader_goes_straight_to_the_confirmation() {
+    let (found, seen) = bootloader_showing(board::Shown::Fork(PRO_MICRO.clone()));
+    let (mut app, _, _) = setting_up(found, seen);
+    app.handle(KeyCode::Enter);
+    let text = drawn_text(&mut app);
+    assert!(!text.contains("2  SuperMini"), "{text}");
+    assert!(text.contains("0.11.0-spare.1"), "{text}");
+}
+
+#[test]
+fn confirming_setup_flashes_the_bootloader_and_the_firmware() {
+    let (found, seen) = stock_bootloader();
+    let (mut app, _, flashes) = setting_up(found, seen);
+    app.handle(KeyCode::Enter);
+    app.handle(KeyCode::Char('2'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    app.flash(*plan, &mut |_| {});
+    assert_eq!(
+        flashes.borrow().flashed,
+        [(
+            "AA".to_string(),
+            "spare-dongle-0.15.0-supermini_nrf52840.uf2".to_string(),
+            Some("0.11.0-spare.1".to_string())
+        )]
+    );
+}
+
+#[test]
+fn any_other_key_cancels_the_setup() {
+    for key in [KeyCode::Esc, KeyCode::Char('x')] {
+        let (found, seen) = stock_bootloader();
+        let (mut app, _, flashes) = setting_up(found, seen);
+        app.handle(KeyCode::Enter);
+        app.handle(KeyCode::Char('1'));
+        assert!(app.handle(key).is_none());
+        assert!(app.handle(KeyCode::Char('y')).is_none());
+        assert!(flashes.borrow().flashed.is_empty());
+        assert!(!drawn_text(&mut app).contains("0.11.0-spare.1"));
+    }
+}
+
+#[test]
+fn a_failed_setup_shows_the_runners_error_on_the_board_screen() {
+    let (found, seen) = stock_bootloader();
+    let (mut app, _, flashes) = setting_up(found, seen);
+    flashes.borrow_mut().fails_with =
+        Some("the upload broke off; the board stays in its bootloader".into());
+    app.handle(KeyCode::Enter);
+    app.handle(KeyCode::Char('1'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    app.flash(*plan, &mut |_| {});
+    app.poll();
+    let text = drawn_text(&mut app);
+    assert!(text.contains("The upload broke off"), "{text}");
+    assert!(
+        text.contains("The board waits in its bootloader."),
+        "{text}"
+    );
+}
+
+/// A stock bootloader set up as a Pro Micro, then polled back as a running dongle.
+fn just_set_up() -> App<Fake> {
+    let (found, seen) = stock_bootloader();
+    let (mut app, _, _) = setting_up(found, seen);
+    app.handle(KeyCode::Enter);
+    app.handle(KeyCode::Char('1'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    app.flash(*plan, &mut |_| {});
+    app.poll();
+    assert!(app.session_mut().is_some());
+    app
+}
+
+#[test]
+fn a_set_up_board_opens_its_live_view_on_the_protocol_choice() {
+    let mut app = just_set_up();
+    let text = drawn_text(&mut app);
+    assert!(text.contains("installed on Pro Micro"), "{text}");
+    assert!(text.contains("NuPhy (Air75 V2 and others)"), "{text}");
+    assert!(text.contains("Logitech Unifying"), "{text}");
+    assert!(
+        text.contains("Bluetooth (also Logi Bolt devices)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn picking_a_protocol_switches_the_dongle_to_it() {
+    let mut app = just_set_up();
+    assert!(matches!(
+        app.handle(KeyCode::Char('2')),
+        Some(Outcome::Answer(Prompt::Switch(Protocol::Unifying)))
+    ));
+    assert!(!drawn_text(&mut app).contains("Logitech Unifying"));
+}
+
+/// AA's live view, its dongle running 0.12.0 over the Adafruit bootloader, in a build carrying
+/// 0.15.0 and the fork's bootloader 0.11.0 r1.
+fn live_dongle(runs: Option<Running>) -> (App<Fake>, Flashes) {
+    let plugged: Plugged = std::rc::Rc::new(std::cell::RefCell::new(vec![(
+        "AA".into(),
+        Some(status_of(Protocol::Nuphy)),
+    )]));
+    let (mut app, _, _, flashes) = boards_flashing(None, plugged, Others::default());
+    if let Some(runs) = runs {
+        flashes.borrow_mut().running.insert("AA".into(), runs);
+    }
+    app.carried = Some(seen::tests::carried());
+    app.poll();
+    assert!(app.session_mut().is_some());
+    (app, flashes)
+}
+
+const BOTH: &str = "bootloader Adafruit 0.6.0 → SpareDongle 0.11.0 r1, firmware 0.12.0 → 0.15.0";
+
+#[test]
+fn a_dongle_behind_shows_its_update_on_the_dongle_panel() {
+    let (mut app, _) = live_dongle(None);
+    let text = drawn_text(&mut app);
+    assert!(
+        text.contains("update    firmware 0.12.0 → 0.15.0, bootloader SpareDongle 0.11.0 r1 u"),
+        "{text}"
+    );
+    app.carried = None;
+    let text = drawn_text(&mut app);
+    assert!(!text.contains("0.15.0"), "{text}");
+}
+
+#[test]
+fn each_part_behind_is_named_with_its_change() {
+    let identity = running().identity;
+    let carried = seen::tests::carried();
+    assert_eq!(
+        update_parts(
+            Some(&identity),
+            seen::Behind::Firmware([0, 15, 0]),
+            &carried,
+            Parts::All
+        ),
+        "firmware 0.12.0 → 0.15.0"
+    );
+    assert_eq!(
+        update_parts(
+            Some(&identity),
+            seen::Behind::Bootloader,
+            &carried,
+            Parts::All
+        ),
+        "bootloader Adafruit 0.6.0 → SpareDongle 0.11.0 r1, firmware 0.15.0 written again"
+    );
+    assert_eq!(
+        update_parts(None, seen::Behind::Both([0, 15, 0]), &carried, Parts::All),
+        "bootloader SpareDongle 0.11.0 r1, firmware before 0.12.0 → 0.15.0"
+    );
+}
+
+#[test]
+fn the_update_confirmation_lists_every_part() {
+    let (mut app, flashes) = live_dongle(None);
+    assert!(app.handle(KeyCode::Char('u')).is_none());
+    let text = drawn_text(&mut app);
+    for part in BOTH.split_inclusive(", ") {
+        assert!(text.contains(part.trim_end()), "{part} in {text}");
+    }
+    assert!(text.contains("f firmware alone"), "{text}");
+    assert!(app.handle(KeyCode::Esc).is_none());
+    assert!(flashes.borrow().flashed.is_empty());
+    assert!(app.session_mut().is_some());
+}
+
+#[test]
+fn firmware_alone_flashes_without_the_bootloader() {
+    let (mut app, flashes) = live_dongle(None);
+    app.handle(KeyCode::Char('u'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('f')) else {
+        panic!("no flash");
+    };
+    app.flash(*plan, &mut |_| {});
+    assert_eq!(flashes.borrow().flashed[0].2, None);
+    app.poll();
+    let text = drawn_text(&mut app);
+    assert!(
+        text.contains("bootloader Adafruit 0.6.0 → SpareDongle 0.11.0 r1"),
+        "{text}"
+    );
+    assert!(!text.contains("firmware 0.12.0 →"), "{text}");
+}
+
+#[test]
+fn an_update_ends_without_a_protocol_choice() {
+    let (mut app, flashes) = live_dongle(None);
+    app.handle(KeyCode::Char('u'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    app.flash(*plan, &mut |_| {});
+    assert!(flashes.borrow().flashed[0].2.is_some());
+    app.poll();
+    assert!(app.session_mut().is_some());
+    let text = drawn_text(&mut app);
+    assert!(!text.contains("Which keyboard or mouse"), "{text}");
+    assert!(!text.contains("0.12.0 →"), "{text}");
+}
+
+#[test]
+fn an_update_trusts_the_board_the_firmware_names() {
+    let mut supermini = running();
+    supermini.board = crate::protocol::SUPERMINI.clone();
+    let (mut app, flashes) = live_dongle(Some(supermini));
+    app.handle(KeyCode::Char('u'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    app.flash(*plan, &mut |_| {});
+    assert_eq!(
+        flashes.borrow().flashed[0].1,
+        "spare-dongle-0.15.0-supermini_nrf52840.uf2"
+    );
+}
+
+#[test]
+fn an_older_protocol_dongle_offers_its_update_on_its_board_screen() {
+    let (mut app, _, _) = setting_up(in_port(board::Kind::Dongle), on_other_protocol(0x26000));
+    assert!(footer(&mut app).contains("enter"), "{}", footer(&mut app));
+    app.handle(KeyCode::Enter);
+    let text = drawn_text(&mut app);
+    assert!(text.contains("firmware 0.12.0 → 0.15.0"), "{text}");
+    let (mut nordic, _, _) = setting_up(in_port(board::Kind::Dongle), on_other_protocol(0x1000));
+    assert!(!footer(&mut nordic).contains("enter"));
+}
+
+#[test]
+fn enter_on_a_board_without_access_installs_the_rule() {
+    let (mut app, _, _) = setting_up(in_port(board::Kind::Dongle), Seen::NoAccess);
+    assert!(footer(&mut app).contains("enter"), "{}", footer(&mut app));
+    assert!(matches!(
+        app.handle(KeyCode::Enter),
+        Some(Outcome::InstallUdev)
+    ));
+}
+
+#[test]
+fn a_question_ends_when_the_board_leaves_the_state_it_was_asked_in() {
+    let (found, seen) = stock_bootloader();
+    let others: Others = std::rc::Rc::new(std::cell::RefCell::new(vec![(found, seen)]));
+    let (mut app, plugged, others, _) = boards_flashing(None, Plugged::default(), others);
+    app.carried = Some(seen::tests::carried());
+    app.poll();
+    app.handle(KeyCode::Enter);
+    others.borrow_mut().clear();
+    plugged
+        .borrow_mut()
+        .push(("AA".into(), Some(status_of(Protocol::Nuphy))));
+    app.poll();
+    assert!(app.session_mut().is_some());
+    app.handle(KeyCode::Char('p'));
+    let text = drawn_text(&mut app);
+    assert!(text.contains("Switch protocol"), "{text}");
+}
+
+#[test]
+fn a_set_up_board_that_returns_late_still_asks_for_its_protocol() {
+    let (found, seen) = stock_bootloader();
+    let (mut app, _, flashes) = setting_up(found, seen);
+    app.handle(KeyCode::Enter);
+    app.handle(KeyCode::Char('1'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    flashes.borrow_mut().fails_after_writing = Some("the board did not come back".into());
+    app.flash(*plan, &mut |_| {});
+    app.poll();
+    assert!(app.session_mut().is_some());
+    let text = drawn_text(&mut app);
+    assert!(text.contains("Choose protocol"), "{text}");
+    assert!(!text.contains("did not come back"), "{text}");
+}
+
+#[test]
+fn a_failed_update_shows_the_runners_error_in_the_live_view() {
+    let (mut app, flashes) = live_dongle(None);
+    app.handle(KeyCode::Char('u'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    flashes.borrow_mut().fails_with = Some("the upload broke off".into());
+    app.flash(*plan, &mut |_| {});
+    app.poll();
+    assert!(app.session_mut().is_some());
+    let text = drawn_text(&mut app);
+    assert!(text.contains("The upload broke off"), "{text}");
+}
+
+#[test]
+fn the_progress_opens_on_what_the_runner_does_first_with_the_board() {
+    assert_eq!(
+        progress_start(&board::Kind::Dongle),
+        "Restarting into the bootloader"
+    );
+    assert_eq!(
+        progress_start(&board::Kind::Factory("/dev/ttyACM0".into())),
+        "Restarting into the bootloader"
+    );
+    assert_eq!(
+        progress_start(&board::Kind::Bootloader(
+            board::Shown::Stock,
+            "/dev/ttyACM0".into()
+        )),
+        "Checking the board"
+    );
+}
+
+#[test]
+fn the_progress_screen_words_each_step_as_the_command_line_does() {
+    use flashing::Step;
+    assert_eq!(
+        progress(&Step::UploadingAgain),
+        "The bootloader restarted while it erased; uploading again"
+    );
+    assert_eq!(
+        progress(&Step::Uploading { done: 1, total: 2 }),
+        "Uploading  50%"
+    );
+    assert_eq!(
+        progress(&Step::InstallingBootloader {
+            tag: "0.11.0-spare.1"
+        }),
+        "Installing bootloader 0.11.0-spare.1"
+    );
 }

@@ -4,6 +4,14 @@
 
 ### Added
 
+- The live view offers a dongle the firmware and bootloader updates the tool carries, or the
+  firmware alone when both are behind, and a dongle on an older diagnostic protocol is offered the
+  firmware update on its board screen.
+- A board waiting in its bootloader or running its factory program is set up from its screen: the
+  tool asks which board it is where the bootloader cannot tell, installs SpareDongle's bootloader
+  and firmware, then asks which protocol the dongle receives.
+- On Linux, a board the tool cannot reach offers to install the udev rule with sudo from its
+  screen.
 - `spare-dongle flash` with no file writes the firmware the tool carries for the plugged-in board,
   and the tool carries it for every supported board; `--board` names a board its bootloader cannot.
 - Firmware for the SuperMini nRF52840, a nice!nano clone, which shows the dongle's state on its

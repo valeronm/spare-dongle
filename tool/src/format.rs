@@ -270,6 +270,22 @@ pub fn pairing_how(protocol: Protocol) -> &'static str {
     }
 }
 
+/// What a flash is doing at `step`, for the command line and the progress screen alike.
+pub fn flash_step(step: &crate::flashing::Step) -> String {
+    use crate::flashing::Step;
+    match step {
+        Step::InstallingBootloader { tag } => format!("installing bootloader {tag}"),
+        Step::Uploading { done, total } => {
+            format!("uploading {:3}%", done * 100 / total.max(&1))
+        }
+        Step::UploadDone => "waiting for the board to start".into(),
+        Step::BootloaderInstalled { tag } => {
+            format!("bootloader {tag} installed; flashing the firmware")
+        }
+        Step::UploadingAgain => "the bootloader restarted while it erased; uploading again".into(),
+    }
+}
+
 pub fn sentence(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -949,9 +965,8 @@ pub fn board_and_firmware(r: &Running) -> [String; 2] {
     ]
 }
 
-pub fn board_facts(r: &Running) -> [(&'static str, String); 3] {
-    let i = &r.identity;
-    let bootloader = match i.bootloader {
+pub fn bootloader_name(bootloader: &Bootloader) -> String {
+    match *bootloader {
         Bootloader::Adafruit(Some(v)) => format!("Adafruit {}", version(v)),
         Bootloader::Adafruit(None) => "Adafruit".into(),
         Bootloader::SpareDongle {
@@ -959,7 +974,12 @@ pub fn board_facts(r: &Running) -> [(&'static str, String); 3] {
             revision,
         } => format!("SpareDongle {} r{revision}", version(v)),
         Bootloader::Nordic => "Nordic USB DFU".into(),
-    };
+    }
+}
+
+pub fn board_facts(r: &Running) -> [(&'static str, String); 3] {
+    let i = &r.identity;
+    let bootloader = bootloader_name(&i.bootloader);
     let softdevice = match i.softdevice {
         SoftDevice::Absent => "none".into(),
         SoftDevice::Unnamed { fwid } => format!("FWID {fwid:#06x}"),

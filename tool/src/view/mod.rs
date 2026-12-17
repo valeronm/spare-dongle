@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ratatui::{
     DefaultTerminal, Frame,
     crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind},
@@ -20,7 +20,6 @@ use draw::*;
 use history::*;
 use modal::*;
 
-use crate::board;
 use crate::device::{self, Device, Lost, Transport};
 use crate::format::{
     KEYBOARD_PAIRING, LinkHealth, Tone, closes_in, device_at, heard_lines, pairing_how,
@@ -28,10 +27,11 @@ use crate::format::{
 };
 use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, PasskeyEntry, Protocol,
-    ProtocolInfo as _, Running, Status, Step, StoredDevice, Watch, step_channel,
+    ProtocolInfo as _, Running, Status, Step, StoredDevice, Watch, ZephyrBoard, step_channel,
 };
 use crate::seen::{self, Row, Seen};
 use crate::style::tone_style;
+use crate::{board, flashing, images};
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
 
@@ -120,6 +120,8 @@ enum Shown {
 /// A box that takes the next key.
 enum Overlay {
     ChoosingProtocol,
+    /// The protocol a board just set up receives, picked by number from every protocol.
+    FirstProtocol,
     Confirming(Prompt),
     /// Closed by any key.
     Notice(Modal),
@@ -151,6 +153,13 @@ trait Boards<T: Transport> {
     fn find(&self) -> Result<Vec<board::Found>>;
     fn read(&self, found: &board::Found) -> Seen;
     fn open(&self, serial: &str) -> Result<(Device<T>, Status, Running)>;
+    /// The files this tool carries for `named`, with its bootloader update if `bootloader`.
+    fn files(&self, named: &ZephyrBoard, bootloader: bool) -> Result<flashing::Files>;
+    fn flash(
+        &self,
+        plan: flashing::Plan,
+        report: &mut dyn FnMut(flashing::Step),
+    ) -> Result<flashing::Reached>;
 }
 
 struct Usb;
@@ -168,6 +177,19 @@ impl Boards<device::HidTransport> for Usb {
         let (mut device, status) = device::open(Some(serial))?;
         let running = device.board()?.running()?;
         Ok((device, status, running))
+    }
+
+    fn files(&self, named: &ZephyrBoard, bootloader: bool) -> Result<flashing::Files> {
+        let images = images::embedded()?.context("this build of spare-dongle carries no images")?;
+        flashing::carried(images, named, bootloader)
+    }
+
+    fn flash(
+        &self,
+        plan: flashing::Plan,
+        report: &mut dyn FnMut(flashing::Step),
+    ) -> Result<flashing::Reached> {
+        flashing::run(plan, report)
     }
 }
 
@@ -204,6 +226,65 @@ struct App<T: Transport = device::HidTransport> {
     drawn: Drawn,
     /// Whether the info box was open when tab left the previous board.
     info_on_connect: bool,
+    /// The question the board screen asks while a setup or an update waits on the user.
+    asking: Option<Asking>,
+    /// Why the last flash, or the plan for it, failed; shown on the board's screen until it is
+    /// left or flashed again, or in a box when its live view opens.
+    flash_error: Option<String>,
+    /// The board flashed last, until its live view opens.
+    flashed: Option<Flashed>,
+}
+
+struct Flashed {
+    serial: String,
+    /// The firmware version the board was to come back with; one that comes back with it reached
+    /// the end of the flash, whatever the runner reported in the meantime.
+    version: Option<[u8; 3]>,
+    setup: bool,
+}
+
+/// A board screen's question before a flash.
+enum Asking {
+    /// The boards a family bootloader may be, which only the user can tell apart.
+    Which(Vec<ZephyrBoard>),
+    Confirm(Box<flashing::Plan>),
+    Update(seen::Behind),
+}
+
+/// The footer of a board's screen, with the key `enter` names first when it does something.
+fn board_hints(enter: Option<&'static str>, tab: bool, width: usize) -> Vec<Line<'static>> {
+    let hints = [
+        enter.map(|does| ("enter", does)),
+        tab.then_some(TAB_HINT),
+        Some(("esc", "back")),
+        Some(("q", "quit")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
+    flow(hints, "  ", width)
+}
+
+/// What a board's screen or live view offers to flash.
+enum Offer {
+    SetUp,
+    Update(seen::Behind),
+    /// Linux grants no access to the board's nodes until the udev rule is installed.
+    Udev,
+}
+
+const UPDATE_KEY: KeyCode = KeyCode::Char('u');
+
+const BOARDS_PAGE: &str = "https://github.com/valeronm/spare-dongle/blob/main/docs/boards.md";
+
+/// The update question's keys: both parts, and the firmware alone when both are behind.
+fn update_keys(behind: seen::Behind) -> Vec<(String, String)> {
+    std::iter::once(("y".to_string(), "update".to_string()))
+        .chain(
+            matches!(behind, seen::Behind::Both(_))
+                .then(|| ("f".to_string(), "firmware alone".to_string())),
+        )
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +301,9 @@ enum Outcome {
     Answer(Prompt),
     /// Reads the status before the next draw.
     Poll,
+    /// Runs after a redraw, drawing its progress; keys pressed meanwhile are dropped.
+    Flash(Box<flashing::Plan>),
+    InstallUdev,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -250,9 +334,20 @@ impl<T: Transport> App<T> {
         let mut last_poll: Option<Instant> = None;
         let mut last_tick: Option<Instant> = None;
         let mut title = String::new();
+        let mut rule_written = false;
         loop {
             if last_poll.is_none_or(|t| t.elapsed() >= POLL_EVERY) {
                 self.poll();
+                // The screen lists a command that copies the rule from where this writes it.
+                if !rule_written
+                    && matches!(self.offer(), Some((_, Offer::Udev)))
+                    && let Some(home) = std::env::var_os("HOME")
+                {
+                    rule_written = true;
+                    if let Err(e) = crate::platform::write_udev_rule(std::path::Path::new(&home)) {
+                        self.flash_error = Some(sentence(&error_text(&e)));
+                    }
+                }
                 last_poll = Some(Instant::now());
                 last_tick = last_poll;
             } else if last_tick.is_none_or(|t| t.elapsed() >= self.poll_every()) {
@@ -283,6 +378,46 @@ impl<T: Transport> App<T> {
             match self.handle(key.code) {
                 Some(Outcome::Quit) => return Ok(()),
                 Some(Outcome::Poll) => last_poll = None,
+                Some(Outcome::InstallUdev) => {
+                    ratatui::restore();
+                    // restore() leaves both on: a password pasted at sudo's prompt would
+                    // arrive wrapped in paste markers, and the prompt would have no cursor.
+                    ratatui::crossterm::execute!(
+                        std::io::stdout(),
+                        ratatui::crossterm::event::DisableBracketedPaste,
+                        ratatui::crossterm::cursor::Show
+                    )?;
+                    let installed = crate::platform::install_udev_rule();
+                    if let Err(e) = &installed {
+                        println!("{e:#}");
+                    }
+                    println!("Press Enter to return to {}.", crate::TOOL);
+                    let _ = std::io::stdin().read_line(&mut String::new());
+                    *terminal = ratatui::init();
+                    ratatui::crossterm::execute!(
+                        std::io::stdout(),
+                        ratatui::crossterm::event::EnableBracketedPaste
+                    )?;
+                    self.flash_error = installed.err().map(|e| sentence(&error_text(&e)));
+                    last_poll = None;
+                }
+                Some(Outcome::Flash(plan)) => {
+                    let name = self
+                        .row(&plan.board().serial)
+                        .map_or(crate::PRODUCT.to_string(), Row::name);
+                    let mut doing = progress_start(&plan.board().kind);
+                    terminal.draw(|f| draw_progress(f, &name, &doing))?;
+                    self.flash(*plan, &mut |step| {
+                        doing = progress(&step);
+                        let _ = terminal.draw(|f| draw_progress(f, &name, &doing));
+                    });
+                    // Keys pressed while the flash ran are queued; none of them was meant for
+                    // what the screen shows now.
+                    while event::poll(Duration::ZERO)? {
+                        event::read()?;
+                    }
+                    last_poll = None;
+                }
                 Some(Outcome::Answer(prompt)) => {
                     terminal.draw(|f| self.draw(f))?;
                     if let Some(session) = self.session_mut() {
@@ -303,6 +438,221 @@ impl<T: Transport> App<T> {
         }
     }
 
+    /// Runs `plan`, then follows its board into whatever it runs now.
+    fn flash(&mut self, plan: flashing::Plan, report: &mut dyn FnMut(flashing::Step)) {
+        self.connection = Connection::Disconnected(None);
+        let serial = plan.board().serial.clone();
+        self.flashed = Some(Flashed {
+            serial: serial.clone(),
+            version: plan.files().flashing().release.map(|r| r.version),
+            setup: matches!(plan.runs(), board::Runs::Loader { .. }),
+        });
+        // A flash restarts the board while no poll runs, so its row would keep the old read.
+        self.rows
+            .retain(|r| r.found.serial.as_deref() != Some(serial.as_str()));
+        self.flash_error = match self.boards.flash(plan, report) {
+            Ok(Ok(_)) => None,
+            Ok(Err(mismatch)) => Some(sentence(&mismatch.to_string())),
+            Err(e) => Some(sentence(&error_text(&e))),
+        };
+    }
+
+    /// What the followed board's screen or live view offers to flash, with its row.
+    fn offer(&self) -> Option<(&Row, Offer)> {
+        let row = self.row(self.shown.as_deref()?)?;
+        let offer = match (
+            self.screen(),
+            seen::standing(&row.seen, self.carried.as_ref()),
+        ) {
+            (Screen::Board, seen::Standing::SetUp) => Offer::SetUp,
+            (Screen::Board, seen::Standing::CantReach) => Offer::Udev,
+            (Screen::Board | Screen::Live, seen::Standing::Behind(behind)) => Offer::Update(behind),
+            _ => return None,
+        };
+        Some((row, offer))
+    }
+
+    /// Takes the key while a setup or an update waits on the user; any key it does not name
+    /// cancels.
+    fn answer(&mut self, asking: Asking, key: KeyCode) -> Option<Outcome> {
+        match asking {
+            Asking::Which(boards) => {
+                let picked = match key {
+                    KeyCode::Char(c) => c
+                        .to_digit(10)
+                        .and_then(|n| crate::format::device_at(&boards, n as usize)),
+                    _ => None,
+                };
+                if let Some(named) = picked.cloned() {
+                    self.ask_to_confirm(&named);
+                }
+                None
+            }
+            Asking::Confirm(plan) => (key == KeyCode::Char('y')).then_some(Outcome::Flash(plan)),
+            Asking::Update(behind) => {
+                let bootloader = match (key, behind) {
+                    (KeyCode::Char('y'), seen::Behind::Firmware(_)) => false,
+                    (KeyCode::Char('y'), _) => true,
+                    (KeyCode::Char('f'), seen::Behind::Both(_)) => false,
+                    _ => return None,
+                };
+                match self.planned(None, bootloader) {
+                    Ok(plan) => Some(Outcome::Flash(Box::new(plan))),
+                    Err(e) => {
+                        self.plan_failed(&e);
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    /// Starts what the followed board offers: on its screen with Enter, in its live view with u.
+    /// `None` when the key starts nothing.
+    fn start_offer(&mut self, key: KeyCode) -> Option<Option<Outcome>> {
+        let (row, offer) = self.offer()?;
+        let wanted = match self.screen() {
+            Screen::Board => KeyCode::Enter,
+            _ => UPDATE_KEY,
+        };
+        if key != wanted {
+            return None;
+        }
+        match offer {
+            Offer::Udev => return Some(Some(Outcome::InstallUdev)),
+            Offer::Update(behind) => self.asking = Some(Asking::Update(behind)),
+            Offer::SetUp => {
+                let boards: Vec<ZephyrBoard> = match &row.seen {
+                    Seen::Runs { runs, .. } => runs.which().boards().into_iter().cloned().collect(),
+                    _ => return None,
+                };
+                match boards.as_slice() {
+                    [named] => {
+                        let named = named.clone();
+                        self.ask_to_confirm(&named);
+                    }
+                    _ => self.asking = Some(Asking::Which(boards)),
+                }
+            }
+        }
+        Some(None)
+    }
+
+    /// The plan for flashing the followed board as `named`, or as the board its firmware names.
+    fn planned(&self, named: Option<&ZephyrBoard>, bootloader: bool) -> Result<flashing::Plan> {
+        let (row, _) = self.offer().context("the board is gone")?;
+        let Seen::Runs { runs, .. } = &row.seen else {
+            anyhow::bail!("the board's state is unknown");
+        };
+        let named = match (named, runs.which()) {
+            (Some(named), _) => named.clone(),
+            (None, board::Which::Named(named)) => named,
+            (None, _) => anyhow::bail!("the tool cannot tell which board it is"),
+        };
+        let board = board::Board {
+            serial: row
+                .found
+                .serial
+                .clone()
+                .context("the board has no serial")?,
+            kind: row.found.kind.clone(),
+        };
+        let files = self.boards.files(&named, bootloader)?;
+        flashing::plan(files, board, runs.clone())
+    }
+
+    /// Asks to confirm setting up the followed board as `named`, with the bootloader update.
+    fn ask_to_confirm(&mut self, named: &ZephyrBoard) {
+        match self.planned(Some(named), true) {
+            Ok(plan) => self.asking = Some(Asking::Confirm(Box::new(plan))),
+            Err(e) => self.plan_failed(&e),
+        }
+    }
+
+    /// Shows why a flash could not be planned: in the live view's box, or on the board screen.
+    fn plan_failed(&mut self, e: &anyhow::Error) {
+        let text = sentence(&error_text(e));
+        match self.session_mut() {
+            Some(session) => {
+                session.overlay = Some(Overlay::Notice(Modal::trouble("Update", &text, None)));
+            }
+            None => self.flash_error = Some(text),
+        }
+    }
+
+    /// The update the followed dongle is offered, as its parts.
+    fn update_text(&self, behind: seen::Behind, parts: Parts) -> Option<String> {
+        let (row, _) = self.offer()?;
+        let identity = match &row.seen {
+            Seen::Runs {
+                runs: board::Runs::SpareDongle { identity, .. },
+                ..
+            } => identity.as_ref(),
+            _ => None,
+        };
+        Some(update_parts(
+            identity,
+            behind,
+            self.carried.as_ref()?,
+            parts,
+        ))
+    }
+
+    /// What the board screen asks, as `draw_board` shows it.
+    fn asks(&self) -> Vec<Said> {
+        match &self.asking {
+            None => Vec::new(),
+            Some(Asking::Which(boards)) => [
+                Said::Prose("Which board is it? The boards page shows each one:".into()),
+                Said::Command(format!("  {BOARDS_PAGE}")),
+            ]
+            .into_iter()
+            .chain(boards.iter().enumerate().map(|(i, b)| {
+                Said::Command(format!(
+                    "  {}  {}",
+                    i + 1,
+                    board::name(b).unwrap_or(b.as_str())
+                ))
+            }))
+            .collect(),
+            Some(Asking::Confirm(plan)) => {
+                let flashing = plan.files().flashing();
+                let firmware = flashing.release.map_or(flashing.file.to_string(), |r| {
+                    format!(
+                        "SpareDongle {} for the {}",
+                        crate::format::version(r.version),
+                        board::name(&r.board).unwrap_or(r.board.as_str())
+                    )
+                });
+                let what = match flashing.bootloader {
+                    Some(tag) => format!("Set up installs bootloader {tag}, then {firmware}."),
+                    None => format!("Set up installs {firmware}."),
+                };
+                vec![Said::Prose(what)]
+            }
+            Some(Asking::Update(behind)) => self
+                .update_text(*behind, Parts::All)
+                .map(|parts| Said::Prose(format!("Update {parts}?")))
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The update's question over the live view.
+    fn update_modal(&self) -> Option<Modal> {
+        let Some(Asking::Update(behind)) = &self.asking else {
+            return None;
+        };
+        Some(Modal::question(
+            "Update",
+            paragraph(&format!(
+                "Update {}?",
+                self.update_text(*behind, Parts::All)?
+            )),
+            update_keys(*behind),
+        ))
+    }
+
     fn poll(&mut self) {
         let picked = self.rows.get(self.at).map(|r| r.found.clone());
         match self.boards.find() {
@@ -318,6 +668,14 @@ impl<T: Transport> App<T> {
             .and_then(|picked| self.rows.iter().position(|r| r.found.same_board(&picked)))
             .unwrap_or(self.at)
             .min(self.rows.len().saturating_sub(1));
+        let still_offered = match (&self.asking, self.offer()) {
+            (Some(Asking::Which(_) | Asking::Confirm(_)), Some((_, Offer::SetUp))) => true,
+            (Some(Asking::Update(asked)), Some((_, Offer::Update(now)))) => *asked == now,
+            _ => false,
+        };
+        if !still_offered {
+            self.asking = None;
+        }
         if std::mem::take(&mut self.first_poll)
             && self.shown.is_none()
             && let [only] = self.rows.as_slice()
@@ -332,9 +690,23 @@ impl<T: Transport> App<T> {
                 };
                 match self.boards.open(serial) {
                     Ok((device, status, running)) => {
+                        let reached = self
+                            .flashed
+                            .take_if(|f| f.serial == serial)
+                            .filter(|f| f.version == Some(running.identity.firmware_version));
                         let mut session = Session::new(device, status.clone(), running);
                         if std::mem::take(&mut self.info_on_connect) {
                             session.overlay = Some(Overlay::Info);
+                        }
+                        if let Some(reached) = reached {
+                            self.flash_error = None;
+                            if reached.setup {
+                                session.overlay = Some(Overlay::FirstProtocol);
+                            }
+                        }
+                        if let Some(text) = self.flash_error.take() {
+                            session.overlay =
+                                Some(Overlay::Notice(Modal::trouble("Flash", &text, None)));
                         }
                         self.connection = Connection::Connected(session);
                         Ok(status)
@@ -471,6 +843,12 @@ impl<T: Transport> Session<T> {
                 self.overlay =
                     chosen(self.protocol(), key).map(|to| Overlay::Confirming(Prompt::Switch(to)));
                 return None;
+            }
+            Some(Overlay::FirstProtocol) => {
+                return first_protocol(key).map(|to| {
+                    self.message = "working…".into();
+                    Outcome::Answer(Prompt::Switch(to))
+                });
             }
             Some(Overlay::Confirming(prompt)) => {
                 return (key == KeyCode::Char('y')).then(|| {
@@ -802,6 +1180,7 @@ impl<T: Transport> Session<T> {
     fn overlay_modal(&self, tab: bool) -> Option<Modal> {
         Some(match self.overlay.as_ref()? {
             Overlay::ChoosingProtocol => protocol_choice(self.protocol()),
+            Overlay::FirstProtocol => first_protocol_choice(&self.running),
             Overlay::Confirming(p) => Modal::question(
                 "Confirm",
                 toned_paragraph(p.question()),
@@ -861,19 +1240,60 @@ impl<T: Transport> App<T> {
             connection: Connection::Disconnected(None),
             drawn: Drawn::default(),
             info_on_connect: false,
+            asking: None,
+            flash_error: None,
+            flashed: None,
         }
     }
 
     /// The list and tab keep the boards of the last listing, so a listing error shows on every
     /// screen.
     fn view(&self, width: usize) -> (Option<&Session<T>>, Vec<Line<'static>>) {
-        let (session, help) = if self.screen() == Screen::List {
-            let hints = [("↑/↓", "pick"), ("enter", "open"), ("q", "quit")]
+        let hints = |hints: Vec<(String, &str)>| {
+            let hints = hints
                 .into_iter()
-                .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
-            (None, flow(hints, "  ", width))
-        } else {
-            self.connection.view(width, self.can_tab())
+                .map(|(key, does)| key_hint(key, does, HINT_COLOR));
+            flow(hints, "  ", width)
+        };
+        let (session, help) = match (self.screen(), &self.asking) {
+            (Screen::List, _) => (
+                None,
+                hints(vec![
+                    ("↑/↓".into(), "pick"),
+                    ("enter".into(), "open"),
+                    ("q".into(), "quit"),
+                ]),
+            ),
+            (Screen::Board, Some(Asking::Which(boards))) => (
+                None,
+                hints(vec![
+                    (format!("1-{}", boards.len()), "board"),
+                    ("esc".into(), "cancel"),
+                ]),
+            ),
+            (Screen::Board, Some(Asking::Confirm(_))) => (
+                None,
+                hints(vec![("y".into(), "set up"), ("esc".into(), "cancel")]),
+            ),
+            (Screen::Board, Some(Asking::Update(behind))) => (
+                None,
+                hints(
+                    update_keys(*behind)
+                        .iter()
+                        .map(|(k, d)| (k.clone(), d.as_str()))
+                        .chain([("esc".into(), "cancel")])
+                        .collect(),
+                ),
+            ),
+            (Screen::Board, None) if let Some((_, offer)) = self.offer() => {
+                let does = match offer {
+                    Offer::SetUp => "set up",
+                    Offer::Update(_) => "update",
+                    Offer::Udev => "run these with sudo",
+                };
+                (None, board_hints(Some(does), self.can_tab(), width))
+            }
+            _ => self.connection.view(width, self.can_tab()),
         };
         let error = self
             .find_error
@@ -926,6 +1346,15 @@ impl<T: Transport> App<T> {
     }
 
     fn handle(&mut self, key: KeyCode) -> Option<Outcome> {
+        if let Some(asking) = self.asking.take() {
+            return self.answer(asking, key);
+        }
+        if self.screen() != Screen::List
+            && self.session_mut().is_none_or(|s| s.at_rest())
+            && let Some(outcome) = self.start_offer(key)
+        {
+            return outcome;
+        }
         if key == KeyCode::Char('q') && self.session_mut().is_none() {
             return Some(Outcome::Quit);
         }
@@ -940,6 +1369,10 @@ impl<T: Transport> App<T> {
             }
             self.follow(next.clone());
             return Some(Outcome::Poll);
+        }
+        if self.screen() == Screen::Board && key == KeyCode::Esc {
+            self.back_to_list();
+            return None;
         }
         let drawn = self.drawn;
         match self.session_mut() {
@@ -971,6 +1404,8 @@ impl<T: Transport> App<T> {
     fn follow(&mut self, serial: String) {
         self.shown = Some(serial);
         self.connection = Connection::Disconnected(None);
+        self.asking = None;
+        self.flash_error = None;
     }
 
     /// Closes the followed board's session, with the cursor on its row.
@@ -984,6 +1419,8 @@ impl<T: Transport> App<T> {
         }
         self.connection = Connection::Disconnected(None);
         self.info_on_connect = false;
+        self.asking = None;
+        self.flash_error = None;
     }
 
     fn row(&self, serial: &str) -> Option<&Row> {
@@ -1039,7 +1476,14 @@ impl<T: Transport> App<T> {
                     draw_list(f, body, &self.rows, self.at, self.carried.as_ref(), note);
                 } else {
                     let row = self.shown.as_deref().and_then(|s| self.row(s));
-                    draw_board(f, body, row, self.carried.as_ref());
+                    draw_board(
+                        f,
+                        body,
+                        row,
+                        self.carried.as_ref(),
+                        self.flash_error.as_deref(),
+                        self.asks(),
+                    );
                 }
                 f.render_widget(Paragraph::new(help), footer);
             }
@@ -1059,7 +1503,12 @@ impl<T: Transport> App<T> {
         let history = session.map(|s| &s.history);
         let status = self.connection.status();
         let protocol = status.map(Status::protocol);
-        let dongle_rows = dongle_lines(status);
+        let mut dongle_rows = dongle_lines(status);
+        if let Some((_, Offer::Update(behind))) = self.offer()
+            && let Some(parts) = self.update_text(behind, Parts::Short)
+        {
+            dongle_rows.extend(update_rows(&parts, usize::from(width)));
+        }
         let [dongle, top, middle, bottom, footer] = Layout::vertical([
             Constraint::Length(dongle_rows.len() as u16 + 2),
             Constraint::Length(device_rows(protocol) + 2),
@@ -1119,7 +1568,10 @@ impl<T: Transport> App<T> {
         };
         let event_rows = draw_events(f, bottom, history);
         f.render_widget(Paragraph::new(help), footer);
-        if let Some(modal) = self.connection.modal(self.can_tab()) {
+        if let Some(modal) = self
+            .update_modal()
+            .or_else(|| self.connection.modal(self.can_tab()))
+        {
             draw_modal(f, modal);
         }
         self.drawn = Drawn {
@@ -1141,17 +1593,7 @@ impl<T: Transport> Connection<T> {
     fn view(&self, width: usize, tab: bool) -> (Option<&Session<T>>, Vec<Line<'static>>) {
         match self {
             Connection::Connected(session) => (Some(session), session.help(width, tab)),
-            Connection::Disconnected(_) => {
-                let hints = [
-                    tab.then_some(TAB_HINT),
-                    Some(("esc", "back")),
-                    Some(("q", "quit")),
-                ]
-                .into_iter()
-                .flatten()
-                .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
-                (None, flow(hints, "  ", width))
-            }
+            Connection::Disconnected(_) => (None, board_hints(None, tab, width)),
         }
     }
 

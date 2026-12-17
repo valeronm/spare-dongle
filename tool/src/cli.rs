@@ -960,28 +960,17 @@ impl<W: Write> Printer<W> {
             self.shown_percent = None;
         }
         match step {
-            Step::InstallingBootloader { tag } => writeln!(self.out, "installing bootloader {tag}"),
             Step::Uploading { done, total } => {
                 let percent = done * 100 / total;
                 if self.shown_percent == Some(percent) {
                     return Ok(());
                 }
                 self.shown_percent = Some(percent);
-                write!(self.out, "\ruploading {percent:3}%")?;
+                write!(self.out, "\r{}", format::flash_step(&step))?;
                 self.out.flush()
             }
             Step::UploadDone => writeln!(self.out),
-            Step::BootloaderInstalled { tag } => writeln!(
-                self.out,
-                "bootloader {tag} installed; flashing the firmware"
-            ),
-            Step::UploadingAgain => {
-                writeln!(
-                    self.out,
-                    "the firmware's watchdog restarted the bootloader while it erased; uploading \
-                     again"
-                )
-            }
+            _ => writeln!(self.out, "{}", format::flash_step(&step)),
         }
     }
 }
@@ -1121,8 +1110,7 @@ mod tests {
             "installing bootloader 0.11.0-spare.1\n\
              \ruploading   0%\ruploading   1%\ruploading 100%\n\
              bootloader 0.11.0-spare.1 installed; flashing the firmware\n\
-             \ruploading  50%the firmware's watchdog restarted the bootloader while it erased; \
-             uploading again\n\
+             \ruploading  50%the bootloader restarted while it erased; uploading again\n\
              \ruploading 100%\n"
         );
     }

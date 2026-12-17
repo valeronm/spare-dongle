@@ -15,6 +15,7 @@ use ratatui::{
 use super::history::{History, SlotHistory, events_window};
 use super::modal::{flow, words};
 use crate::board::{Runs, Shown};
+use crate::flashing;
 use crate::format::{
     ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
     channel_role, closes_in, counted_share, describe_event, device_lines, device_security, latency,
@@ -27,7 +28,7 @@ use crate::protocol::{
     BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow, Protocol,
     ProtocolInfo as _, Running, SlotStatus, Status, StoredDevice, Watch,
 };
-use crate::seen::{Carried, Row, Seen, Speaks, Standing, standing};
+use crate::seen::{self, Carried, Row, Seen, Speaks, Standing, standing};
 use crate::style::{protocol_color, tone_style};
 
 pub(super) const EVENT_ROWS: usize = 8;
@@ -878,7 +879,7 @@ pub(super) fn draw_list(
 }
 
 /// A part of a board screen: prose wraps, a command keeps its line.
-enum Said {
+pub(super) enum Said {
     Prose(String),
     Command(String),
 }
@@ -940,7 +941,7 @@ fn board_says(row: &Row, carried: Option<&Carried>) -> Vec<Said> {
                 "The board waits in its bootloader."
             };
             let how = if carried.is_some() {
-                prose("spare-dongle flash sets it up.")
+                prose("Enter sets it up.")
             } else {
                 no_firmware()
             };
@@ -960,7 +961,113 @@ fn board_says(row: &Row, carried: Option<&Carried>) -> Vec<Said> {
     }
 }
 
-pub(super) fn draw_board(f: &mut Frame, area: Rect, row: Option<&Row>, carried: Option<&Carried>) {
+/// How much of an update to name.
+#[derive(Clone, Copy)]
+pub(super) enum Parts {
+    /// Each part with the version it changes from, for the confirmation.
+    All,
+    /// One line for the dongle panel: with both behind, the bootloader by what it becomes.
+    Short,
+}
+
+/// Each part of an update, with the version it changes from where the firmware reports it.
+pub(super) fn update_parts(
+    identity: Option<&crate::protocol::Identity>,
+    behind: seen::Behind,
+    carried: &Carried,
+    parts: Parts,
+) -> String {
+    let (to_version, revision) = carried.bootloader;
+    let to_loader = crate::format::bootloader_name(&crate::protocol::Bootloader::SpareDongle {
+        version: to_version,
+        revision,
+    });
+    let bootloader = match identity {
+        Some(i) => format!(
+            "bootloader {} → {to_loader}",
+            crate::format::bootloader_name(&i.bootloader)
+        ),
+        None => format!("bootloader {to_loader}"),
+    };
+    let firmware = |to: [u8; 3]| match identity {
+        Some(i) => format!("firmware {} → {}", version(i.firmware_version), version(to)),
+        None => format!("firmware before 0.12.0 → {}", version(to)),
+    };
+    match behind {
+        seen::Behind::Firmware(to) => firmware(to),
+        // The bootloader update overwrites the firmware, so the firmware goes on again after it.
+        seen::Behind::Bootloader => match parts {
+            Parts::All => format!(
+                "{bootloader}, firmware {} written again",
+                version(carried.firmware)
+            ),
+            Parts::Short => bootloader,
+        },
+        seen::Behind::Both(to) => match parts {
+            Parts::All => format!("{bootloader}, {}", firmware(to)),
+            Parts::Short => format!("{}, bootloader {to_loader}", firmware(to)),
+        },
+    }
+}
+
+/// The dongle panel's update line, wrapped between the update's parts under its label, with
+/// the key that starts it.
+pub(super) fn update_rows(parts: &str, width: usize) -> Vec<Line<'static>> {
+    let indent = status_label("").chars().count();
+    let pieces = parts
+        .split_inclusive(", ")
+        .map(|part| Line::from(part.trim_end().to_string()))
+        .chain([Line::from(vec![Span::styled(
+            "u",
+            Style::new().fg(super::modal::HINT_COLOR),
+        )])]);
+    flow(pieces, " ", width.saturating_sub(indent + 2))
+        .into_iter()
+        .enumerate()
+        .map(|(i, line)| status_row(if i == 0 { "update" } else { "" }, line.spans))
+        .collect()
+}
+
+/// What the runner does first with a board of `kind`, before it reports a step.
+pub(super) fn progress_start(kind: &crate::board::Kind) -> String {
+    match kind {
+        crate::board::Kind::Bootloader(..) => "Checking the board",
+        crate::board::Kind::Dongle | crate::board::Kind::Factory(_) => {
+            "Restarting into the bootloader"
+        }
+    }
+    .into()
+}
+
+/// What the runner is doing, as the progress screen shows it.
+pub(super) fn progress(step: &flashing::Step) -> String {
+    crate::format::sentence(&crate::format::flash_step(step))
+}
+
+/// The whole screen while a flash runs, which takes no keys.
+pub(super) fn draw_progress(f: &mut Frame, name: &str, doing: &str) {
+    f.render_widget(
+        Paragraph::new(vec![
+            indented(Line::from(doing.to_string())),
+            Line::default(),
+            indented(Line::from(
+                "Leave the board plugged in until this finishes.",
+            )),
+        ])
+        .block(Block::bordered().title(padded(name.to_string()))),
+        f.area(),
+    );
+}
+
+/// `error`, then what the board needs, then what the screen asks.
+pub(super) fn draw_board(
+    f: &mut Frame,
+    area: Rect,
+    row: Option<&Row>,
+    carried: Option<&Carried>,
+    error: Option<&str>,
+    asks: Vec<Said>,
+) {
     let (title, said) = match row {
         Some(row) => (row.name(), board_says(row, carried)),
         None => (
@@ -970,7 +1077,8 @@ pub(super) fn draw_board(f: &mut Frame, area: Rect, row: Option<&Row>, carried: 
     };
     let width = usize::from(area.width.saturating_sub(4));
     let mut lines: Vec<Line<'static>> = Vec::new();
-    for part in said {
+    let error = error.map(|e| Said::Prose(e.to_string()));
+    for part in error.into_iter().chain(said).chain(asks) {
         match part {
             Said::Prose(text) => {
                 if !lines.is_empty() {
