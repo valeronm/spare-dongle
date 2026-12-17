@@ -275,8 +275,8 @@ fn check_update(
 ) -> Result<()> {
     ensure!(
         image == Loader::Adafruit,
-        "--bootloader installs over an Adafruit bootloader, and this firmware is for {}; a HOLYIOT \
-         under it takes the bootloader fork's holyiot-installer.uf2 first",
+        "--bootloader installs over an Adafruit bootloader, and this firmware is for {}; to \
+         convert a HOLYIOT under it, run spare-dongle flash with no file",
         board::loader_name(image)
     );
     let Some(release) = release else {
@@ -297,7 +297,7 @@ fn check_fits(carried: u32, image: Loader) -> Result<()> {
         format!(" under {}", board::loader_name(l))
     });
     let convert = if loader == Some(Loader::Nordic) {
-        ". A HOLYIOT under it takes the bootloader fork's holyiot-installer.uf2 first"
+        ". To convert a HOLYIOT under it, run spare-dongle flash with no file"
     } else {
         ""
     };
@@ -409,8 +409,8 @@ pub(crate) mod tests {
         assert_eq!(
             plan(files, a_board(), nordic).err().unwrap().to_string(),
             "this firmware is built for the Adafruit UF2 bootloader and starts at 0x26000; the \
-             board puts firmware at 0x1000 under Nordic's USB DFU bootloader. A HOLYIOT under it \
-             takes the bootloader fork's holyiot-installer.uf2 first"
+             board puts firmware at 0x1000 under Nordic's USB DFU bootloader. To convert a HOLYIOT \
+             under it, run spare-dongle flash with no file"
         );
     }
 
@@ -475,7 +475,10 @@ pub(crate) mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(err.contains("holyiot-installer.uf2"), "{err}");
+        assert!(
+            err.ends_with("; to convert a HOLYIOT under it, run spare-dongle flash with no file"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -502,8 +505,8 @@ pub(crate) mod tests {
                 .unwrap_err()
                 .to_string(),
             "this firmware is built for the Adafruit UF2 bootloader and starts at 0x26000; the \
-             board puts firmware at 0x1000 under Nordic's USB DFU bootloader. A HOLYIOT under it \
-             takes the bootloader fork's holyiot-installer.uf2 first"
+             board puts firmware at 0x1000 under Nordic's USB DFU bootloader. To convert a HOLYIOT \
+             under it, run spare-dongle flash with no file"
         );
         assert!(check_fits(0x1000, Loader::Nordic).is_ok());
         assert!(check_fits(0x26000, Loader::Adafruit).is_ok());

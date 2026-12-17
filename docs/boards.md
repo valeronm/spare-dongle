@@ -31,12 +31,12 @@ To correct a board set up as the other one, run `spare-dongle flash --board supe
 ## HOLYIOT
 
 The HOLYIOT dongle ships with Nordic's USB DFU bootloader from the nRF5 SDK, and SpareDongle runs
-under SpareDongle's fork of the Adafruit UF2 bootloader. The fork's
-[installer](https://github.com/valeronm/Adafruit_nRF52_Bootloader/blob/spare-dongle/installer/README.md)
-moves a dongle to it once: download `holyiot-installer.uf2` from the
-[fork's release](https://github.com/valeronm/Adafruit_nRF52_Bootloader/releases/tag/0.11.0-spare.1), run
-`spare-dongle flash holyiot-installer.uf2`, and the dongle comes back in the fork's bootloader
-after about 20 seconds, ready for `spare-dongle flash` like the other boards.
+under SpareDongle's fork of the Adafruit UF2 bootloader. The tool carries the fork's
+[installer](https://github.com/valeronm/Adafruit_nRF52_Bootloader/blob/spare-dongle/installer/README.md),
+from the [fork's release](https://github.com/valeronm/Adafruit_nRF52_Bootloader/releases/tag/0.11.0-spare.1),
+and runs it once: open the dongle in the board list and press Enter, or run `spare-dongle flash`.
+Keep the dongle plugged in while it converts. After about 20 seconds it comes back in the fork's
+bootloader with a new serial, ready to set up like the other boards.
 
 The dongle has no button and no reset pin to reach, so a board whose firmware never starts stays
 reachable only because the bootloader counts its failed starts and keeps the board after the

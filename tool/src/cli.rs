@@ -3,13 +3,12 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::Local;
 use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 
 use crate::board::{self, RETURN_WAIT};
 use crate::device::{self, Device, Refused, Transport};
-use crate::flashing;
 use crate::format::{
     LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
     describe_event, device_security, flash_question, flashed, hex, joined, last_packet, latency,
@@ -22,6 +21,7 @@ use crate::protocol::{
     PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown, Status,
     StoredDevice, Watch, ZephyrBoard, shown_slots,
 };
+use crate::{convert, flashing};
 use crate::{format, images, style, uf2};
 use ratatui::style::Style;
 
@@ -843,13 +843,23 @@ fn flash_from(
     let from_file = file
         .map(|f| files_from(f, bootloader, &carried))
         .transpose()?;
-    if from_file.is_none() {
-        carried()?;
+    match &from_file {
+        Some(Writing::Installer(_)) => installer_alone(bootloader, asked.as_ref())?,
+        Some(Writing::Firmware(_)) => {}
+        None => {
+            carried()?;
+        }
     }
     let board = board::pick(board::find()?, serial)?;
     let runs = board::runs_before_flash(&board)?;
     let files = match from_file {
-        Some(files) => files,
+        Some(Writing::Installer(installer)) => return convert_board(installer, board, runs, yes),
+        Some(Writing::Firmware(files)) => files,
+        None if convert::convertible(&runs) => {
+            installer_alone(bootloader, asked.as_ref())?;
+            let installer = convert::carried_installer(carried()?)?;
+            return convert_board(installer, board, runs, yes);
+        }
         None => carried_files(carried()?, &board, &runs, asked.as_ref(), bootloader, yes)?,
     };
     let plan = flashing::plan(files, board, runs)?;
@@ -867,11 +877,57 @@ fn flash_from(
     Ok(())
 }
 
+/// The installer writes its own bootloader and fits only the HOLYIOT.
+fn installer_alone(bootloader: bool, asked: Option<&ZephyrBoard>) -> Result<()> {
+    ensure!(
+        !bootloader,
+        "converting installs SpareDongle's bootloader itself; run it without --bootloader"
+    );
+    ensure!(
+        asked.is_none(),
+        "converting is for the HOLYIOT; run it without --board"
+    );
+    Ok(())
+}
+
+fn convert_board(
+    installer: convert::Installer,
+    board: board::Board,
+    runs: board::Runs,
+    yes: bool,
+) -> Result<()> {
+    let conversion = convert::conversion(installer, board, runs)?;
+    let question = convert::question(&conversion.board().serial, conversion.runs()).join(" ");
+    if !confirm(&[(question, Tone::Plain)], yes)? {
+        return Ok(());
+    }
+    let mut printer = Printer::new(std::io::stdout());
+    let converted = convert::run(conversion, &mut |step| {
+        let _ = printer.step(step);
+    })?;
+    match converted {
+        convert::Converted::Back(serial) => {
+            println!(
+                "converted; the board is back as {serial} in SpareDongle's bootloader, ready to \
+                 set up"
+            );
+            Ok(())
+        }
+        convert::Converted::Refused => bail!("{}; run flash again", convert::REFUSED),
+        convert::Converted::NotBack => bail!("{}", convert::NOT_BACK),
+    }
+}
+
+enum Writing {
+    Firmware(flashing::Files),
+    Installer(convert::Installer),
+}
+
 fn files_from(
     file: &Path,
     bootloader: bool,
     carried: impl Fn() -> Result<&'static images::Images>,
-) -> Result<flashing::Files> {
+) -> Result<Writing> {
     let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
     let image =
         uf2::image(&bytes).with_context(|| format!("{} is not usable firmware", file.display()))?;
@@ -879,6 +935,10 @@ fn files_from(
         || file.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
+    let image = match convert::Installer::from_image(image, &name) {
+        Ok(installer) => return Ok(Writing::Installer(installer)),
+        Err(image) => image,
+    };
     let update = if bootloader {
         let Some(release) = image.release(&name) else {
             bail!("--bootloader needs firmware that names its board; this firmware does not");
@@ -887,7 +947,7 @@ fn files_from(
     } else {
         None
     };
-    flashing::Files::new(image, update, name)
+    flashing::Files::new(image, update, name).map(Writing::Firmware)
 }
 
 fn carried_files(
@@ -1090,6 +1150,49 @@ mod tests {
         assert!(err.contains("--board"), "{err}");
         let choice = board_choice(&board::Which::Unknown, Some(&HOLYIOT)).unwrap();
         assert!(matches!(&choice, BoardChoice::Use(b) if *b == HOLYIOT));
+    }
+
+    #[test]
+    fn an_installer_with_bootloader_or_board_is_refused() {
+        let file =
+            std::env::temp_dir().join(format!("spare-dongle-installer-{}.uf2", std::process::id()));
+        std::fs::write(
+            &file,
+            crate::uf2::tests::block(0x1000, &[1; 256], crate::uf2::NRF52840_FAMILY),
+        )
+        .unwrap();
+        let no_images = || -> Result<Option<&'static images::Images>> {
+            panic!("an installer needs no carried images")
+        };
+        let bootloader = flash_from(
+            no_images,
+            Some(&file),
+            true,
+            None,
+            Some("no-such-board"),
+            true,
+        )
+        .unwrap_err()
+        .to_string();
+        let board = flash_from(
+            no_images,
+            Some(&file),
+            false,
+            Some(HOLYIOT.clone()),
+            Some("no-such-board"),
+            true,
+        )
+        .unwrap_err()
+        .to_string();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(
+            bootloader,
+            "converting installs SpareDongle's bootloader itself; run it without --bootloader"
+        );
+        assert_eq!(
+            board,
+            "converting is for the HOLYIOT; run it without --board"
+        );
     }
 
     #[test]

@@ -46,9 +46,12 @@ pub struct Installer {
 }
 
 impl Installer {
-    pub fn from_image(image: uf2::Image, name: &str) -> Option<Installer> {
-        (image.loader == Loader::Nordic && image.release(name).is_none())
-            .then_some(Installer { image })
+    pub fn from_image(image: uf2::Image, name: &str) -> Result<Installer, uf2::Image> {
+        if image.loader == Loader::Nordic && image.release(name).is_none() {
+            Ok(Installer { image })
+        } else {
+            Err(image)
+        }
     }
 }
 
@@ -164,6 +167,7 @@ pub fn carried_installer(images: &images::Images) -> Result<Installer> {
     let image = uf2::image(bytes)
         .with_context(|| format!("{INSTALLER} in this spare-dongle does not read"))?;
     Installer::from_image(image, name)
+        .ok()
         .with_context(|| format!("{INSTALLER} in this spare-dongle is not an installer"))
 }
 
@@ -335,15 +339,15 @@ pub(crate) mod tests {
 
     #[test]
     fn the_installer_is_an_image_for_nordics_layout_naming_no_board() {
-        assert!(Installer::from_image(image_at(0x1000), INSTALLER).is_some());
+        assert!(Installer::from_image(image_at(0x1000), INSTALLER).is_ok());
         assert!(
             Installer::from_image(
                 image_at(0x1000),
                 "spare-dongle-0.14.0-holyiot_nrf52840_usb.uf2"
             )
-            .is_none()
+            .is_err()
         );
-        assert!(Installer::from_image(image_at(0x26000), INSTALLER).is_none());
+        assert!(Installer::from_image(image_at(0x26000), INSTALLER).is_err());
     }
 
     #[test]
