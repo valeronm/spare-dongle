@@ -89,16 +89,9 @@ On Windows, download `spare-dongle-<version>-x86_64-windows.zip` from the
 [latest release](https://github.com/valeronm/spare-dongle/releases/latest), unzip it and run
 `spare-dongle.exe` from a terminal.
 
-On Linux, a udev rule lets the tool reach the board without root in every state. The installer
-offers to install it with sudo and leaves it in `~/.local/share/spare-dongle`, the tool offers the
-same on the screen of a board it cannot reach, and a source checkout has it in `tools/udev`. To
-install it by hand and apply it to a board that is already plugged in:
-
-```
-sudo cp ~/.local/share/spare-dongle/70-spare-dongle.rules /etc/udev/rules.d/
-sudo udevadm control --reload
-sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty
-```
+On Linux, a udev rule lets the tool reach the board without root in every state. The tool offers
+to install it with sudo on the screen of a board it cannot reach, `spare-dongle udev` installs it
+from the command line, and a source checkout has it in `tools/udev`.
 
 ## Flashing the firmware
 

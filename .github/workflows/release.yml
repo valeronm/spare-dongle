@@ -144,7 +144,7 @@ jobs:
       - run: SPARE_DONGLE_IMAGES="$PWD/images.tar.xz" cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path tool/Cargo.toml
       - run: |
           mkdir "$DIR"
-          cp target/x86_64-unknown-linux-musl/release/spare-dongle LICENSE tools/udev/70-spare-dongle.rules "$DIR"/
+          cp target/x86_64-unknown-linux-musl/release/spare-dongle LICENSE "$DIR"/
           tar czf "$DIR.tar.gz" "$DIR"
       - uses: actions/upload-artifact@v7
         with:

@@ -83,35 +83,8 @@ mkdir -p "$prefix"
 install -m 0755 "$tmp/$dir/$name" "$tool"
 done_step tool "$(home "$tool")"
 
-share="$HOME/.local/share/$name"
-keep() { mkdir -p "$share" && install -m 0644 "$1" "$share/$2"; }
-
 # Piped from curl, the script's stdin is the script itself.
 can_ask() { (: </dev/tty) 2>/dev/null; }
-ask() {
-  can_ask || return 1
-  printf '  %s%s%s [y/N] ' "$bold" "$1" "$reset" >/dev/tty
-  read -r answer </dev/tty || answer=
-  case "$answer" in y | Y | yes) ;; *) return 1 ;; esac
-}
-
-rules="70-$name.rules"
-if [ -f "$tmp/$dir/$rules" ]; then
-  keep "$tmp/$dir/$rules" "$rules"
-  if cmp -s "$share/$rules" "/etc/udev/rules.d/$rules"; then
-    done_step "udev rule" "already installed"
-  elif ask "Install the udev rule that lets $name reach the board without root, using sudo?" &&
-    sudo cp "$share/$rules" /etc/udev/rules.d/ &&
-    sudo udevadm control --reload &&
-    sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty; then
-    done_step "udev rule" "installed"
-  else
-    todo_step "udev rule" "not installed; to let $name reach the board without root, run:"
-    command_line "sudo cp \"$share/$rules\" /etc/udev/rules.d/"
-    command_line "sudo udevadm control --reload"
-    command_line "sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty"
-  fi
-fi
 
 if can_ask; then
   printf '\n'

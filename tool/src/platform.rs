@@ -43,13 +43,13 @@ pub fn wait_for_access(_path: &str) -> Result<()> {
 pub const UDEV_RULE: &str = include_str!("../../tools/udev/70-spare-dongle.rules");
 
 /// Where the tool leaves the udev rule for the commands to copy, under the home directory `home`.
-pub fn rule_path(home: &Path) -> PathBuf {
+fn rule_path(home: &Path) -> PathBuf {
     let tool = crate::TOOL;
     home.join(format!(".local/share/{tool}/70-{tool}.rules"))
 }
 
 /// Writes the udev rule where the commands copy it from, and returns that path.
-pub fn write_udev_rule(home: &Path) -> Result<PathBuf> {
+fn write_udev_rule(home: &Path) -> Result<PathBuf> {
     let rule = rule_path(home);
     if let Some(dir) = rule.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -59,7 +59,7 @@ pub fn write_udev_rule(home: &Path) -> Result<PathBuf> {
 }
 
 /// The commands that install the rule at `rule`, as their arguments.
-pub fn udev_argv(rule: &Path) -> [Vec<String>; 3] {
+fn udev_argv(rule: &Path) -> [Vec<String>; 3] {
     let args = |args: &[&str]| args.iter().map(|a| a.to_string()).collect();
     [
         args(&["sudo", "cp", &rule.to_string_lossy(), "/etc/udev/rules.d/"]),
@@ -74,9 +74,9 @@ pub fn udev_argv(rule: &Path) -> [Vec<String>; 3] {
     ]
 }
 
-/// The udev rule grants access to a board's device nodes.
-pub fn udev_commands() -> [String; 3] {
-    udev_argv(&rule_path(Path::new("~"))).map(|argv| argv.join(" "))
+/// The command that installs the udev rule, which grants access to a board's device nodes.
+pub fn udev_command() -> String {
+    format!("{} udev", crate::TOOL)
 }
 
 /// Writes the rule and runs the commands that install it, in the terminal so that sudo can ask
@@ -116,10 +116,10 @@ fn wait_for_access_within(path: &str, wait: Duration) -> Result<()> {
     let deadline = Instant::now() + wait;
     while !accessible(path) {
         if Instant::now() >= deadline {
-            let [install, reload, trigger] = udev_commands();
             bail!(
-                "no access to {path}: install the udev rule with {install}, then {reload} and \
-                 {trigger}; a source checkout holds the rule in tools/udev"
+                "no access to {path}: run {} to install the udev rule with sudo; a source \
+                 checkout holds the rule in tools/udev",
+                udev_command()
             );
         }
         std::thread::sleep(ACCESS_RETRY);
@@ -158,7 +158,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_node_without_access_names_the_udev_rule() {
+    fn a_node_without_access_names_the_udev_command() {
         use std::os::unix::fs::PermissionsExt;
         let path =
             std::env::temp_dir().join(format!("spare-dongle-no-access-{}", std::process::id()));
@@ -169,9 +169,7 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         let err = err.unwrap_err().to_string();
         assert!(err.contains(path), "{err}");
-        for command in udev_commands() {
-            assert!(err.contains(&command), "{command} in {err}");
-        }
+        assert!(err.contains("run spare-dongle udev"), "{err}");
     }
 
     #[test]
@@ -182,20 +180,5 @@ mod tests {
         assert_eq!(udev_argv(&rule)[0][2], rule.to_str().unwrap());
         assert_eq!(write_udev_rule(&home).unwrap(), rule);
         std::fs::remove_dir_all(&home).unwrap();
-    }
-
-    // Windows joins the path with a backslash.
-    #[cfg(unix)]
-    #[test]
-    fn the_displayed_commands_are_the_ones_run_with_home_as_a_tilde() {
-        let shown = udev_commands();
-        assert_eq!(
-            shown[0],
-            "sudo cp ~/.local/share/spare-dongle/70-spare-dongle.rules /etc/udev/rules.d/"
-        );
-        let run = udev_argv(&rule_path(std::path::Path::new("~")));
-        for (shown, run) in shown.iter().zip(run) {
-            assert_eq!(*shown, run.join(" "));
-        }
     }
 }

@@ -359,20 +359,9 @@ impl<T: Transport> App<T> {
         let mut last_poll: Option<Instant> = None;
         let mut last_tick: Option<Instant> = None;
         let mut title = String::new();
-        let mut rule_written = false;
         loop {
             if last_poll.is_none_or(|t| t.elapsed() >= POLL_EVERY) {
                 self.poll();
-                // The screen lists a command that copies the rule from where this writes it.
-                if !rule_written
-                    && matches!(self.offer(), Some((_, Offer::Udev)))
-                    && let Some(home) = std::env::var_os("HOME")
-                {
-                    rule_written = true;
-                    if let Err(e) = crate::platform::write_udev_rule(std::path::Path::new(&home)) {
-                        self.flash_error = Some(sentence(&error_text(&e)));
-                    }
-                }
                 last_poll = Some(Instant::now());
                 last_tick = last_poll;
             } else if last_tick.is_none_or(|t| t.elapsed() >= self.poll_every()) {
@@ -1395,7 +1384,7 @@ impl<T: Transport> App<T> {
                 let does = match offer {
                     Offer::SetUp => "set up",
                     Offer::Update(_) => "update",
-                    Offer::Udev => "run these with sudo",
+                    Offer::Udev => "install with sudo",
                     Offer::Convert => "convert",
                 };
                 (None, board_hints(Some(does), self.can_tab(), width))

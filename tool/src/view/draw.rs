@@ -23,7 +23,7 @@ use crate::format::{
     sentence, share, slot_health, slot_state, state_name, status_label, uptime, usb_state, version,
     waiting_device, waits_for_passkey, watch_role, watch_summary,
 };
-use crate::platform::udev_commands;
+use crate::platform::udev_command;
 use crate::protocol::{
     BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow, Protocol,
     ProtocolInfo as _, Running, SlotStatus, Status, StoredDevice, Watch,
@@ -915,9 +915,10 @@ fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said>
     match standing(&row.seen, carried) {
         // A board without a serial is never followed, so it has no screen.
         Standing::NoSerial | Standing::Current | Standing::Ahead => Vec::new(),
-        Standing::CantReach => std::iter::once(prose("Linux needs a udev rule for this board:"))
-            .chain(udev_commands().map(Said::Command))
-            .collect(),
+        Standing::CantReach => vec![
+            prose("Linux needs a udev rule for this board:"),
+            Said::Command(udev_command()),
+        ],
         Standing::CantTell | Standing::ToolBehind
             if let Some(Runs::Loader {
                 shown: Shown::Unnamed(why),

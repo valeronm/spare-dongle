@@ -3414,7 +3414,7 @@ fn a_dongle_on_another_diagnostic_protocol_shows_its_version_and_the_fix() {
 }
 
 #[test]
-fn a_board_linux_grants_no_access_shows_the_udev_commands() {
+fn a_board_linux_grants_no_access_shows_the_udev_command() {
     let text = board_screen_of(
         in_port(board::Kind::Bootloader(
             board::Shown::Stock,
@@ -3427,9 +3427,8 @@ fn a_board_linux_grants_no_access_shows_the_udev_commands() {
         text.contains("Linux needs a udev rule for this board:"),
         "{text}"
     );
-    for command in crate::platform::udev_commands() {
-        assert!(text.contains(&command), "{command} in {text}");
-    }
+    assert!(text.contains("spare-dongle udev"), "{text}");
+    assert!(text.contains("enter install with sudo"), "{text}");
 }
 
 #[test]

@@ -11,7 +11,8 @@
   tool asks which board it is where the bootloader cannot tell, installs SpareDongle's bootloader
   and firmware, then asks which protocol the dongle receives.
 - On Linux, a board the tool cannot reach offers to install the udev rule with sudo from its
-  screen.
+  screen, and `spare-dongle udev` installs it from the command line; a command that cannot reach a
+  board names it, where it printed three commands to copy the rule by hand.
 - The tool converts a HOLYIOT on Nordic's bootloader, or on firmware built for it, to
   SpareDongle's bootloader from the board's screen or live view, or with `spare-dongle flash`.
 - `spare-dongle flash` with no file writes the firmware the tool carries for the plugged-in board,
@@ -31,7 +32,8 @@
   with the update or setup each needs, where it opened the first dongle; Enter opens a board, esc
   returns to the list and tab steps through every board.
 - The installer installs the tool and opens it on the board list, where it saved the release's
-  firmware and offered to flash it.
+  firmware, offered to flash it and offered to install the udev rule, and the Linux archive no
+  longer carries the rule.
 - The HOLYIOT firmware runs only under SpareDongle's bootloader fork, and `spare-dongle flash` says
   so.
 - `spare-dongle boards` and `spare-dongle board` list a board in a stock Adafruit bootloader as

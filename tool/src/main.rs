@@ -132,6 +132,9 @@ enum Cmd {
         #[command(flatten)]
         confirm: Confirm,
     },
+    /// Install the udev rule that lets the tool reach a board without root, using sudo
+    #[cfg(target_os = "linux")]
+    Udev,
     /// Zero the counters, history and events
     Clear(Confirm),
     /// Erase every device, bond and setting the dongle stores, and reboot it as new
@@ -166,6 +169,8 @@ fn main() -> Result<()> {
         } => cli::flash(file.as_deref(), bootloader, board, serial, confirm.yes),
         Cmd::Board => cli::board(serial),
         Cmd::Boards => cli::boards(),
+        #[cfg(target_os = "linux")]
+        Cmd::Udev => platform::install_udev_rule(),
         Cmd::Status => {
             let (mut dev, s) = device::open(serial)?;
             cli::status(&mut dev, &s)
@@ -248,6 +253,12 @@ mod tests {
         let parsed = |command: &str| Args::try_parse_from([TOOL, command]).is_ok();
         assert!(parsed("devices"));
         assert!(!parsed("keyboards"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn udev_is_a_command_on_linux() {
+        assert!(Args::try_parse_from([TOOL, "udev"]).is_ok());
     }
 
     #[test]
