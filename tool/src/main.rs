@@ -3,6 +3,7 @@ mod bootloader;
 mod cli;
 mod device;
 mod dfu;
+mod flashing;
 mod format;
 mod platform;
 mod protocol;

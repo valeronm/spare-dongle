@@ -1,0 +1,386 @@
+use anyhow::{Result, bail, ensure};
+
+use crate::format::Flashing;
+use crate::protocol::Loader;
+use crate::{board, bootloader, uf2};
+
+/// The files to write, checked against each other before any board is looked for.
+pub struct Files {
+    image: uf2::Image,
+    update: Option<bootloader::Update>,
+    name: String,
+    release: Option<uf2::Release>,
+}
+
+impl Files {
+    pub fn new(
+        image: uf2::Image,
+        update: Option<bootloader::Update>,
+        name: String,
+    ) -> Result<Files> {
+        let release = image.release(&name);
+        if let Some(update) = &update {
+            check_update(update, release.as_ref(), image.loader)?;
+        }
+        Ok(Files {
+            image,
+            update,
+            name,
+            release,
+        })
+    }
+
+    pub fn flashing(&self) -> Flashing<'_> {
+        Flashing {
+            file: &self.name,
+            bootloader: self.update.as_ref().map(|u| u.tag.as_str()),
+            release: self.release.clone(),
+            build_id: self.image.build_id,
+        }
+    }
+}
+
+/// `files`, checked against what the board runs before it restarts.
+pub struct Plan {
+    files: Files,
+}
+
+impl Plan {
+    pub fn files(&self) -> &Files {
+        &self.files
+    }
+
+    pub fn into_parts(self) -> (uf2::Image, Option<bootloader::Update>) {
+        (self.files.image, self.files.update)
+    }
+}
+
+pub fn plan(files: Files, runs: &board::Runs) -> Result<Plan> {
+    check_board(runs, files.release.as_ref())?;
+    if let Some(start) = runs.image_start() {
+        check_fits(start, files.image.loader)?;
+    }
+    Ok(Plan { files })
+}
+
+/// An image that does not name its board passes.
+fn check_board(runs: &board::Runs, release: Option<&uf2::Release>) -> Result<()> {
+    if let Some(release) = release {
+        let which = runs.which();
+        ensure!(
+            which.takes(&release.board),
+            "this firmware is built for {}; the board is {}",
+            release.board,
+            which.prose()
+        );
+    }
+    Ok(())
+}
+
+fn check_update(
+    update: &bootloader::Update,
+    release: Option<&uf2::Release>,
+    image: Loader,
+) -> Result<()> {
+    ensure!(
+        image == Loader::Adafruit,
+        "--bootloader installs over an Adafruit bootloader, and this firmware is for {}; a HOLYIOT \
+         under it takes the bootloader fork's holyiot-installer.uf2 first",
+        board::loader_name(image)
+    );
+    let Some(release) = release else {
+        bail!("--bootloader needs firmware that names its board; this firmware does not");
+    };
+    ensure!(
+        update.board == release.board,
+        "the bootloader update is for {}; the firmware is for {}",
+        update.board,
+        release.board
+    );
+    Ok(())
+}
+
+pub(crate) fn check_fits(carried: u32, image: Loader) -> Result<()> {
+    let loader = board::loader_at(carried);
+    let under = loader.map_or(String::new(), |l| {
+        format!(" under {}", board::loader_name(l))
+    });
+    let convert = if loader == Some(Loader::Nordic) {
+        ". A HOLYIOT under it takes the bootloader fork's holyiot-installer.uf2 first"
+    } else {
+        ""
+    };
+    ensure!(
+        carried == board::app_start(image),
+        "this firmware is built for {} and starts at {:#x}; the board puts firmware at \
+         {carried:#x}{under}{convert}",
+        board::loader_name(image),
+        board::app_start(image),
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{HOLYIOT, PRO_MICRO, SUPERMINI, ZephyrBoard, zephyr_board};
+
+    fn image() -> uf2::Image {
+        uf2::image(&uf2::tests::block(
+            0x26000,
+            &[0xee; 256],
+            uf2::NRF52840_FAMILY,
+        ))
+        .unwrap()
+    }
+
+    fn named(board: &ZephyrBoard) -> String {
+        format!("spare-dongle-0.15.0-{board}.uf2")
+    }
+
+    fn running(board: &ZephyrBoard) -> board::Runs {
+        board::Runs::SpareDongle {
+            board: board.clone(),
+            identity: None,
+        }
+    }
+
+    #[test]
+    fn the_files_are_checked_before_a_board_is_needed() {
+        let err = Files::new(image(), Some(update_for(&PRO_MICRO)), named(&SUPERMINI))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("promicro_nrf52840") && err.contains("supermini_nrf52840"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_plan_refuses_firmware_for_another_board() {
+        let files = Files::new(image(), None, named(&HOLYIOT)).unwrap();
+        assert_eq!(
+            plan(files, &running(&PRO_MICRO)).err().unwrap().to_string(),
+            "this firmware is built for holyiot_nrf52840_usb; the board is promicro_nrf52840"
+        );
+    }
+
+    #[test]
+    fn a_plan_refuses_firmware_the_board_does_not_fit() {
+        let files = Files::new(image(), None, "zephyr.uf2".into()).unwrap();
+        let nordic = board::Runs::Loader {
+            shown: board::Shown::Nordic,
+            factory: false,
+        };
+        assert_eq!(
+            plan(files, &nordic).err().unwrap().to_string(),
+            "this firmware is built for the Adafruit UF2 bootloader and starts at 0x26000; the \
+             board puts firmware at 0x1000 under Nordic's USB DFU bootloader. A HOLYIOT under it \
+             takes the bootloader fork's holyiot-installer.uf2 first"
+        );
+    }
+
+    #[test]
+    fn a_plan_keeps_the_files() {
+        let files = Files::new(image(), Some(update_for(&SUPERMINI)), named(&SUPERMINI)).unwrap();
+        let planned = plan(files, &running(&SUPERMINI)).unwrap();
+        assert_eq!(
+            planned.into_parts().1.map(|u| u.tag).as_deref(),
+            Some("0.11.0-spare.1")
+        );
+    }
+
+    fn update_for(board: &ZephyrBoard) -> bootloader::Update {
+        bootloader::Update {
+            board: board.clone(),
+            tag: "0.11.0-spare.1".into(),
+            image: vec![],
+        }
+    }
+
+    fn release_for(board: &ZephyrBoard) -> uf2::Release {
+        uf2::Release {
+            version: [0, 15, 0],
+            board: board.clone(),
+        }
+    }
+
+    #[test]
+    fn an_update_for_the_images_board_passes() {
+        assert!(
+            check_update(
+                &update_for(&SUPERMINI),
+                Some(&release_for(&SUPERMINI)),
+                Loader::Adafruit
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn an_update_for_another_board_is_refused() {
+        let err = check_update(
+            &update_for(&PRO_MICRO),
+            Some(&release_for(&SUPERMINI)),
+            Loader::Adafruit,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("promicro_nrf52840") && err.contains("supermini_nrf52840"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn an_update_beside_firmware_for_nordics_bootloader_is_refused() {
+        let err = check_update(
+            &update_for(&HOLYIOT),
+            Some(&release_for(&HOLYIOT)),
+            Loader::Nordic,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("holyiot-installer.uf2"), "{err}");
+    }
+
+    #[test]
+    fn an_update_beside_an_image_that_names_no_board_is_refused() {
+        assert!(check_update(&update_for(&SUPERMINI), None, Loader::Adafruit).is_err());
+    }
+
+    #[test]
+    fn firmware_starting_elsewhere_than_the_boards_is_refused() {
+        assert_eq!(
+            check_fits(0x26000, Loader::Nordic).unwrap_err().to_string(),
+            "this firmware is built for Nordic's USB DFU bootloader and starts at 0x1000; the \
+             board puts firmware at 0x26000 under the Adafruit UF2 bootloader"
+        );
+        assert_eq!(
+            check_fits(0x27000, Loader::Adafruit)
+                .unwrap_err()
+                .to_string(),
+            "this firmware is built for the Adafruit UF2 bootloader and starts at 0x26000; the \
+             board puts firmware at 0x27000"
+        );
+        assert_eq!(
+            check_fits(0x1000, Loader::Adafruit)
+                .unwrap_err()
+                .to_string(),
+            "this firmware is built for the Adafruit UF2 bootloader and starts at 0x26000; the \
+             board puts firmware at 0x1000 under Nordic's USB DFU bootloader. A HOLYIOT under it \
+             takes the bootloader fork's holyiot-installer.uf2 first"
+        );
+        assert!(check_fits(0x1000, Loader::Nordic).is_ok());
+        assert!(check_fits(0x26000, Loader::Adafruit).is_ok());
+    }
+
+    fn in_fork(board: &ZephyrBoard) -> board::Runs {
+        board::Runs::Loader {
+            shown: board::Shown::Fork(board.clone()),
+            factory: false,
+        }
+    }
+
+    #[test]
+    fn a_holyiot_takes_only_its_own_image_in_the_fork_and_running() {
+        let promicro = uf2::Release {
+            version: [0, 15, 0],
+            board: PRO_MICRO.clone(),
+        };
+        let holyiot = uf2::Release {
+            version: [0, 15, 0],
+            board: HOLYIOT.clone(),
+        };
+        let running = board::Runs::SpareDongle {
+            board: HOLYIOT.clone(),
+            identity: None,
+        };
+        for runs in [in_fork(&HOLYIOT), running] {
+            assert_eq!(
+                check_board(&runs, Some(&promicro)).unwrap_err().to_string(),
+                "this firmware is built for promicro_nrf52840; the board is holyiot_nrf52840_usb"
+            );
+            assert!(check_board(&runs, Some(&holyiot)).is_ok());
+        }
+    }
+
+    #[test]
+    fn the_pro_micro_and_supermini_take_each_others_images_in_the_fork() {
+        let supermini = uf2::Release {
+            version: [0, 15, 0],
+            board: SUPERMINI.clone(),
+        };
+        assert!(check_board(&in_fork(&PRO_MICRO), Some(&supermini)).is_ok());
+    }
+
+    #[test]
+    fn firmware_for_another_board_is_refused_before_the_board_restarts() {
+        let holyiot = uf2::Release {
+            version: [0, 13, 0],
+            board: HOLYIOT.clone(),
+        };
+        let promicro_dongle = board::Runs::SpareDongle {
+            board: PRO_MICRO.clone(),
+            identity: None,
+        };
+        assert_eq!(
+            check_board(&promicro_dongle, Some(&holyiot))
+                .unwrap_err()
+                .to_string(),
+            "this firmware is built for holyiot_nrf52840_usb; the board is promicro_nrf52840"
+        );
+        let nordic = board::Runs::Loader {
+            shown: board::Shown::Nordic,
+            factory: false,
+        };
+        assert!(check_board(&nordic, Some(&holyiot)).is_ok());
+        assert!(check_board(&board::Runs::Unread, Some(&holyiot)).is_ok());
+        assert!(check_board(&promicro_dongle, None).is_ok());
+        let other_dongle = board::Runs::SpareDongle {
+            board: zephyr_board(b"other_board").unwrap(),
+            identity: None,
+        };
+        let promicro = uf2::Release {
+            version: [0, 13, 0],
+            board: PRO_MICRO.clone(),
+        };
+        assert!(check_board(&other_dongle, Some(&promicro)).is_err());
+    }
+
+    #[test]
+    fn firmware_for_a_board_on_the_same_bootloader_is_flashed_and_another_bootloaders_is_not() {
+        let supermini = uf2::Release {
+            version: [0, 15, 0],
+            board: SUPERMINI.clone(),
+        };
+        let dongle = |board: &ZephyrBoard| board::Runs::SpareDongle {
+            board: board.clone(),
+            identity: None,
+        };
+        let adafruit = board::Runs::Loader {
+            shown: board::Shown::Stock,
+            factory: false,
+        };
+        assert!(check_board(&dongle(&PRO_MICRO), Some(&supermini)).is_ok());
+        assert!(check_board(&adafruit, Some(&supermini)).is_ok());
+        assert_eq!(
+            check_board(&dongle(&HOLYIOT), Some(&supermini))
+                .unwrap_err()
+                .to_string(),
+            "this firmware is built for supermini_nrf52840; the board is holyiot_nrf52840_usb"
+        );
+        let holyiot = uf2::Release {
+            version: [0, 15, 0],
+            board: HOLYIOT.clone(),
+        };
+        assert_eq!(
+            check_board(&adafruit, Some(&holyiot))
+                .unwrap_err()
+                .to_string(),
+            "this firmware is built for holyiot_nrf52840_usb; the board is promicro_nrf52840 or \
+             supermini_nrf52840"
+        );
+    }
+}
