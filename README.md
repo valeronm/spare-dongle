@@ -119,7 +119,8 @@ a firmware file in place of the one the tool carries, such as an image built fro
 `<board>` is `promicro_nrf52840`, `supermini_nrf52840` or `holyiot_nrf52840_usb`; `spare-dongle
 board` prints it for the plugged-in board, and `spare-dongle boards` for each one when several are
 plugged in, with the firmware version it runs. For a board in a stock Adafruit bootloader they
-print both boards it may be, split by a comma.
+print both boards it may be, split by a comma, and `boards` prints `no-access` for a dongle the tool
+may not open, as on Linux without the udev rule.
 
 `spare-dongle flash` writes firmware to a running dongle, to a board in its bootloader, or to a new
 board still running its factory program, restarting it into the bootloader as needed. Before it

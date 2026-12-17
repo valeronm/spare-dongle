@@ -38,6 +38,8 @@
 
 ### Fixed
 
+- `spare-dongle boards` lists a dongle the tool may not open as `no-access` and goes on with the
+  others, where it stopped with an error.
 - `spare-dongle flash` refuses a board that changed between its question and the flash, such as
   one replugged in another state, before writing anything.
 

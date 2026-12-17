@@ -171,14 +171,20 @@ pub fn read(found: &Found) -> Seen {
             runs: board::loader_runs(&found.kind).unwrap_or(Runs::Unread),
             speaks: None,
         },
-        Kind::Dongle => match device::path_of(serial) {
-            Ok(Some(path)) if !accessible(&path) => Seen::NoAccess,
-            _ => read_dongle(serial).unwrap_or(Seen::Runs {
-                runs: Runs::Unread,
-                speaks: None,
-            }),
-        },
+        Kind::Dongle if !dongle_accessible(serial) => Seen::NoAccess,
+        Kind::Dongle => read_dongle(serial).unwrap_or(Seen::Runs {
+            runs: Runs::Unread,
+            speaks: None,
+        }),
     }
+}
+
+/// A dongle with no known device path counts as accessible.
+pub fn dongle_accessible(serial: &str) -> bool {
+    device::path_of(serial)
+        .ok()
+        .flatten()
+        .is_none_or(|path| accessible(&path))
 }
 
 fn read_dongle(serial: &str) -> Result<Seen> {

@@ -436,15 +436,35 @@ pub fn board(serial: Option<&str>) -> Result<()> {
 pub fn boards() -> Result<()> {
     let named = board::pickable(board::find()?)
         .into_iter()
-        .map(|b| {
-            let (which, running) = board::described(&b)?;
-            Ok(board::listing(&b.serial, &which, &running))
-        })
+        .map(|b| board_line(&b, reachable(&b), board::described))
         .collect::<Result<Vec<_>>>()?;
     for line in named {
         println!("{line}");
     }
     Ok(())
+}
+
+/// A board in its bootloader is named from its USB strings alone, so only a dongle can lack access.
+fn reachable(b: &board::Board) -> bool {
+    match b.kind {
+        board::Kind::Dongle => crate::seen::dongle_accessible(&b.serial),
+        _ => true,
+    }
+}
+
+/// A board the tool may not open is listed as `no-access` with no name, since only opening it
+/// names it.
+fn board_line(
+    b: &board::Board,
+    reachable: bool,
+    describe: impl FnOnce(&board::Board) -> Result<(board::Which, String)>,
+) -> Result<String> {
+    let (which, running) = if reachable {
+        describe(b)?
+    } else {
+        (board::Which::Unknown, "no-access".into())
+    };
+    Ok(board::listing(&b.serial, &which, &running))
 }
 
 pub fn protocol(serial: Option<&str>, set: Option<Protocol>) -> Result<()> {
@@ -988,6 +1008,18 @@ mod tests {
     use crate::protocol::{
         Command, DeviceKind, HOLYIOT, PRO_MICRO, Pairing, Protocol, SUPERMINI, SlotDevice,
     };
+
+    #[test]
+    fn boards_lists_a_dongle_it_cannot_open_and_does_not_open_it() {
+        let dongle = board::Board {
+            serial: "AA".into(),
+            kind: board::Kind::Dongle,
+        };
+        let line = board_line(&dongle, false, |_| {
+            anyhow::bail!("no access to /dev/hidraw1")
+        });
+        assert_eq!(line.unwrap(), "AA  no-access");
+    }
 
     fn adafruit_family() -> board::Which {
         board::Which::Family(crate::protocol::Loader::Adafruit)
