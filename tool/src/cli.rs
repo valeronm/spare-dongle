@@ -20,9 +20,9 @@ use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, Counter, Detail, DeviceKind, ErrorCode, Link, Minute, NOISE_BUCKETS, NoiseChannel,
     PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown, Status,
-    StoredDevice, Watch, shown_slots,
+    StoredDevice, Watch, ZephyrBoard, shown_slots,
 };
-use crate::{bootloader, format, style, uf2};
+use crate::{bootloader, format, images, style, uf2};
 use ratatui::style::Style;
 
 /// Prints `s`'s link-wide lines and a section per shown slot, asking the dongle for the slots
@@ -792,32 +792,34 @@ pub fn action<T: Transport>(dev: &mut Device<T>, action: Action, yes: bool) -> R
     Ok(())
 }
 
-/// Checks `file` and `update` before any board is touched, then restarts the board into its
-/// bootloader if needed, installs `update` if given, uploads, and waits for the firmware to
-/// report back.
-pub fn flash(file: &Path, update: Option<&Path>, serial: Option<&str>, yes: bool) -> Result<()> {
-    let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
-    let image =
-        uf2::image(&bytes).with_context(|| format!("{} is not usable firmware", file.display()))?;
-    let update = update
-        .map(|path| {
-            let bytes =
-                std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-            bootloader::update(&bytes).with_context(|| {
-                format!(
-                    "{} is not a bootloader update this tool installs",
-                    path.display()
-                )
-            })
-        })
+/// Checks the files before any board is touched, then restarts the board into its bootloader if
+/// needed, installs the bootloader update if asked, uploads, and waits for the firmware to report
+/// back. Without `file`, the firmware is the one this tool carries for the board.
+pub fn flash(
+    file: Option<&Path>,
+    bootloader: bool,
+    asked: Option<ZephyrBoard>,
+    serial: Option<&str>,
+    yes: bool,
+) -> Result<()> {
+    let carried = || {
+        images::embedded()?.context(
+            "this build of spare-dongle carries no images: give a firmware file without \
+             --bootloader, or use a release build of the tool",
+        )
+    };
+    let from_file = file
+        .map(|f| files_from(f, bootloader, carried))
         .transpose()?;
-    let name = file.file_name().map_or_else(
-        || file.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    let files = flashing::Files::new(image, update, name)?;
+    if from_file.is_none() {
+        carried()?;
+    }
     let board = board::pick(board::find()?, serial)?;
     let runs = board::runs_before_flash(&board)?;
+    let files = match from_file {
+        Some(files) => files,
+        None => carried_files(carried()?, &board, &runs, asked.as_ref(), bootloader, yes)?,
+    };
     let plan = flashing::plan(files, &runs)?;
     if !confirm(
         &flash_question(&board.serial, &runs, &plan.files().flashing()),
@@ -831,6 +833,112 @@ pub fn flash(file: &Path, update: Option<&Path>, serial: Option<&str>, yes: bool
     })?;
     println!("{}", flashed(reached));
     Ok(())
+}
+
+fn files_from(
+    file: &Path,
+    bootloader: bool,
+    carried: impl Fn() -> Result<&'static images::Images>,
+) -> Result<flashing::Files> {
+    let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+    let image =
+        uf2::image(&bytes).with_context(|| format!("{} is not usable firmware", file.display()))?;
+    let name = file.file_name().map_or_else(
+        || file.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let update = if bootloader {
+        let Some(release) = image.release(&name) else {
+            bail!("--bootloader needs firmware that names its board; this firmware does not");
+        };
+        Some(carried_update(carried()?, &release.board)?)
+    } else {
+        None
+    };
+    flashing::Files::new(image, update, name)
+}
+
+fn carried_files(
+    images: &images::Images,
+    board: &board::Board,
+    runs: &board::Runs,
+    asked: Option<&ZephyrBoard>,
+    bootloader: bool,
+    yes: bool,
+) -> Result<flashing::Files> {
+    let named = match board_choice(&runs.which(), asked)? {
+        BoardChoice::Use(named) => named,
+        BoardChoice::Ask(boards) => ask_board(&board.serial, &boards, yes)?,
+    };
+    let (name, bytes) = images
+        .firmware(&named)
+        .with_context(|| format!("this spare-dongle carries no firmware for {named}"))?;
+    let image = uf2::image(bytes)
+        .with_context(|| format!("{name} in this spare-dongle is not usable firmware"))?;
+    let update = bootloader
+        .then(|| carried_update(images, &named))
+        .transpose()?;
+    flashing::Files::new(image, update, name.to_string())
+}
+
+fn carried_update(images: &images::Images, board: &ZephyrBoard) -> Result<bootloader::Update> {
+    let bytes = images
+        .bootloader_update(board)?
+        .with_context(|| format!("this spare-dongle carries no bootloader update for {board}"))?;
+    bootloader::update(bytes)
+}
+
+enum BoardChoice {
+    Use(ZephyrBoard),
+    /// The boards its bootloader may be, which only the user can tell apart.
+    Ask(Vec<ZephyrBoard>),
+}
+
+fn board_choice(which: &board::Which, asked: Option<&ZephyrBoard>) -> Result<BoardChoice> {
+    match which {
+        board::Which::Named(named) => Ok(BoardChoice::Use(asked.unwrap_or(named).clone())),
+        board::Which::Family(_) => {
+            let boards: Vec<ZephyrBoard> = which.boards().into_iter().cloned().collect();
+            match asked {
+                None => Ok(BoardChoice::Ask(boards)),
+                Some(asked) if boards.contains(asked) => Ok(BoardChoice::Use(asked.clone())),
+                Some(asked) => bail!(
+                    "{asked} is not one of the boards it may be: {}",
+                    which.prose()
+                ),
+            }
+        }
+        board::Which::Unknown => match asked {
+            Some(asked) => Ok(BoardChoice::Use(asked.clone())),
+            None => bail!("the tool cannot tell which board it is; say which with --board"),
+        },
+    }
+}
+
+fn ask_board(serial: &str, boards: &[ZephyrBoard], yes: bool) -> Result<ZephyrBoard> {
+    use std::io::IsTerminal;
+    let names: Vec<_> = boards.iter().map(ZephyrBoard::as_str).collect();
+    if yes || !std::io::stdin().is_terminal() {
+        bail!(
+            "the board may be {}; say which with --board",
+            names.join(" or ")
+        );
+    }
+    println!("Which board is {serial}?");
+    for (i, name) in names.iter().enumerate() {
+        println!("  {}  {name}", i + 1);
+    }
+    print!("Board [1-{}]: ", boards.len());
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    line.trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| boards.get(i))
+        .cloned()
+        .context("no board picked")
 }
 
 struct Printer<W: Write> {
@@ -888,7 +996,62 @@ mod tests {
         awaited, clicked, clicked_entered, held, mouse_status, nuphy, opened, running, status_of,
         status_with_window, unifying, unpaired,
     };
-    use crate::protocol::{Command, DeviceKind, Pairing, Protocol, SlotDevice};
+    use crate::protocol::{
+        Command, DeviceKind, HOLYIOT, PRO_MICRO, Pairing, Protocol, SUPERMINI, SlotDevice,
+    };
+
+    fn adafruit_family() -> board::Which {
+        board::Which::Family(crate::protocol::Loader::Adafruit)
+    }
+
+    #[test]
+    fn a_named_board_is_used() {
+        let choice = board_choice(&board::Which::Named(HOLYIOT.clone()), None).unwrap();
+        assert!(matches!(choice, BoardChoice::Use(b) if b == HOLYIOT));
+    }
+
+    #[test]
+    fn board_names_what_the_running_firmware_takes() {
+        let choice = board_choice(&board::Which::Named(HOLYIOT.clone()), Some(&PRO_MICRO)).unwrap();
+        assert!(matches!(&choice, BoardChoice::Use(b) if *b == PRO_MICRO));
+    }
+
+    #[test]
+    fn a_family_without_board_is_asked_or_refused() {
+        let choice = board_choice(&adafruit_family(), None).unwrap();
+        assert!(
+            matches!(&choice, BoardChoice::Ask(boards) if *boards == [PRO_MICRO.clone(), SUPERMINI.clone()])
+        );
+        let choice = board_choice(&adafruit_family(), Some(&SUPERMINI)).unwrap();
+        assert!(matches!(&choice, BoardChoice::Use(b) if *b == SUPERMINI));
+        let err = board_choice(&adafruit_family(), Some(&HOLYIOT))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("promicro_nrf52840") && err.contains("supermini_nrf52840"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_board_needs_board() {
+        let err = board_choice(&board::Which::Unknown, None)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("--board"), "{err}");
+        let choice = board_choice(&board::Which::Unknown, Some(&HOLYIOT)).unwrap();
+        assert!(matches!(&choice, BoardChoice::Use(b) if *b == HOLYIOT));
+    }
+
+    #[test]
+    fn a_build_without_images_says_so_before_looking_for_a_board() {
+        let err = flash(None, false, None, Some("no-such-board"), true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("carries no images"), "{err}");
+    }
 
     #[test]
     fn the_printer_writes_each_step_as_its_line() {
@@ -1724,7 +1887,7 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("spare-dongle-not-uf2-{}.bin", std::process::id()));
         std::fs::write(&path, [0u8; 100]).unwrap();
-        let err = flash(&path, None, Some("no-such-board"), true).unwrap_err();
+        let err = flash(Some(&path), false, None, Some("no-such-board"), true).unwrap_err();
         std::fs::remove_file(&path).unwrap();
         assert!(format!("{err:#}").contains("UF2"), "{err:#}");
     }

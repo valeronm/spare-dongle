@@ -105,12 +105,16 @@ sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty
 ## Flashing the firmware
 
 Running the [installer](#installing-the-tool) again with the dongle or board plugged in installs the
-latest tool and offers to flash its firmware. Or download the board's `.uf2` from the
-[latest release](https://github.com/valeronm/spare-dongle/releases/latest) and run:
+latest tool and offers to flash its firmware. Or run:
 
 ```
-spare-dongle flash spare-dongle-<version>-<board>.uf2
+spare-dongle flash
 ```
+
+The tool carries the firmware of its own version for every supported board and writes the one for
+the plugged-in board. In a stock Adafruit bootloader a Pro Micro and a SuperMini look alike, so
+`flash` asks which one it is; `--board <board>` names it instead. `spare-dongle flash <file>` writes
+a firmware file in place of the one the tool carries, such as an image built from source.
 
 `<board>` is `promicro_nrf52840`, `supermini_nrf52840` or `holyiot_nrf52840_usb`; `spare-dongle
 board` prints it for the plugged-in board, and `spare-dongle boards` for each one when several are
@@ -123,11 +127,10 @@ restarts anything, it refuses firmware built for a board with another bootloader
 version the board runs and the one it would get. A Pro Micro `spare-dongle flash` does not find
 enters its bootloader when RST is shorted to GND twice quickly.
 
-A release also carries SpareDongle's build of the bootloader for each board, which names the board
-and lets a board whose firmware keeps failing wait for a new one. `spare-dongle flash <firmware>
---bootloader update-<board>_bootloader-<tag>_nosd.uf2` installs it before the firmware, over the
-same USB link as a flash; the firmware is written again after it, and the stored devices and
-settings stay.
+The tool also carries SpareDongle's build of the bootloader for each board, which names the board
+and lets a board whose firmware keeps failing wait for a new one. `spare-dongle flash --bootloader`
+installs it before the firmware, over the same USB link as a flash; the firmware is written again
+after it, and the stored devices and settings stay.
 
 Changes between releases are in [CHANGELOG.md](CHANGELOG.md).
 

@@ -4,14 +4,16 @@
 
 ### Added
 
+- `spare-dongle flash` with no file writes the firmware the tool carries for the plugged-in board,
+  and the tool carries it for every supported board; `--board` names a board its bootloader cannot.
 - Firmware for the SuperMini nRF52840, a nice!nano clone, which shows the dongle's state on its
   RGB LED in green.
 - `spare-dongle boards`, `board` and `flash` name a board waiting in SpareDongle's bootloader fork,
   and `flash` refuses a board in an Adafruit bootloader whose name it cannot read.
 - `spare-dongle status` and the live view name a bootloader built from SpareDongle's fork, with its
   revision, as `SpareDongle 0.11.0 r1`.
-- `spare-dongle flash --bootloader` installs the SpareDongle bootloader a release carries before
-  the firmware, and the release carries it for each board.
+- `spare-dongle flash --bootloader` installs the SpareDongle bootloader the tool carries for the
+  board before the firmware.
 
 ### Changed
 

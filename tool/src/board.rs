@@ -36,6 +36,10 @@ static KNOWN: [Known; 3] = [
     },
 ];
 
+pub fn known() -> impl Iterator<Item = &'static ZephyrBoard> {
+    KNOWN.iter().map(|k| k.board)
+}
+
 const FORK_MANUFACTURER: &str = "SpareDongle";
 
 fn loader_of(board: &ZephyrBoard) -> Option<Loader> {
@@ -69,16 +73,20 @@ impl Which {
         }
     }
 
-    fn names(&self) -> Vec<&str> {
+    pub fn boards(&self) -> Vec<&ZephyrBoard> {
         match self {
-            Which::Named(board) => vec![board.as_str()],
+            Which::Named(board) => vec![board],
             Which::Family(loader) => KNOWN
                 .iter()
                 .filter(|k| k.ships_with == *loader)
-                .map(|k| k.board.as_str())
+                .map(|k| k.board)
                 .collect(),
             Which::Unknown => vec![],
         }
+    }
+
+    fn names(&self) -> Vec<&str> {
+        self.boards().into_iter().map(ZephyrBoard::as_str).collect()
     }
 
     /// Whether it may be any of several boards, which look alike in their bootloader.

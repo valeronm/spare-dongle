@@ -27,20 +27,29 @@ struct Pinned {
     file: String,
 }
 
-/// The update files the pin lists, `update-<board>_bootloader-<tag>_nosd.uf2`; the other files it
-/// pins are not updates.
-fn pinned(pin: &str) -> Result<Vec<Pinned>> {
+/// The pin's tag, then each file it pins with its SHA-256, as `(digest, file)`.
+fn entries(pin: &str) -> Result<(&str, Vec<(&str, &str)>)> {
     let mut lines = pin.lines();
     let tag = lines
         .next()
         .and_then(|l| l.strip_prefix("tag "))
         .context("the bootloader pin names no tag")?;
+    let files = lines
+        .map(|line| {
+            line.split_once("  ")
+                .with_context(|| format!("the bootloader pin holds a line it cannot read: {line}"))
+        })
+        .collect::<Result<_>>()?;
+    Ok((tag, files))
+}
+
+/// The update files the pin lists, `update-<board>_bootloader-<tag>_nosd.uf2`; the other files it
+/// pins are not updates.
+fn pinned(pin: &str) -> Result<Vec<Pinned>> {
+    let (tag, files) = entries(pin)?;
     let suffix = format!("_bootloader-{tag}_nosd.uf2");
     let mut out = Vec::new();
-    for line in lines {
-        let (digest, file) = line
-            .split_once("  ")
-            .with_context(|| format!("the bootloader pin holds a line it cannot read: {line}"))?;
+    for (digest, file) in files {
         let Some(board) = file
             .strip_prefix("update-")
             .and_then(|rest| rest.strip_suffix(&suffix))
@@ -56,6 +65,42 @@ fn pinned(pin: &str) -> Result<Vec<Pinned>> {
         });
     }
     Ok(out)
+}
+
+pub fn update_file(board: &ZephyrBoard) -> Result<Option<String>> {
+    Ok(pinned(PIN)?
+        .into_iter()
+        .find(|p| p.board == *board)
+        .map(|p| p.file))
+}
+
+/// Refuses `files` unless they are exactly the files the pin lists, each with its SHA-256.
+#[cfg(test)]
+pub fn check_pinned<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<()> {
+    check_pinned_against(PIN, files)
+}
+
+#[cfg(test)]
+fn check_pinned_against<'a>(
+    pin: &str,
+    files: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> Result<()> {
+    let (_, mut wanted) = entries(pin)?;
+    for (name, bytes) in files {
+        let at = wanted
+            .iter()
+            .position(|(_, file)| *file == name)
+            .with_context(|| format!("{name} is not a file the bootloader pin lists"))?;
+        let (digest, _) = wanted.swap_remove(at);
+        ensure!(
+            hex(&Sha256::digest(bytes)) == digest,
+            "{name} does not match the bootloader pin's SHA-256"
+        );
+    }
+    if let Some((_, missing)) = wanted.first() {
+        bail!("{missing}, which the bootloader pin lists, is missing");
+    }
+    Ok(())
 }
 
 pub fn update(file: &[u8]) -> Result<Update> {
@@ -120,6 +165,51 @@ mod tests {
     fn pin_for(file: &[u8], name: &str) -> String {
         let digest = hex(&Sha256::digest(file));
         format!("tag 0.11.0-spare.1\n{digest}  {name}\n")
+    }
+
+    fn pin_of(files: &[(&str, &[u8])]) -> String {
+        let mut pin = String::from("tag 0.11.0-spare.1\n");
+        for (name, bytes) in files {
+            pin += &format!("{}  {name}\n", hex(&Sha256::digest(bytes)));
+        }
+        pin
+    }
+
+    const INSTALLER: &str = "holyiot-installer.uf2";
+
+    #[test]
+    fn every_pinned_file_present_passes() {
+        let files: [(&str, &[u8]); 2] = [(SUPERMINI_UPDATE, b"update"), (INSTALLER, b"installer")];
+        assert!(check_pinned_against(&pin_of(&files), files.into_iter()).is_ok());
+    }
+
+    #[test]
+    fn a_missing_pinned_file_is_refused() {
+        let files: [(&str, &[u8]); 2] = [(SUPERMINI_UPDATE, b"update"), (INSTALLER, b"installer")];
+        let err = check_pinned_against(&pin_of(&files), files[..1].iter().copied())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(INSTALLER), "{err}");
+    }
+
+    #[test]
+    fn a_file_the_pin_does_not_list_is_refused() {
+        let pinned: [(&str, &[u8]); 1] = [(SUPERMINI_UPDATE, b"update")];
+        let present: [(&str, &[u8]); 2] = [(SUPERMINI_UPDATE, b"update"), ("stray.uf2", b"x")];
+        let err = check_pinned_against(&pin_of(&pinned), present.into_iter())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("stray.uf2"), "{err}");
+    }
+
+    #[test]
+    fn a_pinned_name_with_other_bytes_is_refused() {
+        let pinned: [(&str, &[u8]); 1] = [(SUPERMINI_UPDATE, b"update")];
+        let present: [(&str, &[u8]); 1] = [(SUPERMINI_UPDATE, b"other")];
+        let err = check_pinned_against(&pin_of(&pinned), present.into_iter())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(SUPERMINI_UPDATE), "{err}");
     }
 
     #[test]

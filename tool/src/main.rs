@@ -5,6 +5,7 @@ mod device;
 mod dfu;
 mod flashing;
 mod format;
+mod images;
 mod platform;
 mod protocol;
 mod sdfu;
@@ -16,7 +17,7 @@ mod view;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use protocol::{Action, Protocol};
+use protocol::{Action, Protocol, ZephyrBoard};
 
 pub const TOOL: &str = env!("CARGO_BIN_NAME");
 pub const PRODUCT: &str = "SpareDongle";
@@ -117,12 +118,15 @@ enum Cmd {
     Boards,
     /// Write a firmware image (.uf2) to the board, restarting it into its bootloader first
     Flash {
-        /// The firmware file, for example build/app/zephyr/zephyr.uf2
-        file: std::path::PathBuf,
-        /// A bootloader update from the release, update-<board>_bootloader-<tag>_nosd.uf2,
-        /// installed before the firmware
+        /// A firmware file, for example build/app/zephyr/zephyr.uf2, in place of the firmware
+        /// this tool carries
+        file: Option<std::path::PathBuf>,
+        /// Install the SpareDongle bootloader this tool carries for the board before the firmware
         #[arg(long)]
-        bootloader: Option<std::path::PathBuf>,
+        bootloader: bool,
+        /// Which board it is, where its bootloader cannot tell
+        #[arg(long, conflicts_with = "file", value_parser = board_name())]
+        board: Option<ZephyrBoard>,
         #[command(flatten)]
         confirm: Confirm,
     },
@@ -130,6 +134,18 @@ enum Cmd {
     Clear(Confirm),
     /// Erase every device, bond and setting the dongle stores, and reboot it as new
     Reset(Confirm),
+}
+
+fn board_name() -> impl clap::builder::TypedValueParser<Value = ZephyrBoard> {
+    use clap::builder::TypedValueParser as _;
+    clap::builder::PossibleValuesParser::new(board::known().map(ZephyrBoard::as_str)).try_map(
+        |name| {
+            board::known()
+                .find(|b| b.as_str() == name)
+                .cloned()
+                .ok_or("not a board this tool knows")
+        },
+    )
 }
 
 fn main() -> Result<()> {
@@ -143,8 +159,9 @@ fn main() -> Result<()> {
         Cmd::Flash {
             file,
             bootloader,
+            board,
             confirm,
-        } => cli::flash(&file, bootloader.as_deref(), serial, confirm.yes),
+        } => cli::flash(file.as_deref(), bootloader, board, serial, confirm.yes),
         Cmd::Board => cli::board(serial),
         Cmd::Boards => cli::boards(),
         Cmd::Status => {
@@ -229,5 +246,19 @@ mod tests {
         let parsed = |command: &str| Args::try_parse_from([TOOL, command]).is_ok();
         assert!(parsed("devices"));
         assert!(!parsed("keyboards"));
+    }
+
+    #[test]
+    fn board_takes_only_a_board_the_tool_knows() {
+        let flash = |board: &str| Args::try_parse_from([TOOL, "flash", "--board", board]);
+        assert!(flash("supermini_nrf52840").is_ok());
+        let err = flash("nrf_thing").err().unwrap().to_string();
+        for known in [
+            "promicro_nrf52840",
+            "supermini_nrf52840",
+            "holyiot_nrf52840_usb",
+        ] {
+            assert!(err.contains(known), "{err}");
+        }
     }
 }
