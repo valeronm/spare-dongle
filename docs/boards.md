@@ -36,7 +36,7 @@ under SpareDongle's fork of the Adafruit UF2 bootloader. The tool carries the fo
 from the [fork's release](https://github.com/valeronm/Adafruit_nRF52_Bootloader/releases/tag/0.11.0-spare.1),
 and runs it once: open the dongle in the board list and press Enter, or run `spare-dongle flash`.
 Keep the dongle plugged in while it converts. After about 20 seconds it comes back in the fork's
-bootloader with a new serial, ready to set up like the other boards.
+bootloader, ready to set up like the other boards.
 
 The dongle has no button and no reset pin to reach, so a board whose firmware never starts stays
 reachable only because the bootloader counts its failed starts and keeps the board after the

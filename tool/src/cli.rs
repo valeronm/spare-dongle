@@ -913,7 +913,7 @@ fn convert_board(
             );
             Ok(())
         }
-        convert::Converted::Refused => bail!("{}; run flash again", convert::REFUSED),
+        convert::Converted::Refused(_) => bail!("{}; run flash again", convert::REFUSED),
         convert::Converted::NotBack => bail!("{}", convert::NOT_BACK),
     }
 }

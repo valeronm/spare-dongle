@@ -885,7 +885,7 @@ pub(super) enum Said {
 }
 
 /// What a board that does not run SpareDongle speaking this tool's diagnostic protocol needs.
-fn board_says(row: &Row, carried: Option<&Carried>) -> Vec<Said> {
+fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said> {
     let prose = |text: &str| Said::Prose(text.to_string());
     let no_firmware = || {
         prose(
@@ -945,7 +945,7 @@ fn board_says(row: &Row, carried: Option<&Carried>) -> Vec<Said> {
         }
         Standing::Convert => {
             let stops = runs.and_then(crate::convert::stops).map(prose);
-            let how = if carried.is_some() {
+            let how = if converts {
                 prose("Enter converts it.")
             } else {
                 prose(
@@ -1021,9 +1021,9 @@ pub(super) fn update_parts(
     }
 }
 
-/// The dongle panel's update line, wrapped between the update's parts under its label, with
+/// The dongle panel's update or conversion line, wrapped between its parts under `label`, with
 /// the key that starts it.
-pub(super) fn update_rows(parts: &str, width: usize) -> Vec<Line<'static>> {
+pub(super) fn offer_rows(label: &'static str, parts: &str, width: usize) -> Vec<Line<'static>> {
     let indent = status_label("").chars().count();
     let pieces = parts
         .split_inclusive(", ")
@@ -1035,7 +1035,7 @@ pub(super) fn update_rows(parts: &str, width: usize) -> Vec<Line<'static>> {
     flow(pieces, " ", width.saturating_sub(indent + 2))
         .into_iter()
         .enumerate()
-        .map(|(i, line)| status_row(if i == 0 { "update" } else { "" }, line.spans))
+        .map(|(i, line)| status_row(if i == 0 { label } else { "" }, line.spans))
         .collect()
 }
 
@@ -1076,11 +1076,12 @@ pub(super) fn draw_board(
     area: Rect,
     row: Option<&Row>,
     carried: Option<&Carried>,
+    converts: bool,
     error: Option<&str>,
     asks: Vec<Said>,
 ) {
     let (title, said) = match row {
-        Some(row) => (row.name(), board_says(row, carried)),
+        Some(row) => (row.name(), board_says(row, carried, converts)),
         None => (
             crate::PRODUCT.to_string(),
             vec![Said::Prose("The board is not plugged in.".into())],

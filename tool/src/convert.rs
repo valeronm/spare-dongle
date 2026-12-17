@@ -13,7 +13,8 @@ use crate::{device, images, sdfu, uf2};
 
 pub const INSTALLER: &str = "holyiot-installer.uf2";
 
-pub const REFUSED: &str = "the board refused the conversion and waits in Nordic's bootloader";
+pub const REFUSED: &str =
+    "the installer refused the conversion, and the board waits in Nordic's bootloader";
 
 pub const NOT_BACK: &str = "the board did not come back; if its LED blinks three times over and \
                             over, the conversion stopped and the board needs SWD, otherwise \
@@ -70,7 +71,8 @@ pub fn convertible(runs: &board::Runs) -> bool {
 pub enum Converted {
     Back(String),
     /// The installer refused before the handover, and Nordic's bootloader waits for an upload.
-    Refused,
+    /// The Nordic bootloader's serial, which differs from a running dongle's.
+    Refused(String),
     NotBack,
 }
 
@@ -99,12 +101,12 @@ impl Watch {
             self.left = true;
             return None;
         }
-        self.left.then_some(Converted::Refused)
+        self.left.then(|| Converted::Refused(self.old.clone()))
     }
 
     pub fn end(&self, now: &[Found]) -> Converted {
         if self.old_waits(now) {
-            Converted::Refused
+            Converted::Refused(self.old.clone())
         } else {
             Converted::NotBack
         }
@@ -181,6 +183,7 @@ pub fn run(conversion: Conversion, report: &mut dyn FnMut(Step)) -> Result<Conve
     } = conversion;
     let board = board::pick(board::find()?, Some(&board.serial))?;
     flashing::unchanged(&runs, &board::runs_before_flash(&board)?)?;
+    let first_serial = board.serial.clone();
     let nordic = match board.kind {
         Kind::Dongle => into_nordic(&board.serial)?,
         _ => board,
@@ -188,7 +191,7 @@ pub fn run(conversion: Conversion, report: &mut dyn FnMut(Step)) -> Result<Conve
     let Kind::Bootloader(Shown::Nordic, port) = &nordic.kind else {
         bail!("the board is not in Nordic's bootloader");
     };
-    let before = serials(&board::find()?);
+    let before = before_upload(&board::find()?, &first_serial);
     sdfu::upload(
         &mut flashing::open_bootloader(port)?,
         &installer.image.bytes,
@@ -202,13 +205,18 @@ pub fn run(conversion: Conversion, report: &mut dyn FnMut(Step)) -> Result<Conve
     report(Step::Converting);
     let mut watch = Watch::new(before, nordic.serial);
     let deadline = Instant::now() + CONVERT_WAIT;
+    let mut last = Vec::new();
     loop {
-        let now = board::find()?;
-        if let Some(converted) = watch.poll(&now) {
-            return Ok(converted);
+        // A listing that fails mid-wait says nothing about the board, and the installer may
+        // still be running.
+        if let Ok(now) = board::find() {
+            if let Some(converted) = watch.poll(&now) {
+                return Ok(converted);
+            }
+            last = now;
         }
         if Instant::now() > deadline {
-            return Ok(watch.end(&now));
+            return Ok(watch.end(&last));
         }
         std::thread::sleep(board::POLL);
     }
@@ -227,6 +235,12 @@ fn into_nordic(serial: &str) -> Result<board::Board> {
         }
         std::thread::sleep(board::POLL);
     }
+}
+
+/// A dongle on firmware built for Nordic's layout comes back in the fork's bootloader under the
+/// serial it ran with.
+fn before_upload(found: &[Found], dongle: &str) -> Vec<String> {
+    serials(found).into_iter().filter(|s| s != dongle).collect()
 }
 
 fn serials(found: &[Found]) -> Vec<String> {
@@ -318,13 +332,27 @@ pub(crate) mod tests {
         let mut w = watch(&["OLD"]);
         assert_eq!(w.poll(&[nordic("OLD")]), None);
         assert_eq!(w.poll(&[]), None);
-        assert_eq!(w.poll(&[nordic("OLD")]), Some(Converted::Refused));
+        assert_eq!(
+            w.poll(&[nordic("OLD")]),
+            Some(Converted::Refused("OLD".into()))
+        );
+    }
+
+    #[test]
+    fn a_dongle_back_under_its_running_serial_counts_as_new() {
+        let before = before_upload(&[dongle("DONGLE"), nordic("OLD"), fork("SM")], "DONGLE");
+        assert_eq!(before, ["OLD", "SM"]);
+        let mut w = Watch::new(before, "OLD".into());
+        assert_eq!(
+            w.poll(&[fork("DONGLE")]),
+            Some(Converted::Back("DONGLE".into()))
+        );
     }
 
     #[test]
     fn the_end_of_the_wait_reads_what_is_plugged_in() {
         let w = watch(&["OLD"]);
-        assert_eq!(w.end(&[nordic("OLD")]), Converted::Refused);
+        assert_eq!(w.end(&[nordic("OLD")]), Converted::Refused("OLD".into()));
         assert_eq!(w.end(&[]), Converted::NotBack);
         assert_eq!(w.end(&[dongle("OTHER")]), Converted::NotBack);
     }

@@ -114,10 +114,10 @@ pub fn standing(seen: &Seen, carried: Option<&Carried>) -> Standing {
         Seen::Runs { runs, speaks } => match runs {
             Runs::Unread => Standing::CantTell,
             Runs::Loader { shown, .. } => match shown {
-                Shown::Nordic => Standing::Convert,
                 Shown::Unnamed(Unnamed::Unread) => Standing::CantTell,
                 Shown::Unnamed(Unnamed::NewerFork) => Standing::ToolBehind,
-                Shown::Stock | Shown::Fork(_) => Standing::SetUp,
+                // `convertible` answers for Nordic's bootloader first.
+                Shown::Stock | Shown::Fork(_) | Shown::Nordic => Standing::SetUp,
             },
             Runs::SpareDongle { identity, .. } => {
                 if let Some(Speaks::Other(mismatch)) = speaks

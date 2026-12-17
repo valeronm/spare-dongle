@@ -13,7 +13,7 @@
 - On Linux, a board the tool cannot reach offers to install the udev rule with sudo from its
   screen.
 - The tool converts a HOLYIOT on Nordic's bootloader, or on firmware built for it, to
-  SpareDongle's bootloader from the board's screen or with `spare-dongle flash`.
+  SpareDongle's bootloader from the board's screen or live view, or with `spare-dongle flash`.
 - `spare-dongle flash` with no file writes the firmware the tool carries for the plugged-in board,
   and the tool carries it for every supported board; `--board` names a board its bootloader cannot.
 - Firmware for the SuperMini nRF52840, a nice!nano clone, which shows the dongle's state on its
@@ -32,8 +32,8 @@
   returns to the list and tab steps through every board.
 - The installer installs the tool and opens it on the board list, where it saved the release's
   firmware and offered to flash it.
-- The HOLYIOT firmware runs only under SpareDongle's bootloader fork, which a HOLYIOT with Nordic's
-  bootloader takes once from the fork's installer, and `spare-dongle flash` says so.
+- The HOLYIOT firmware runs only under SpareDongle's bootloader fork, and `spare-dongle flash` says
+  so.
 - `spare-dongle boards` and `spare-dongle board` list a board in a stock Adafruit bootloader as
   `promicro_nrf52840,supermini_nrf52840`, where they listed `promicro_nrf52840`, and the tool asks
   which of the two it is.

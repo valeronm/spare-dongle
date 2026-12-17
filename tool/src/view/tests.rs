@@ -208,6 +208,7 @@ struct FlashLog {
     /// The serials converted, and what the next conversion ends in; `Back("NEW")` when unset.
     converted: Vec<String>,
     conversion: Option<crate::convert::Converted>,
+    no_installer: bool,
     fails_with: Option<String>,
     /// The error the next flash reports after the board took the files, as when it comes back
     /// too late for the runner.
@@ -271,6 +272,9 @@ impl Boards<Fake> for FakeDongles {
     }
 
     fn installer(&self) -> Result<crate::convert::Installer> {
+        if self.2.borrow().no_installer {
+            anyhow::bail!("this spare-dongle carries no holyiot-installer.uf2");
+        }
         Ok(crate::convert::tests::installer())
     }
 
@@ -307,7 +311,7 @@ impl Boards<Fake> for FakeDongles {
                 new,
                 board::Shown::Fork(crate::protocol::HOLYIOT.clone()),
             )),
-            Converted::Refused => others.push(back(&serial, board::Shown::Nordic)),
+            Converted::Refused(nordic) => others.push(back(nordic, board::Shown::Nordic)),
             Converted::NotBack => {}
         }
         Ok(result)
@@ -4080,12 +4084,12 @@ fn converted_to(result: crate::convert::Converted) -> App<Fake> {
 
 #[test]
 fn a_refused_conversion_stays_on_the_board_with_its_reason() {
-    let mut app = converted_to(crate::convert::Converted::Refused);
+    let mut app = converted_to(crate::convert::Converted::Refused("AA".into()));
     assert_eq!(app.screen(), Screen::Board);
     let text = board_text(&mut app);
     assert!(
         text.contains(
-            "The board refused the conversion and waits in Nordic's bootloader; Enter tries again."
+            "The installer refused the conversion, and the board waits in Nordic's bootloader; Enter tries again."
         ),
         "{text}"
     );
@@ -4103,4 +4107,64 @@ fn a_board_that_does_not_come_back_says_so() {
     );
     app.handle(KeyCode::Esc);
     assert_eq!(app.screen(), Screen::List);
+}
+
+fn old_layout_live() -> (App<Fake>, Flashes) {
+    let mut holyiot = running();
+    holyiot.board = crate::protocol::HOLYIOT.clone();
+    holyiot.identity.image_start = 0x1000;
+    live_dongle(Some(holyiot))
+}
+
+#[test]
+fn a_live_holyiot_on_nordics_layout_converts_on_u() {
+    let (mut app, flashes) = old_layout_live();
+    let text = drawn_text(&mut app);
+    assert!(
+        text.contains("convert   to SpareDongle's bootloader u"),
+        "{text}"
+    );
+    assert!(app.handle(KeyCode::Char('u')).is_none());
+    let text = board_text(&mut app);
+    assert!(text.contains("Convert board AA to SpareDongle's"), "{text}");
+    assert!(text.contains("keep it plugged in"), "{text}");
+    assert!(text.contains("The dongle stops carrying"), "{text}");
+    let Some(Outcome::Convert(conversion)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no conversion");
+    };
+    app.convert(*conversion, &mut |_| {});
+    assert_eq!(flashes.borrow().converted, ["AA"]);
+    app.poll();
+    assert_eq!(app.screen(), Screen::List);
+}
+
+#[test]
+fn a_refused_conversion_follows_the_board_into_nordics_bootloader() {
+    let (mut app, flashes) = old_layout_live();
+    flashes.borrow_mut().conversion = Some(crate::convert::Converted::Refused("NORDIC".into()));
+    app.handle(KeyCode::Char('u'));
+    let Some(Outcome::Convert(conversion)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no conversion");
+    };
+    app.convert(*conversion, &mut |_| {});
+    app.poll();
+    assert_eq!(app.screen(), Screen::Board);
+    let text = board_text(&mut app);
+    assert!(
+        text.contains("The installer refused the conversion"),
+        "{text}"
+    );
+    assert!(text.contains("Enter converts it."), "{text}");
+    assert!(!text.contains("not plugged in"), "{text}");
+}
+
+#[test]
+fn a_conversion_that_cannot_be_planned_says_so_in_a_convert_box() {
+    let (mut app, flashes) = old_layout_live();
+    flashes.borrow_mut().no_installer = true;
+    assert!(app.handle(KeyCode::Char('u')).is_none());
+    let text = drawn_text(&mut app);
+    assert!(text.contains("carries no holyiot-installer.uf2"), "{text}");
+    assert!(text.contains("Convert"), "{text}");
+    assert!(!text.contains("Update"), "{text}");
 }

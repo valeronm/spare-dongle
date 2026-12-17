@@ -500,7 +500,7 @@ impl<T: Transport> App<T> {
         };
     }
 
-    /// The board comes back under a new serial, so its row is dropped.
+    /// The board restarts during the conversion.
     fn convert(&mut self, conversion: convert::Conversion, report: &mut dyn FnMut(flashing::Step)) {
         self.connection = Connection::Disconnected(None);
         let serial = conversion.board().serial.clone();
@@ -511,10 +511,14 @@ impl<T: Transport> App<T> {
                 self.back_to_list();
                 None
             }
-            Ok(convert::Converted::Refused) => Some(format!(
-                "{}; Enter tries again.",
-                sentence(convert::REFUSED)
-            )),
+            Ok(convert::Converted::Refused(nordic)) => {
+                // A restarted dongle's Nordic bootloader shows another serial than the dongle.
+                self.shown = Some(nordic);
+                Some(format!(
+                    "{}; Enter tries again.",
+                    sentence(convert::REFUSED)
+                ))
+            }
             Ok(convert::Converted::NotBack) => Some(format!("{}.", sentence(convert::NOT_BACK))),
             Err(e) => Some(sentence(&error_text(&e))),
         };
@@ -529,7 +533,9 @@ impl<T: Transport> App<T> {
         ) {
             (Screen::Board, seen::Standing::SetUp) => Offer::SetUp,
             (Screen::Board, seen::Standing::CantReach) => Offer::Udev,
-            (Screen::Board, seen::Standing::Convert) if self.carried.is_some() => Offer::Convert,
+            (Screen::Board | Screen::Live, seen::Standing::Convert) if self.carried.is_some() => {
+                Offer::Convert
+            }
             (Screen::Board | Screen::Live, seen::Standing::Behind(behind)) => Offer::Update(behind),
             _ => return None,
         };
@@ -566,7 +572,7 @@ impl<T: Transport> App<T> {
                 match self.planned(None, bootloader) {
                     Ok(plan) => Some(Outcome::Flash(Box::new(plan))),
                     Err(e) => {
-                        self.plan_failed(&e);
+                        self.plan_failed("Update", &e);
                         None
                     }
                 }
@@ -593,7 +599,7 @@ impl<T: Transport> App<T> {
                 });
                 match planned {
                     Ok(conversion) => self.asking = Some(Asking::Convert(Box::new(conversion))),
-                    Err(e) => self.plan_failed(&e),
+                    Err(e) => self.plan_failed("Convert", &e),
                 }
             }
             Offer::Update(behind) => self.asking = Some(Asking::Update(behind)),
@@ -647,16 +653,16 @@ impl<T: Transport> App<T> {
     fn ask_to_confirm(&mut self, named: &ZephyrBoard) {
         match self.planned(Some(named), true) {
             Ok(plan) => self.asking = Some(Asking::Confirm(Box::new(plan))),
-            Err(e) => self.plan_failed(&e),
+            Err(e) => self.plan_failed("Update", &e),
         }
     }
 
     /// Shows why a flash could not be planned: in the live view's box, or on the board screen.
-    fn plan_failed(&mut self, e: &anyhow::Error) {
+    fn plan_failed(&mut self, title: &'static str, e: &anyhow::Error) {
         let text = sentence(&error_text(e));
         match self.session_mut() {
             Some(session) => {
-                session.overlay = Some(Overlay::Notice(Modal::trouble("Update", &text, None)));
+                session.overlay = Some(Overlay::Notice(Modal::trouble(title, &text, None)));
             }
             None => self.flash_error = Some(text),
         }
@@ -726,19 +732,26 @@ impl<T: Transport> App<T> {
         }
     }
 
-    /// The update's question over the live view.
-    fn update_modal(&self) -> Option<Modal> {
-        let Some(Asking::Update(behind)) = &self.asking else {
-            return None;
-        };
-        Some(Modal::question(
-            "Update",
-            paragraph(&format!(
-                "Update {}?",
-                self.update_text(*behind, Parts::All)?
+    /// The update's or the conversion's question over the live view.
+    fn asking_modal(&self) -> Option<Modal> {
+        match &self.asking {
+            Some(Asking::Update(behind)) => Some(Modal::question(
+                "Update",
+                paragraph(&format!(
+                    "Update {}?",
+                    self.update_text(*behind, Parts::All)?
+                )),
+                update_keys(*behind),
             )),
-            update_keys(*behind),
-        ))
+            Some(Asking::Convert(conversion)) => Some(Modal::question(
+                "Convert",
+                paragraph(
+                    &convert::question(&conversion.board().serial, conversion.runs()).join(" "),
+                ),
+                vec![("y".into(), "convert".into())],
+            )),
+            _ => None,
+        }
     }
 
     fn poll(&mut self) {
@@ -1575,6 +1588,7 @@ impl<T: Transport> App<T> {
                         body,
                         row,
                         self.carried.as_ref(),
+                        matches!(self.offer(), Some((_, Offer::Convert))),
                         self.flash_error.as_deref(),
                         self.asks(),
                     );
@@ -1598,10 +1612,18 @@ impl<T: Transport> App<T> {
         let status = self.connection.status();
         let protocol = status.map(Status::protocol);
         let mut dongle_rows = dongle_lines(status);
-        if let Some((_, Offer::Update(behind))) = self.offer()
-            && let Some(parts) = self.update_text(behind, Parts::Short)
-        {
-            dongle_rows.extend(update_rows(&parts, usize::from(width)));
+        match self.offer() {
+            Some((_, Offer::Update(behind))) => {
+                if let Some(parts) = self.update_text(behind, Parts::Short) {
+                    dongle_rows.extend(offer_rows("update", &parts, usize::from(width)));
+                }
+            }
+            Some((_, Offer::Convert)) => dongle_rows.extend(offer_rows(
+                "convert",
+                "to SpareDongle's bootloader",
+                usize::from(width),
+            )),
+            _ => {}
         }
         let [dongle, top, middle, bottom, footer] = Layout::vertical([
             Constraint::Length(dongle_rows.len() as u16 + 2),
@@ -1663,7 +1685,7 @@ impl<T: Transport> App<T> {
         let event_rows = draw_events(f, bottom, history);
         f.render_widget(Paragraph::new(help), footer);
         if let Some(modal) = self
-            .update_modal()
+            .asking_modal()
             .or_else(|| self.connection.modal(self.can_tab()))
         {
             draw_modal(f, modal);
