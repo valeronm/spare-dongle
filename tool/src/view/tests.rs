@@ -2927,7 +2927,7 @@ fn a_dongle_whose_reply_does_not_read_shows_its_board_screen() {
     plugged.borrow_mut()[0].1 = None;
     app.poll();
     assert!(app.session_mut().is_none());
-    assert!(drawn_text(&mut app).contains("can't tell which board"));
+    assert!(drawn_text(&mut app).contains("reply does not read"));
     assert!(!footer(&mut app).contains("tab"));
     plugged
         .borrow_mut()
@@ -2970,10 +2970,7 @@ fn the_list_shows_each_dongles_offer_against_what_the_build_carries() {
         &[("AA", Protocol::Nuphy)],
         vec![in_stock_bootloader("BB")],
     );
-    app.carried = Some(seen::Carried {
-        firmware: [0, 15, 0],
-        bootloader: ([0, 11, 0], std::num::NonZeroU8::new(1).unwrap()),
-    });
+    app.carried = Some(seen::tests::carried());
     app.poll();
     let text = drawn_text(&mut app);
     assert!(text.contains("update to 0.15.0"), "{text}");
@@ -3002,7 +2999,10 @@ fn the_cursor_moves_with_the_arrows_and_enter_opens_its_board() {
     assert!(app.session_mut().is_none());
     let text = drawn_text(&mut app);
     assert!(!text.contains("Boards"), "{text}");
-    assert!(text.contains("set up"), "{text}");
+    assert!(
+        text.contains("The board waits in its bootloader."),
+        "{text}"
+    );
 }
 
 #[test]
@@ -3047,7 +3047,10 @@ fn the_view_starts_on_the_board_its_serial_names() {
     let text = drawn_text(&mut app);
     assert!(!text.contains("Boards"), "{text}");
     assert!(text.contains("Pro Micro/SuperMini"), "{text}");
-    assert!(text.contains("set up"), "{text}");
+    assert!(
+        text.contains("The board waits in its bootloader."),
+        "{text}"
+    );
 }
 
 #[test]
@@ -3061,7 +3064,10 @@ fn a_followed_dongle_that_restarts_into_its_bootloader_shows_its_board_screen() 
     app.poll();
     let text = drawn_text(&mut app);
     assert!(!text.contains("Disconnected"), "{text}");
-    assert!(text.contains("set up"), "{text}");
+    assert!(
+        text.contains("The board waits in its bootloader."),
+        "{text}"
+    );
 }
 
 #[test]
@@ -3098,7 +3104,7 @@ fn tab_steps_through_every_board_in_list_order() {
     app.handle(KeyCode::Tab);
     app.poll();
     assert!(app.session_mut().is_none());
-    assert!(drawn_text(&mut app).contains("set up"));
+    assert!(drawn_text(&mut app).contains("The board waits in its bootloader."));
     assert!(footer(&mut app).contains("tab board"));
     app.handle(KeyCode::Tab);
     app.poll();
@@ -3124,4 +3130,186 @@ fn a_board_without_a_serial_is_listed_and_not_opened() {
     let text = drawn_text(&mut app);
     assert!(text.contains("no USB serial"), "{text}");
     assert!(text.contains("Boards"), "{text}");
+}
+
+fn board_screen_of(found: board::Found, seen: Seen, carried: bool) -> String {
+    let serial = found.serial.clone().unwrap();
+    let (mut app, _, _) = boards_in(Some(&serial), &[], vec![(found, seen)]);
+    app.carried = carried.then(seen::tests::carried);
+    app.poll();
+    assert!(app.session_mut().is_none());
+    screen(&drawn(&mut app))
+        .iter()
+        .map(|r| r.trim_matches(['│', ' ']))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn in_port(kind: board::Kind) -> board::Found {
+    board::Found {
+        serial: Some("AA".into()),
+        kind,
+    }
+}
+
+fn bootloader_showing(shown: board::Shown) -> (board::Found, Seen) {
+    (
+        in_port(board::Kind::Bootloader(
+            shown.clone(),
+            "/dev/ttyACM0".into(),
+        )),
+        seen::tests::loader(shown, false),
+    )
+}
+
+#[test]
+fn a_board_in_its_bootloader_says_flash_sets_it_up() {
+    let (found, seen) = bootloader_showing(board::Shown::Stock);
+    let text = board_screen_of(found.clone(), seen.clone(), true);
+    assert!(
+        text.contains("The board waits in its bootloader."),
+        "{text}"
+    );
+    assert!(text.contains("spare-dongle flash sets it up."), "{text}");
+    let text = board_screen_of(found, seen, false);
+    assert!(
+        text.contains(
+            "This build of spare-dongle carries no firmware; spare-dongle flash <file> writes one."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_board_running_its_factory_program_says_so() {
+    let text = board_screen_of(
+        in_port(board::Kind::Factory("/dev/ttyACM0".into())),
+        seen::tests::loader(board::Shown::Stock, true),
+        true,
+    );
+    assert!(
+        text.contains("The board runs its factory program."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_holyiot_in_nordics_bootloader_is_not_supported_yet() {
+    let (found, seen) = bootloader_showing(board::Shown::Nordic);
+    let text = board_screen_of(found, seen, true);
+    assert!(
+        text.contains(
+            "A HOLYIOT in Nordic's bootloader takes the bootloader fork's installer first, which spare-dongle cannot run yet."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_bootloader_naming_no_known_board_gives_its_reason() {
+    for why in [board::Unnamed::Unread, board::Unnamed::NewerFork] {
+        let (found, seen) = bootloader_showing(board::Shown::Unnamed(why));
+        let text = board_screen_of(found, seen, true);
+        assert!(
+            text.contains(&crate::format::sentence(why.reason())),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_dongle_whose_reply_does_not_read_points_to_flash_with_board() {
+    let text = board_screen_of(in_port(board::Kind::Dongle), seen::tests::unread(), true);
+    assert!(
+        text.contains("The dongle's reply does not read, so the tool cannot tell which board it is; spare-dongle flash --board <board> rewrites its firmware."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_dongle_on_another_diagnostic_protocol_shows_its_version_and_the_fix() {
+    for dongle in [diagwire::VERSION - 1, diagwire::VERSION + 1] {
+        let seen = Seen::Runs {
+            runs: board::Runs::SpareDongle {
+                board: running().board,
+                identity: Some(running().identity),
+            },
+            speaks: Some(Speaks::Other(crate::protocol::VersionMismatch { dongle })),
+        };
+        let text = board_screen_of(in_port(board::Kind::Dongle), seen, true);
+        assert!(text.contains("Pro Micro"), "{text}");
+        assert!(text.contains("Firmware 0.12.0."), "{text}");
+        let mismatch = crate::protocol::VersionMismatch { dongle }.to_string();
+        assert!(text.contains(&crate::format::sentence(&mismatch)), "{text}");
+    }
+}
+
+#[test]
+fn a_board_linux_grants_no_access_shows_the_udev_commands() {
+    let text = board_screen_of(
+        in_port(board::Kind::Bootloader(
+            board::Shown::Stock,
+            "/dev/ttyACM0".into(),
+        )),
+        Seen::NoAccess,
+        true,
+    );
+    assert!(
+        text.contains("Linux needs a udev rule for this board:"),
+        "{text}"
+    );
+    for command in crate::platform::udev_commands() {
+        assert!(text.contains(&command), "{command} in {text}");
+    }
+}
+
+#[test]
+fn a_followed_board_that_left_is_not_plugged_in() {
+    let (mut app, _, _) = boards_in(Some("ZZ"), &[], Vec::new());
+    app.poll();
+    assert!(drawn_text(&mut app).contains("The board is not plugged in."));
+}
+
+fn on_other_protocol(image_start: u32) -> Seen {
+    let mut identity = running().identity;
+    identity.image_start = image_start;
+    Seen::Runs {
+        runs: board::Runs::SpareDongle {
+            board: running().board,
+            identity: Some(identity),
+        },
+        speaks: Some(Speaks::Other(crate::protocol::VersionMismatch {
+            dongle: diagwire::VERSION - 1,
+        })),
+    }
+}
+
+#[test]
+fn a_dongle_built_for_nordics_bootloader_is_not_offered_an_update_on_its_screen() {
+    let text = board_screen_of(
+        in_port(board::Kind::Dongle),
+        on_other_protocol(0x1000),
+        true,
+    );
+    assert!(text.contains("Firmware 0.12.0."), "{text}");
+    assert!(
+        text.contains("Updates for this firmware are not supported yet."),
+        "{text}"
+    );
+    assert!(!text.contains("flash"), "{text}");
+}
+
+#[test]
+fn a_build_without_images_says_so_on_an_older_dongles_screen() {
+    let text = board_screen_of(
+        in_port(board::Kind::Dongle),
+        on_other_protocol(0x26000),
+        false,
+    );
+    assert!(
+        text.contains(
+            "This build of spare-dongle carries no firmware; spare-dongle flash <file> writes one."
+        ),
+        "{text}"
+    );
 }

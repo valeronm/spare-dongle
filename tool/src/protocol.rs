@@ -17,14 +17,20 @@ use diagwire::{
 };
 
 /// A status reply in a diagnostic protocol other than [`VERSION`].
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VersionMismatch {
     pub dongle: u8,
 }
 
+impl VersionMismatch {
+    pub fn tool_behind(&self) -> bool {
+        self.dongle > VERSION
+    }
+}
+
 impl std::fmt::Display for VersionMismatch {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let fix = if self.dongle < VERSION {
+        let fix = if !self.tool_behind() {
             concat!(
                 "flash the firmware from this tool's release with `",
                 env!("CARGO_BIN_NAME"),

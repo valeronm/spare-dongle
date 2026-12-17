@@ -38,6 +38,16 @@ pub fn wait_for_access(_path: &str) -> Result<()> {
     Ok(())
 }
 
+/// The udev rule grants access to a board's device nodes.
+pub fn udev_commands() -> [String; 3] {
+    let tool = crate::TOOL;
+    [
+        format!("sudo cp ~/.local/share/{tool}/70-{tool}.rules /etc/udev/rules.d/"),
+        "sudo udevadm control --reload".into(),
+        "sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty".into(),
+    ]
+}
+
 /// Whether the node at `path` can be opened for reading and writing as far as permissions go;
 /// any other failure is left for the open to report.
 #[cfg(unix)]
@@ -60,12 +70,10 @@ fn wait_for_access_within(path: &str, wait: Duration) -> Result<()> {
     let deadline = Instant::now() + wait;
     while !accessible(path) {
         if Instant::now() >= deadline {
+            let [install, reload, trigger] = udev_commands();
             bail!(
-                "no access to {path}: install 70-{tool}.rules from ~/.local/share/{tool} \
-                 (tools/udev in a source checkout) into /etc/udev/rules.d, then run \
-                 sudo udevadm control --reload and \
-                 sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=tty",
-                tool = crate::TOOL
+                "no access to {path}: install the udev rule with {install}, then {reload} and \
+                 {trigger}; a source checkout holds the rule in tools/udev"
             );
         }
         std::thread::sleep(ACCESS_RETRY);
@@ -115,7 +123,8 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         let err = err.unwrap_err().to_string();
         assert!(err.contains(path), "{err}");
-        assert!(err.contains("70-spare-dongle.rules"), "{err}");
-        assert!(err.contains("udevadm trigger"), "{err}");
+        for command in udev_commands() {
+            assert!(err.contains(&command), "{command} in {err}");
+        }
     }
 }

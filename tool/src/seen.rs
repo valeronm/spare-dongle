@@ -6,7 +6,7 @@ use crate::board::{self, Found, Kind, Runs, Shown, Unnamed, app_start};
 use crate::device;
 use crate::format::version;
 use crate::platform::accessible;
-use crate::protocol::{Bootloader, Identity, Loader, Protocol, ProtocolInfo as _};
+use crate::protocol::{Bootloader, Identity, Loader, Protocol, ProtocolInfo as _, VersionMismatch};
 
 /// What the board list knows of a board: read once, when the board appears or changes state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,12 +35,12 @@ impl Seen {
     }
 }
 
-/// The dongle's diagnostic protocol beside the tool's.
+/// The dongle's diagnostic protocol: the tool's, carrying the protocol the dongle runs, or another
+/// version, which answers only the frozen Board reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Speaks {
     Ours(Protocol),
-    Older,
-    Newer,
+    Other(VersionMismatch),
 }
 
 /// The firmware and bootloader a build carries.
@@ -123,13 +123,15 @@ pub fn standing(seen: &Seen, carried: Option<&Carried>) -> Standing {
                 if identity.is_some_and(|i| i.image_start == app_start(Loader::Nordic)) {
                     return Standing::NotSupportedForUpdates;
                 }
-                if *speaks == Some(Speaks::Newer) {
+                if let Some(Speaks::Other(mismatch)) = speaks
+                    && mismatch.tool_behind()
+                {
                     return Standing::ToolBehind;
                 }
                 let Some(carried) = carried else {
                     return Standing::Unknown;
                 };
-                if *speaks == Some(Speaks::Older) {
+                if let Some(Speaks::Other(_)) = speaks {
                     return Standing::Behind(Behind::Firmware(carried.firmware));
                 }
                 behind(identity.as_ref(), carried)
@@ -184,8 +186,7 @@ fn read_dongle(serial: &str) -> Result<Seen> {
     let runs = board::reported(device.board())?;
     let speaks = match device.read_status()? {
         Ok(status) => Speaks::Ours(status.protocol()),
-        Err(mismatch) if mismatch.dongle < diagwire::VERSION => Speaks::Older,
-        Err(_) => Speaks::Newer,
+        Err(mismatch) => Speaks::Other(mismatch),
     };
     Ok(Seen::Runs {
         runs,
@@ -256,7 +257,14 @@ pub(crate) mod tests {
     use super::*;
     use crate::protocol::{HOLYIOT, PRO_MICRO, ZephyrBoard, tests::running};
 
-    fn carried() -> Carried {
+    const OLDER: Speaks = Speaks::Other(VersionMismatch {
+        dongle: diagwire::VERSION - 1,
+    });
+    const NEWER: Speaks = Speaks::Other(VersionMismatch {
+        dongle: diagwire::VERSION + 1,
+    });
+
+    pub(crate) fn carried() -> Carried {
         Carried {
             firmware: [0, 15, 0],
             bootloader: ([0, 11, 0], NonZeroU8::new(1).unwrap()),
@@ -342,11 +350,11 @@ pub(crate) mod tests {
     #[test]
     fn a_dongle_on_another_protocol_is_behind_or_ahead_of_the_tool() {
         assert_eq!(
-            says(&dongle([0, 12, 0], fork(1), Speaks::Older)),
+            says(&dongle([0, 12, 0], fork(1), OLDER)),
             "update to 0.15.0"
         );
         assert_eq!(
-            says(&dongle([0, 16, 0], fork(1), Speaks::Newer)),
+            says(&dongle([0, 16, 0], fork(1), NEWER)),
             "update spare-dongle"
         );
     }
@@ -387,7 +395,7 @@ pub(crate) mod tests {
     fn a_build_without_images_offers_nothing_to_a_running_dongle() {
         let without = |seen: &Seen| standing(seen, None).words();
         assert_eq!(without(&ours([0, 14, 0], fork(1))), "");
-        assert_eq!(without(&dongle([0, 12, 0], fork(1), Speaks::Older)), "");
+        assert_eq!(without(&dongle([0, 12, 0], fork(1), OLDER)), "");
         assert_eq!(without(&loader(Shown::Stock, false)), "set up");
     }
 

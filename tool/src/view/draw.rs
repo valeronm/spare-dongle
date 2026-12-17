@@ -14,18 +14,20 @@ use ratatui::{
 
 use super::history::{History, SlotHistory, events_window};
 use super::modal::{flow, words};
+use crate::board::{Runs, Shown};
 use crate::format::{
     ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
     channel_role, closes_in, counted_share, describe_event, device_lines, device_security, latency,
-    link_health, minute_latency_scale, name_parts, noise_level, noise_ruler, pairing_picked, share,
-    slot_health, slot_state, state_name, status_label, uptime, usb_state, version, waiting_device,
-    waits_for_passkey, watch_role, watch_summary,
+    link_health, minute_latency_scale, name_parts, noise_level, noise_ruler, pairing_picked,
+    sentence, share, slot_health, slot_state, state_name, status_label, uptime, usb_state, version,
+    waiting_device, waits_for_passkey, watch_role, watch_summary,
 };
+use crate::platform::udev_commands;
 use crate::protocol::{
     BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow, Protocol,
     ProtocolInfo as _, Running, SlotStatus, Status, StoredDevice, Watch,
 };
-use crate::seen::{Carried, Row, standing};
+use crate::seen::{Carried, Row, Seen, Speaks, Standing, standing};
 use crate::style::{protocol_color, tone_style};
 
 pub(super) const EVENT_ROWS: usize = 8;
@@ -844,11 +846,7 @@ pub(super) fn draw_list(
     let lines = match note {
         Some(note) => flow(words(&note), " ", usize::from(area.width.saturating_sub(4)))
             .into_iter()
-            .map(|l| {
-                let mut spans = vec![Span::raw(" ")];
-                spans.extend(l.spans);
-                Line::from(spans)
-            })
+            .map(indented)
             .collect(),
         None => list_lines(rows, at, carried),
     };
@@ -858,24 +856,116 @@ pub(super) fn draw_list(
     );
 }
 
-/// A board that does not run SpareDongle speaking this tool's diagnostic protocol.
-pub(super) fn draw_board(f: &mut Frame, area: Rect, row: Option<&Row>, carried: Option<&Carried>) {
-    let (title, lines) = match row {
-        Some(row) => (
-            row.name(),
-            [row.runs(), standing(&row.seen, carried).words()]
-                .into_iter()
-                .filter(|l| !l.is_empty())
-                .map(|l| Line::from(format!(" {l}")))
-                .collect(),
+/// A part of a board screen: prose wraps, a command keeps its line.
+enum Said {
+    Prose(String),
+    Command(String),
+}
+
+/// What a board that does not run SpareDongle speaking this tool's diagnostic protocol needs.
+fn board_says(row: &Row, carried: Option<&Carried>) -> Vec<Said> {
+    let prose = |text: &str| Said::Prose(text.to_string());
+    let no_firmware = || {
+        prose(
+            "This build of spare-dongle carries no firmware; spare-dongle flash <file> writes one.",
+        )
+    };
+    let (runs, mismatch) = match &row.seen {
+        Seen::Runs { runs, speaks } => (
+            Some(runs),
+            match speaks {
+                Some(Speaks::Other(mismatch)) => Some(*mismatch),
+                _ => None,
+            },
         ),
+        Seen::NoSerial | Seen::NoAccess => (None, None),
+    };
+    let firmware = match runs {
+        Some(Runs::SpareDongle { identity, .. }) => vec![Said::Prose(
+            identity.map_or("Firmware before 0.12.0.".to_string(), |i| {
+                format!("Firmware {}.", version(i.firmware_version))
+            }),
+        )],
+        _ => Vec::new(),
+    };
+    let fix = mismatch.map(|m| Said::Prose(sentence(&m.to_string())));
+    match standing(&row.seen, carried) {
+        // A board without a serial is never followed, so it has no screen.
+        Standing::NoSerial | Standing::Current | Standing::Ahead => Vec::new(),
+        Standing::CantReach => std::iter::once(prose("Linux needs a udev rule for this board:"))
+            .chain(udev_commands().map(Said::Command))
+            .collect(),
+        Standing::CantTell | Standing::ToolBehind
+            if let Some(Runs::Loader {
+                shown: Shown::Unnamed(why),
+                ..
+            }) = runs =>
+        {
+            vec![Said::Prose(sentence(why.reason()))]
+        }
+        Standing::CantTell => vec![prose(
+            "The dongle's reply does not read, so the tool cannot tell which board it is; \
+             spare-dongle flash --board <board> rewrites its firmware.",
+        )],
+        Standing::NotSupported => vec![prose(
+            "A HOLYIOT in Nordic's bootloader takes the bootloader fork's installer first, which \
+             spare-dongle cannot run yet.",
+        )],
+        Standing::SetUp => {
+            let waits = if let Some(Runs::Loader { factory: true, .. }) = runs {
+                "The board runs its factory program."
+            } else {
+                "The board waits in its bootloader."
+            };
+            let how = if carried.is_some() {
+                prose("spare-dongle flash sets it up.")
+            } else {
+                no_firmware()
+            };
+            vec![prose(waits), how]
+        }
+        Standing::NotSupportedForUpdates => firmware
+            .into_iter()
+            .chain([prose("Updates for this firmware are not supported yet.")])
+            .collect(),
+        Standing::ToolBehind | Standing::Behind(_) => firmware.into_iter().chain(fix).collect(),
+        Standing::Unknown => firmware
+            .into_iter()
+            .chain(fix)
+            .chain([no_firmware()])
+            .collect(),
+    }
+}
+
+pub(super) fn draw_board(f: &mut Frame, area: Rect, row: Option<&Row>, carried: Option<&Carried>) {
+    let (title, said) = match row {
+        Some(row) => (row.name(), board_says(row, carried)),
         None => (
             crate::PRODUCT.to_string(),
-            vec![Line::from(" The board is not plugged in.")],
+            vec![Said::Prose("The board is not plugged in.".into())],
         ),
     };
+    let width = usize::from(area.width.saturating_sub(4));
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for part in said {
+        match part {
+            Said::Prose(text) => {
+                if !lines.is_empty() {
+                    lines.push(Line::default());
+                }
+                lines.extend(flow(words(&text), " ", width).into_iter().map(indented));
+            }
+            Said::Command(command) => lines.push(indented(Line::from(command))),
+        }
+    }
     f.render_widget(
         Paragraph::new(lines).block(Block::bordered().title(padded(title))),
         area,
     );
+}
+
+fn indented(line: Line<'static>) -> Line<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    spans.extend(line.spans);
+    Line::from(spans)
 }
