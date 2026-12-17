@@ -1,15 +1,15 @@
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use anyhow::bail;
 use anyhow::{Context, Result};
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 const ACCESS_RETRY: Duration = Duration::from_millis(100);
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 const ACCESS_WAIT: Duration = Duration::from_secs(2);
 
 /// macOS lists each USB port twice; the `tty.` side blocks on open until carrier detect.
@@ -29,13 +29,14 @@ pub fn restore_sigpipe() {
 pub fn restore_sigpipe() {}
 
 /// Waits until the device node at `path` can be opened for reading and writing, since udev grants
-/// access a moment after the node appears. Other failures are left for the open to report.
-#[cfg(unix)]
+/// access a moment after the node appears. Other failures, and every failure on a system without
+/// udev, are left for the open to report.
+#[cfg(target_os = "linux")]
 pub fn wait_for_access(path: &str) -> Result<()> {
     wait_for_access_within(path, ACCESS_WAIT)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 pub fn wait_for_access(_path: &str) -> Result<()> {
     Ok(())
 }
@@ -96,7 +97,7 @@ pub fn install_udev_rule() -> Result<()> {
 
 /// Whether the node at `path` can be opened for reading and writing as far as permissions go;
 /// any other failure is left for the open to report.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn accessible(path: &str) -> bool {
     let Ok(c_path) = std::ffi::CString::new(path) else {
         return true;
@@ -106,12 +107,12 @@ pub fn accessible(path: &str) -> bool {
         || std::io::Error::last_os_error().kind() != std::io::ErrorKind::PermissionDenied
 }
 
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 pub fn accessible(_path: &str) -> bool {
     true
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn wait_for_access_within(path: &str, wait: Duration) -> Result<()> {
     let deadline = Instant::now() + wait;
     while !accessible(path) {
@@ -138,7 +139,7 @@ mod tests {
         assert!(!usable_port("/dev/tty.usbmodem1101"));
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_node_without_access_is_not_accessible() {
         use std::os::unix::fs::PermissionsExt;
@@ -156,7 +157,7 @@ mod tests {
         assert!(accessible("/nonexistent/spare-dongle-node"));
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_node_without_access_names_the_udev_command() {
         use std::os::unix::fs::PermissionsExt;
