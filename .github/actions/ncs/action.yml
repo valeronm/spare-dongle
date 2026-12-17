@@ -1,0 +1,24 @@
+name: NCS workspace
+description: Installs Rust for the firmware's diagnostic library and fetches the NCS workspace into ncs.
+inputs:
+  ncs:
+    required: true
+  rust:
+    required: true
+# The toolchain image's BASH_ENV puts west and the Zephyr SDK on PATH for bash steps only, and a
+# job's default shell does not reach an action's steps.
+runs:
+  using: composite
+  steps:
+    # The firmware links the diagnostic protocol's Rust library. The toolchain image has wget but
+    # no curl.
+    - shell: bash
+      run: |
+        wget -qO- https://sh.rustup.rs |
+          sh -s -- -y --profile minimal --default-toolchain "${{ inputs.rust }}" \
+            --target thumbv7em-none-eabi
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+    - shell: bash
+      run: west init -m https://github.com/nrfconnect/sdk-nrf --mr "${{ inputs.ncs }}" ncs
+    - shell: bash
+      run: cd ncs && west update --narrow -o=--depth=1

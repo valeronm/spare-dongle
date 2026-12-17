@@ -63,39 +63,55 @@ jobs:
           name: bootloader
           path: bootloader/*
 
+  # A build of a release's commit in another folder gives the same firmware, build ID included.
+  # The boards share their sources and toolchain, so one board shows it for all.
+  reproducible:
+    needs: check
+    runs-on: ubuntu-latest
+    container: ghcr.io/nrfconnect/sdk-nrf-toolchain:${{ needs.check.outputs.ncs }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      BOARDS: ${{ needs.check.outputs.boards }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: spare-dongle
+      - uses: ./spare-dongle/.github/actions/ncs
+        with:
+          ncs: ${{ needs.check.outputs.ncs }}
+          rust: ${{ needs.check.outputs.rust }}
+      - run: |
+          board=${BOARDS%% *}
+          BOARD=$board spare-dongle/tools/build-firmware.sh ncs build/one
+          BOARD=$board spare-dongle/tools/build-firmware.sh ncs build/two
+          cmp build/one/zephyr/zephyr.elf build/two/zephyr/zephyr.elf
+
   firmware:
     needs: check
     runs-on: ubuntu-latest
     container: ghcr.io/nrfconnect/sdk-nrf-toolchain:${{ needs.check.outputs.ncs }}
     defaults:
       run:
-        # The image's BASH_ENV puts west and the Zephyr SDK on PATH for every bash step.
         shell: bash
     env:
-      NCS: ${{ needs.check.outputs.ncs }}
       VERSION: ${{ needs.check.outputs.version }}
       BOARDS: ${{ needs.check.outputs.boards }}
     steps:
       - uses: actions/checkout@v7
         with:
           path: spare-dongle
-      # The firmware links the diagnostic protocol's Rust library. The toolchain image has wget but
-      # no curl.
-      - run: |
-          wget -qO- https://sh.rustup.rs |
-            sh -s -- -y --profile minimal --default-toolchain "${{ needs.check.outputs.rust }}" \
-              --target thumbv7em-none-eabi
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - run: west init -m https://github.com/nrfconnect/sdk-nrf --mr "$NCS" ncs
-      - run: cd ncs && west update --narrow -o=--depth=1
-      # A second build in another build folder must give the same ELF, and a release's firmware
-      # names a clean commit: git in the container can refuse a checkout another user owns.
+      - uses: ./spare-dongle/.github/actions/ncs
+        with:
+          ncs: ${{ needs.check.outputs.ncs }}
+          rust: ${{ needs.check.outputs.rust }}
+      # A release's firmware names a clean commit: git in the container can refuse a checkout
+      # another user owns.
       - run: |
           for board in $BOARDS; do
             name=${board%%/*}
             BOARD=$board spare-dongle/tools/build-firmware.sh ncs "build/$name"
-            BOARD=$board spare-dongle/tools/build-firmware.sh ncs "build/$name-again"
-            cmp "build/$name/zephyr/zephyr.elf" "build/$name-again/zephyr/zephyr.elf"
             grep -qx '#define BUILD_COMMIT_KNOWN true' "build/$name/build_commit/build_commit.h"
             grep -qx '#define BUILD_COMMIT_DIRTY false' "build/$name/build_commit/build_commit.h"
             # The linker drops the identity record unless kept.
@@ -201,7 +217,7 @@ jobs:
           path: spare-dongle-*.zip
 
   publish:
-    needs: [ci, check, bootloader, firmware, tool-linux, tool-macos, tool-windows]
+    needs: [ci, check, bootloader, firmware, reproducible, tool-linux, tool-macos, tool-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
