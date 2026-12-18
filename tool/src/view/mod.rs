@@ -594,9 +594,7 @@ impl<T: Transport> App<T> {
             }
             Offer::Update(behind) => self.asking = Some(Asking::Update(behind)),
             Offer::SetUp => {
-                let Seen::Runs { runs, .. } = &row.seen else {
-                    return None;
-                };
+                let runs = row.seen.runs()?;
                 match flashing::board_choice(&runs.which(), None) {
                     Ok(flashing::BoardChoice::Use(named)) => self.ask_to_confirm(&named),
                     Ok(flashing::BoardChoice::Ask(boards)) => {
@@ -623,7 +621,7 @@ impl<T: Transport> App<T> {
     /// The followed board and what it runs, as its offer was read.
     fn followed_board(&self) -> Result<(board::Board, board::Runs)> {
         let (row, _) = self.offer().context("the board is gone")?;
-        let Seen::Runs { runs, .. } = &row.seen else {
+        let Some(runs) = row.seen.runs() else {
             anyhow::bail!("the board's state is unknown");
         };
         let board = board::Board {
@@ -634,7 +632,7 @@ impl<T: Transport> App<T> {
                 .context("the board has no serial")?,
             kind: row.found.kind.clone(),
         };
-        Ok((board, runs.clone()))
+        Ok((board, runs))
     }
 
     /// Asks to confirm setting up the followed board as `named`, with the bootloader update.
@@ -667,10 +665,7 @@ impl<T: Transport> App<T> {
     fn update_text(&self, behind: seen::Behind, parts: Parts) -> Option<Vec<String>> {
         let (row, _) = self.offer()?;
         let identity = match &row.seen {
-            Seen::Runs {
-                runs: board::Runs::SpareDongle { identity, .. },
-                ..
-            } => identity.as_ref(),
+            Seen::Dongle { identity, .. } => identity.as_ref(),
             _ => None,
         };
         Some(update_part_list(

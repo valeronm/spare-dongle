@@ -263,19 +263,17 @@ impl Boards<Fake> for FakeDongles {
             .find(|(s, _)| Some(s) == found.serial.as_ref())
             .and_then(|(_, status)| status.as_ref());
         match status {
-            Some(status) => Seen::Runs {
-                runs: {
-                    let running = self
-                        .2
-                        .borrow()
-                        .running(found.serial.as_deref().unwrap_or(""));
-                    board::Runs::SpareDongle {
-                        board: running.board,
-                        identity: Some(running.identity),
-                    }
-                },
-                speaks: Some(Speaks::Ours(status.protocol())),
-            },
+            Some(status) => {
+                let running = self
+                    .2
+                    .borrow()
+                    .running(found.serial.as_deref().unwrap_or(""));
+                seen::tests::spare_dongle(
+                    &running.board,
+                    Some(running.identity),
+                    Speaks::Ours(status.protocol()),
+                )
+            }
             None => seen::tests::unread(),
         }
     }
@@ -3407,13 +3405,11 @@ fn a_dongle_whose_reply_does_not_read_points_to_flash_with_board() {
 #[test]
 fn a_dongle_on_another_diagnostic_protocol_shows_its_version_and_the_fix() {
     for dongle in [diagwire::VERSION - 1, diagwire::VERSION + 1] {
-        let seen = Seen::Runs {
-            runs: board::Runs::SpareDongle {
-                board: running().board,
-                identity: Some(running().identity),
-            },
-            speaks: Some(Speaks::Other(crate::protocol::VersionMismatch { dongle })),
-        };
+        let seen = seen::tests::spare_dongle(
+            &running().board,
+            Some(running().identity),
+            Speaks::Other(crate::protocol::VersionMismatch { dongle }),
+        );
         let text = board_screen_of(in_port(board::Kind::Dongle), seen, true);
         assert!(text.contains("Pro Micro"), "{text}");
         assert!(text.contains("Firmware 0.12.0."), "{text}");
@@ -3450,15 +3446,13 @@ fn a_followed_board_that_left_is_not_plugged_in() {
 fn on_other_protocol(image_start: u32) -> Seen {
     let mut identity = running().identity;
     identity.image_start = image_start;
-    Seen::Runs {
-        runs: board::Runs::SpareDongle {
-            board: running().board,
-            identity: Some(identity),
-        },
-        speaks: Some(Speaks::Other(crate::protocol::VersionMismatch {
+    seen::tests::spare_dongle(
+        &running().board,
+        Some(identity),
+        Speaks::Other(crate::protocol::VersionMismatch {
             dongle: diagwire::VERSION - 1,
-        })),
-    }
+        }),
+    )
 }
 
 #[test]

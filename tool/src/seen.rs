@@ -6,7 +6,9 @@ use crate::board::{self, Found, Kind, Runs, Shown, Unnamed};
 use crate::device;
 use crate::format::version;
 use crate::platform::accessible;
-use crate::protocol::{Bootloader, Identity, Protocol, ProtocolInfo as _, VersionMismatch};
+use crate::protocol::{
+    Bootloader, Identity, Protocol, ProtocolInfo as _, VersionMismatch, ZephyrBoard,
+};
 
 /// What the board list knows of a board: read once, when the board appears or changes state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,22 +17,38 @@ pub enum Seen {
     NoSerial,
     /// Linux grants no access to its device node.
     NoAccess,
-    Runs {
-        runs: Runs,
-        /// The diagnostic protocol of a `Runs::SpareDongle`; `None` for anything else.
-        speaks: Option<Speaks>,
+    /// A dongle that answered: its Board reply and its diagnostic protocol.
+    Dongle {
+        board: ZephyrBoard,
+        identity: Option<Identity>,
+        speaks: Speaks,
     },
+    /// A bootloader, the factory program, or a dongle whose Board reply did not read.
+    Runs(Runs),
 }
 
 impl Seen {
     /// The protocol it runs, while it is a dongle speaking this tool's diagnostic protocol.
     pub fn protocol(&self) -> Option<Protocol> {
         match self {
-            Seen::Runs {
-                speaks: Some(Speaks::Ours(p)),
+            Seen::Dongle {
+                speaks: Speaks::Ours(p),
                 ..
             } => Some(*p),
             _ => None,
+        }
+    }
+
+    pub fn runs(&self) -> Option<Runs> {
+        match self {
+            Seen::Dongle {
+                board, identity, ..
+            } => Some(Runs::SpareDongle {
+                board: board.clone(),
+                identity: *identity,
+            }),
+            Seen::Runs(runs) => Some(runs.clone()),
+            Seen::NoSerial | Seen::NoAccess => None,
         }
     }
 }
@@ -113,29 +131,24 @@ pub fn standing(seen: &Seen, carried: Option<&Carried>) -> Standing {
     match seen {
         Seen::NoSerial => Standing::NoSerial,
         Seen::NoAccess => Standing::CantReach,
-        Seen::Runs { runs, .. } if crate::convert::convertible(runs) => Standing::Convert,
-        Seen::Runs { runs, speaks } => match runs {
-            Runs::Unread => Standing::CantTell,
-            Runs::Loader { shown, .. } => match shown {
-                Shown::Unnamed(Unnamed::Unread) => Standing::CantTell,
-                Shown::Unnamed(Unnamed::NewerFork) => Standing::ToolBehind,
-                // `convertible` answers for Nordic's bootloader first.
-                Shown::Stock | Shown::Fork(_) | Shown::Nordic => Standing::SetUp,
-            },
-            Runs::SpareDongle { identity, .. } => {
-                if let Some(Speaks::Other(mismatch)) = speaks
-                    && mismatch.tool_behind()
-                {
-                    return Standing::ToolBehind;
-                }
-                let Some(carried) = carried else {
-                    return Standing::Unknown;
-                };
-                if let Some(Speaks::Other(_)) = speaks {
-                    return Standing::Behind(Behind::Firmware(carried.firmware));
-                }
-                behind(identity.as_ref(), carried)
+        // A dongle that gave no reply may run any protocol.
+        Seen::Runs(Runs::Unread | Runs::SpareDongle { .. }) => Standing::CantTell,
+        _ if seen.runs().is_some_and(|r| crate::convert::convertible(&r)) => Standing::Convert,
+        Seen::Dongle {
+            identity, speaks, ..
+        } => match (speaks, carried) {
+            (Speaks::Other(mismatch), _) if mismatch.tool_behind() => Standing::ToolBehind,
+            (_, None) => Standing::Unknown,
+            (Speaks::Other(_), Some(carried)) => {
+                Standing::Behind(Behind::Firmware(carried.firmware))
             }
+            (Speaks::Ours(_), Some(carried)) => behind(identity.as_ref(), carried),
+        },
+        Seen::Runs(Runs::Loader { shown, .. }) => match shown {
+            Shown::Unnamed(Unnamed::Unread) => Standing::CantTell,
+            Shown::Unnamed(Unnamed::NewerFork) => Standing::ToolBehind,
+            // `convertible` answers for Nordic's bootloader first.
+            Shown::Stock | Shown::Fork(_) | Shown::Nordic => Standing::SetUp,
         },
     }
 }
@@ -167,15 +180,11 @@ pub fn read(found: &Found) -> Seen {
     };
     match &found.kind {
         Kind::Bootloader(_, port) | Kind::Factory(port) if !accessible(port) => Seen::NoAccess,
-        Kind::Bootloader(..) | Kind::Factory(_) => Seen::Runs {
-            runs: board::loader_runs(&found.kind).unwrap_or(Runs::Unread),
-            speaks: None,
-        },
+        Kind::Bootloader(..) | Kind::Factory(_) => {
+            Seen::Runs(board::loader_runs(&found.kind).unwrap_or(Runs::Unread))
+        }
         Kind::Dongle if !dongle_accessible(serial) => Seen::NoAccess,
-        Kind::Dongle => read_dongle(serial).unwrap_or(Seen::Runs {
-            runs: Runs::Unread,
-            speaks: None,
-        }),
+        Kind::Dongle => read_dongle(serial).unwrap_or(Seen::Runs(Runs::Unread)),
     }
 }
 
@@ -190,13 +199,17 @@ pub fn dongle_accessible(serial: &str) -> bool {
 fn read_dongle(serial: &str) -> Result<Seen> {
     let mut device = device::open_unchecked(Some(serial))?;
     let runs = board::reported(device.board())?;
+    let Runs::SpareDongle { board, identity } = runs else {
+        return Ok(Seen::Runs(runs));
+    };
     let speaks = match device.read_status()? {
         Ok(status) => Speaks::Ours(status.protocol()),
         Err(mismatch) => Speaks::Other(mismatch),
     };
-    Ok(Seen::Runs {
-        runs,
-        speaks: Some(speaks),
+    Ok(Seen::Dongle {
+        board,
+        identity,
+        speaks,
     })
 }
 
@@ -217,9 +230,7 @@ impl Row {
     fn read_again(&self) -> bool {
         match &self.seen {
             Seen::NoAccess => true,
-            Seen::Runs {
-                runs: Runs::Unread, ..
-            } => self.unread < UNREAD_READS,
+            Seen::Runs(Runs::Unread) => self.unread < UNREAD_READS,
             _ => false,
         }
     }
@@ -241,10 +252,9 @@ impl Row {
 
     /// What it runs as read, or for a board that was not read, as far as how it was found shows.
     fn known_runs(&self) -> Option<Runs> {
-        match &self.seen {
-            Seen::Runs { runs, .. } => Some(runs.clone()),
-            Seen::NoSerial | Seen::NoAccess => board::loader_runs(&self.found.kind),
-        }
+        self.seen
+            .runs()
+            .or_else(|| board::loader_runs(&self.found.kind))
     }
 
     /// Empty unless it speaks this tool's diagnostic protocol.
@@ -272,9 +282,7 @@ pub fn refreshed(
                 before => {
                     let seen = read(&found);
                     let unread = match seen {
-                        Seen::Runs {
-                            runs: Runs::Unread, ..
-                        } => before.map_or(0, |r| r.unread) + 1,
+                        Seen::Runs(Runs::Unread) => before.map_or(0, |r| r.unread) + 1,
                         _ => 0,
                     };
                     Row {
@@ -330,21 +338,20 @@ pub(crate) mod tests {
         spare_dongle(&PRO_MICRO, Some(identity), speaks)
     }
 
-    fn spare_dongle(board: &ZephyrBoard, identity: Option<Identity>, speaks: Speaks) -> Seen {
-        Seen::Runs {
-            runs: Runs::SpareDongle {
-                board: board.clone(),
-                identity,
-            },
-            speaks: Some(speaks),
+    pub(crate) fn spare_dongle(
+        board: &ZephyrBoard,
+        identity: Option<Identity>,
+        speaks: Speaks,
+    ) -> Seen {
+        Seen::Dongle {
+            board: board.clone(),
+            identity,
+            speaks,
         }
     }
 
     pub(crate) fn unread() -> Seen {
-        Seen::Runs {
-            runs: Runs::Unread,
-            speaks: None,
-        }
+        Seen::Runs(Runs::Unread)
     }
 
     fn ours(firmware: [u8; 3], bootloader: Bootloader) -> Seen {
@@ -356,10 +363,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn loader(shown: Shown, factory: bool) -> Seen {
-        Seen::Runs {
-            runs: Runs::Loader { shown, factory },
-            speaks: None,
-        }
+        Seen::Runs(Runs::Loader { shown, factory })
     }
 
     #[test]

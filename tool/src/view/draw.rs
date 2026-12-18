@@ -888,18 +888,17 @@ fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said>
             "This build of spare-dongle carries no firmware; spare-dongle flash <file> writes one.",
         )
     };
-    let (runs, mismatch) = match &row.seen {
-        Seen::Runs { runs, speaks } => (
-            Some(runs),
-            match speaks {
-                Some(Speaks::Other(mismatch)) => Some(*mismatch),
-                _ => None,
-            },
-        ),
-        Seen::NoSerial | Seen::NoAccess => (None, None),
+    let runs = row.seen.runs();
+    let runs = runs.as_ref();
+    let mismatch = match &row.seen {
+        Seen::Dongle {
+            speaks: Speaks::Other(mismatch),
+            ..
+        } => Some(*mismatch),
+        _ => None,
     };
-    let firmware = match runs {
-        Some(Runs::SpareDongle { identity, .. }) => vec![Said::Prose(
+    let firmware = match &row.seen {
+        Seen::Dongle { identity, .. } => vec![Said::Prose(
             identity.map_or("Firmware before 0.12.0.".to_string(), |i| {
                 format!("Firmware {}.", version(i.firmware_version))
             }),
