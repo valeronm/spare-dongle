@@ -910,11 +910,41 @@ pub(super) fn draw_list(
     );
 }
 
-/// A part of a board screen: prose wraps and shows the word Enter as a key, a command keeps its
-/// line.
+/// A part of a board screen: prose wraps, a command keeps its line.
 pub(super) enum Said {
     Prose(String),
+    /// Prose ending in what the Enter key does, after `before`.
+    Enter {
+        before: Option<String>,
+        does: &'static str,
+    },
     Command(String),
+}
+
+/// Why the last thing done to the board failed.
+pub(super) enum Failure {
+    Error(String),
+    /// The installer refused the conversion, which can be tried again.
+    ConversionRefused,
+}
+
+impl Failure {
+    pub(super) fn text(&self) -> String {
+        match self {
+            Failure::Error(text) => text.clone(),
+            Failure::ConversionRefused => format!("{}.", sentence(crate::convert::REFUSED)),
+        }
+    }
+
+    fn said(&self) -> Said {
+        match self {
+            Failure::Error(text) => Said::Prose(text.clone()),
+            Failure::ConversionRefused => Said::Enter {
+                before: Some(format!("{};", sentence(crate::convert::REFUSED))),
+                does: "tries again.",
+            },
+        }
+    }
 }
 
 /// That this tool cannot work with the firmware a dongle runs.
@@ -934,6 +964,7 @@ pub(super) const NO_FIRMWARE: &str =
 /// What a board that does not run SpareDongle speaking this tool's diagnostic protocol needs.
 fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said> {
     let prose = |text: &str| Said::Prose(text.to_string());
+    let enter = |does| Said::Enter { before: None, does };
     let runs = row.seen.runs();
     let runs = runs.as_ref();
     match standing(&row.seen, carried) {
@@ -968,7 +999,7 @@ fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said>
                 "The board waits in its bootloader."
             };
             let how = if carried.is_some() {
-                prose("Enter sets it up.")
+                enter("sets it up.")
             } else {
                 prose(NO_FIRMWARE)
             };
@@ -984,7 +1015,7 @@ fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said>
             };
             let stops = runs.and_then(crate::convert::stops).map(prose);
             let how = if converts {
-                prose("Enter converts it.")
+                enter("converts it.")
             } else {
                 prose(
                     "This build of spare-dongle carries no installer; spare-dongle flash \
@@ -1115,14 +1146,14 @@ pub(super) fn draw_progress(f: &mut Frame, name: &str, doing: &str) {
     );
 }
 
-/// `error`, then what the board needs, then what the screen asks.
+/// `failure`, then what the board needs, then what the screen asks.
 pub(super) fn draw_board(
     f: &mut Frame,
     area: Rect,
     row: Option<&Row>,
     carried: Option<&Carried>,
     converts: bool,
-    error: Option<&str>,
+    failure: Option<&Failure>,
     asks: Vec<Said>,
 ) {
     let (title, said) = match row {
@@ -1134,21 +1165,29 @@ pub(super) fn draw_board(
     };
     let width = usize::from(area.width.saturating_sub(4));
     let mut lines: Vec<Line<'static>> = Vec::new();
-    let error = error.map(|e| Said::Prose(e.to_string()));
-    for part in error.into_iter().chain(said).chain(asks) {
-        match part {
-            Said::Prose(text) => {
-                if !lines.is_empty() {
-                    lines.push(Line::default());
-                }
-                let pieces = words(&text).into_iter().map(|word| match &*word.content {
-                    "Enter" => key_span(word.content.into_owned(), HINT_COLOR),
-                    _ => word,
-                });
-                lines.extend(flow(pieces, " ", width).into_iter().map(indented));
+    for part in failure
+        .map(Failure::said)
+        .into_iter()
+        .chain(said)
+        .chain(asks)
+    {
+        let pieces = match part {
+            Said::Prose(text) => words(&text),
+            Said::Enter { before, does } => {
+                let mut pieces = before.as_deref().map(words).unwrap_or_default();
+                pieces.push(key_span("Enter".into(), HINT_COLOR));
+                pieces.extend(words(does));
+                pieces
             }
-            Said::Command(command) => lines.push(indented(Line::from(command))),
+            Said::Command(command) => {
+                lines.push(indented(Line::from(command)));
+                continue;
+            }
+        };
+        if !lines.is_empty() {
+            lines.push(Line::default());
         }
+        lines.extend(flow(pieces, " ", width).into_iter().map(indented));
     }
     f.render_widget(
         Paragraph::new(lines).block(Block::bordered().title(padded(title))),

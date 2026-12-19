@@ -90,6 +90,10 @@ fn error_text(e: &anyhow::Error) -> String {
     format!("{e:#}")
 }
 
+fn failed(e: &anyhow::Error) -> Failure {
+    Failure::Error(sentence(&error_text(e)))
+}
+
 struct Session<T: Transport> {
     device: Device<T>,
     /// Read once per connect, since it does not change while the dongle runs.
@@ -251,7 +255,7 @@ struct App<T: Transport = device::HidTransport> {
     asking: Option<Asking>,
     /// Why the last flash, or the plan for it, failed; shown on the board's screen until it is
     /// left or flashed again, or in a box when its live view opens.
-    screen_error: Option<String>,
+    failure: Option<Failure>,
     /// The board flashed last, until its live view opens.
     flashed: Option<Flashed>,
 }
@@ -414,7 +418,7 @@ impl<T: Transport> App<T> {
                         std::io::stdout(),
                         ratatui::crossterm::event::EnableBracketedPaste
                     )?;
-                    self.screen_error = installed.err().map(|e| sentence(&error_text(&e)));
+                    self.failure = installed.err().map(|e| failed(&e));
                     last_poll = None;
                 }
                 Some(Outcome::Flash(plan)) => {
@@ -488,17 +492,17 @@ impl<T: Transport> App<T> {
             version: plan.files().flashing().release.map(|r| r.version),
             setup: matches!(plan.runs(), board::Runs::Loader { .. }),
         });
-        self.screen_error = match self.boards.flash(plan, report) {
+        self.failure = match self.boards.flash(plan, report) {
             Ok(Ok(_)) => None,
-            Ok(Err(mismatch)) => Some(sentence(&mismatch.to_string())),
-            Err(e) => Some(sentence(&error_text(&e))),
+            Ok(Err(mismatch)) => Some(Failure::Error(sentence(&mismatch.to_string()))),
+            Err(e) => Some(failed(&e)),
         };
     }
 
     fn convert(&mut self, conversion: convert::Conversion, report: &mut dyn FnMut(flashing::Step)) {
         let serial = conversion.board().serial.clone();
         self.before_restart(&serial);
-        self.screen_error = match self.boards.convert(conversion, report) {
+        self.failure = match self.boards.convert(conversion, report) {
             Ok(convert::Converted::Back(_)) => {
                 self.back_to_list();
                 None
@@ -506,13 +510,12 @@ impl<T: Transport> App<T> {
             Ok(convert::Converted::Refused(nordic)) => {
                 // A restarted dongle's Nordic bootloader shows another serial than the dongle.
                 self.shown = Some(nordic);
-                Some(format!(
-                    "{}; Enter tries again.",
-                    sentence(convert::REFUSED)
-                ))
+                Some(Failure::ConversionRefused)
             }
-            Ok(convert::Converted::NotBack) => Some(format!("{}.", sentence(convert::NOT_BACK))),
-            Err(e) => Some(sentence(&error_text(&e))),
+            Ok(convert::Converted::NotBack) => {
+                Some(Failure::Error(format!("{}.", sentence(convert::NOT_BACK))))
+            }
+            Err(e) => Some(failed(&e)),
         };
     }
 
@@ -654,7 +657,7 @@ impl<T: Transport> App<T> {
             Some(session) => {
                 session.overlay = Some(Overlay::Notice(Modal::trouble(title, &text, None)));
             }
-            None => self.screen_error = Some(text),
+            None => self.failure = Some(Failure::Error(text)),
         }
     }
 
@@ -723,8 +726,12 @@ impl<T: Transport> App<T> {
     /// Why the followed dongle's firmware does not open, with its update's question or what else
     /// helps; or why its update failed.
     fn misfit_modal(&self) -> Option<Modal> {
-        if let Some(error) = &self.screen_error {
-            return Some(Modal::trouble("Update", error, Some("any key closes")));
+        if let Some(failure) = &self.failure {
+            return Some(Modal::trouble(
+                "Update",
+                &failure.text(),
+                Some("any key closes"),
+            ));
         }
         let Opening::Misfit { identity, mismatch } = self.shown_row()?.seen.opening() else {
             return None;
@@ -757,12 +764,12 @@ impl<T: Transport> App<T> {
 
     /// Takes the key while the box over the list is open; any key but an update's closes it.
     fn answer_misfit(&mut self, key: KeyCode) -> Option<Outcome> {
-        if self.screen_error.is_none()
+        if self.failure.is_none()
             && let Some((_, Offer::Update(behind))) = self.offer()
         {
             let outcome = self.answer(Asking::Update(behind), key);
             // A plan that failed left its error, which the box shows next.
-            if outcome.is_some() || self.screen_error.is_some() {
+            if outcome.is_some() || self.failure.is_some() {
                 return outcome;
             }
         }
@@ -844,14 +851,17 @@ impl<T: Transport> App<T> {
                             session.overlay = Some(Overlay::Info);
                         }
                         if let Some(reached) = reached {
-                            self.screen_error = None;
+                            self.failure = None;
                             if reached.setup {
                                 session.overlay = Some(Overlay::FirstProtocol);
                             }
                         }
-                        if let Some(text) = self.screen_error.take() {
-                            session.overlay =
-                                Some(Overlay::Notice(Modal::trouble("Flash", &text, None)));
+                        if let Some(failure) = self.failure.take() {
+                            session.overlay = Some(Overlay::Notice(Modal::trouble(
+                                "Flash",
+                                &failure.text(),
+                                None,
+                            )));
                         }
                         self.connection = Connection::Connected(session);
                         Ok(status)
@@ -1386,7 +1396,7 @@ impl<T: Transport> App<T> {
             drawn: Drawn::default(),
             info_on_connect: false,
             asking: None,
-            screen_error: None,
+            failure: None,
             flashed: None,
         }
     }
@@ -1550,7 +1560,7 @@ impl<T: Transport> App<T> {
         self.shown = Some(serial);
         self.connection = Connection::Disconnected(None);
         self.asking = None;
-        self.screen_error = None;
+        self.failure = None;
     }
 
     /// Closes the followed board's session, with the cursor on its row.
@@ -1560,7 +1570,7 @@ impl<T: Transport> App<T> {
         self.connection = Connection::Disconnected(None);
         self.info_on_connect = false;
         self.asking = None;
-        self.screen_error = None;
+        self.failure = None;
     }
 
     /// The followed board's row in the list, or the one last picked.
@@ -1629,7 +1639,7 @@ impl<T: Transport> App<T> {
                         row,
                         self.carried.as_ref(),
                         matches!(self.offer(), Some((_, Offer::Convert))),
-                        self.screen_error.as_deref(),
+                        self.failure.as_ref(),
                         self.asks(),
                     );
                 }

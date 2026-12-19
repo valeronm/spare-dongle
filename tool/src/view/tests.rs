@@ -4278,6 +4278,10 @@ fn a_board_screen_highlights_enter_as_a_key() {
             .iter()
             .position(|r| r.contains(said))
             .unwrap_or_else(|| panic!("{said}")) as u16;
+        assert!(
+            !screen(&terminal)[row as usize].contains("  Enter"),
+            "{said}"
+        );
         let key = cell_at(&terminal, row, said);
         assert_eq!(key.fg, Color::Cyan, "{said}");
         assert!(key.modifier.contains(Modifier::BOLD), "{said}");
@@ -4285,6 +4289,26 @@ fn a_board_screen_highlights_enter_as_a_key() {
         assert_eq!(does.fg, Color::Reset, "{said}");
         assert!(!does.modifier.contains(Modifier::BOLD), "{said}");
     }
+}
+
+#[test]
+fn the_word_enter_in_an_error_is_not_highlighted_as_a_key() {
+    let (found, seen) = stock_bootloader();
+    let (mut app, _, flashes) = setting_up(found, seen);
+    app.handle(KeyCode::Enter);
+    app.handle(KeyCode::Char('1'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    flashes.borrow_mut().fails_with = Some("the port refused Enter twice".into());
+    app.flash(*plan, &mut |_| {});
+    app.poll();
+    let terminal = drawn(&mut app);
+    let row = screen(&terminal)
+        .iter()
+        .position(|r| r.contains("Enter twice"))
+        .expect("the error") as u16;
+    assert_eq!(cell_at(&terminal, row, "Enter twice").fg, Color::Reset);
 }
 
 #[test]
