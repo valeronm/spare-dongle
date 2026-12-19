@@ -801,10 +801,16 @@ pub(super) fn draw_events(f: &mut Frame, area: Rect, history: Option<&History>) 
 
 /// Green for a dongle's firmware as the build carries it, yellow for older.
 fn version_style(seen: &Seen, carried: Option<&Carried>) -> Style {
-    let (Seen::Dongle { identity, .. }, Some(carried)) = (seen, carried) else {
+    let (
+        Seen::Dongle {
+            identity, speaks, ..
+        },
+        Some(carried),
+    ) = (seen, carried)
+    else {
         return Style::new();
     };
-    match seen::firmware_against(identity.as_ref(), carried) {
+    match seen::firmware_against(identity.as_ref(), speaks, carried) {
         Ordering::Less => Style::new().fg(Color::Yellow),
         Ordering::Equal => Style::new().fg(Color::Green),
         Ordering::Greater => Style::new(),

@@ -157,7 +157,7 @@ pub fn standing(seen: &Seen, carried: Option<&Carried>) -> Standing {
 /// Firmware older than the build's, and a bootloader other than its pinned release, are behind;
 /// firmware that names neither is behind in both.
 fn behind(identity: Option<&Identity>, carried: &Carried) -> Standing {
-    let firmware = firmware_against(identity, carried);
+    let firmware = version_against(identity, carried);
     if firmware.is_gt() {
         return Standing::Ahead;
     }
@@ -173,8 +173,22 @@ fn behind(identity: Option<&Identity>, carried: &Carried) -> Standing {
     }
 }
 
-/// A dongle's firmware against the build's; firmware that gives no version is older.
-pub fn firmware_against(identity: Option<&Identity>, carried: &Carried) -> Ordering {
+/// A dongle's firmware against the build's, by their diagnostic protocols where those differ, since
+/// a development build changes its protocol before its version.
+pub fn firmware_against(
+    identity: Option<&Identity>,
+    speaks: &Speaks,
+    carried: &Carried,
+) -> Ordering {
+    match speaks {
+        Speaks::Other(mismatch) if mismatch.tool_behind() => Ordering::Greater,
+        Speaks::Other(_) => Ordering::Less,
+        Speaks::Ours(_) => version_against(identity, carried),
+    }
+}
+
+/// Firmware that gives no version is older.
+fn version_against(identity: Option<&Identity>, carried: &Carried) -> Ordering {
     identity.map_or(Ordering::Less, |i| {
         i.firmware_version.cmp(&carried.firmware)
     })

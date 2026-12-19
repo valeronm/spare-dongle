@@ -4056,13 +4056,12 @@ fn unplugging_an_older_dongle_closes_its_box() {
 
 #[test]
 fn the_list_colors_the_version_by_whether_it_is_up_to_date() {
-    let version_color = |firmware: Option<[u8; 3]>, carried: bool| {
+    let color_of = |firmware: Option<[u8; 3]>, speaks: Speaks, carried: bool| {
         let identity = firmware.map(|firmware_version| crate::protocol::Identity {
             firmware_version,
             ..running().identity
         });
-        let seen =
-            seen::tests::spare_dongle(&running().board, identity, Speaks::Ours(Protocol::Nuphy));
+        let seen = seen::tests::spare_dongle(&running().board, identity, speaks);
         let (mut app, _, _) = boards_in(None, &[], vec![(in_port(board::Kind::Dongle), seen)]);
         app.carried = carried.then(seen::tests::carried);
         app.poll();
@@ -4071,11 +4070,16 @@ fn the_list_colors_the_version_by_whether_it_is_up_to_date() {
         let word = firmware.map_or("older".to_string(), crate::format::version);
         cell_at(&terminal, 1, &word).fg
     };
+    let version_color =
+        |firmware, carried| color_of(firmware, Speaks::Ours(Protocol::Nuphy), carried);
     assert_eq!(version_color(Some([0, 15, 0]), true), Color::Green);
     assert_eq!(version_color(Some([0, 14, 0]), true), Color::Yellow);
     assert_eq!(version_color(None, true), Color::Yellow);
     assert_eq!(version_color(Some([0, 16, 0]), true), Color::Reset);
     assert_eq!(version_color(Some([0, 14, 0]), false), Color::Reset);
+    let same = Some([0, 15, 0]);
+    assert_eq!(color_of(same, seen::tests::OLDER, true), Color::Yellow);
+    assert_eq!(color_of(same, seen::tests::NEWER, true), Color::Reset);
 }
 
 #[test]
