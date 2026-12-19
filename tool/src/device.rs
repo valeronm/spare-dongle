@@ -3,8 +3,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 
 use crate::protocol::{
-    Action, BoardReply, CHUNK, Command, ErrorCode, Event, HeardDevice, Minute, NoiseChannel, Part,
-    Protocol, REPORT_LEN, Reader, SlotStatus, Status, StoredDevice, VersionMismatch, Watch,
+    Action, BoardReply, CHUNK, Command, Entry, ErrorCode, Event, HeardDevice, Minute, NoiseChannel,
+    Part, Protocol, REPORT_LEN, Reader, SlotStatus, Status, StoredDevice, VersionMismatch, Watch,
     channels_arg, decode_events, decode_minutes, decode_noise, decode_watch, is_reply_to,
     parse_part, read_board, read_devices, read_heard, read_protocol, read_status, request,
     shown_slots,
@@ -155,7 +155,15 @@ impl<T: Transport> Device<T> {
     }
 
     pub fn action(&mut self, action: Action) -> Result<()> {
-        self.call(action.command(), 0, TIMEOUT).map(drop)
+        let (command, arg) = action.request();
+        self.call(command, arg, TIMEOUT).map(drop)
+    }
+
+    /// Restarts the dongle into its bootloader for an upload, with no drive where its firmware can
+    /// leave it out.
+    pub fn restart_to_flash(&mut self) -> Result<()> {
+        self.call(Command::Bootloader, Entry::Serial as u32, TIMEOUT)
+            .map(drop)
     }
 
     /// Slot 0's status, which carries the link-wide fields and the slot table.
@@ -491,6 +499,30 @@ pub(crate) mod tests {
     fn an_action_succeeds_on_an_empty_reply() {
         let mut dev = Device::new(Fake::new(|req| parts(req[0], req[1], &[])), 0);
         dev.action(Action::Clear).unwrap();
+    }
+
+    #[test]
+    fn only_a_restart_to_flash_asks_for_the_serial_port_alone() {
+        let entry_asked = |restart: fn(&mut Device<Fake>) -> Result<()>| {
+            let asked = std::rc::Rc::new(std::cell::Cell::new(None));
+            let seen = asked.clone();
+            let fake = Fake::new(move |req| {
+                let request = diagwire::parse_request(req).unwrap();
+                seen.set(Some((request.command, request.arg)));
+                parts(req[0], req[1], &[])
+            });
+            restart(&mut Device::new(fake, 0)).unwrap();
+            asked.get().unwrap()
+        };
+        let bootloader = Command::Bootloader as u8;
+        assert_eq!(
+            entry_asked(Device::restart_to_flash),
+            (bootloader, Entry::Serial as u32)
+        );
+        assert_eq!(
+            entry_asked(|dev| dev.action(Action::Bootloader)),
+            (bootloader, Entry::Drive as u32)
+        );
     }
 
     pub(crate) fn dongle_answering(status: Vec<u8>) -> Device<Fake> {

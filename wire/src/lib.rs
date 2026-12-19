@@ -20,8 +20,8 @@ pub use codec::{
     encode_noise, encode_watch,
 };
 pub use enums::{
-    Charging, Command, DeviceKind, Divert, ErrorCode, EventType, Forgotten, Loader, Moved, Phy,
-    Protocol, Refused, Up, Wheel, Window,
+    Charging, Command, DeviceKind, Divert, Entry, ErrorCode, EventType, Forgotten, Loader, Moved,
+    Phy, Protocol, Refused, Up, Wheel, Window,
 };
 pub use event::{Detail, EVENT_ADDR_LEN, Event, since_input_s};
 pub use frame::{

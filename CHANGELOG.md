@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Flashing a dongle that already runs this release or later no longer opens its bootloader's drive on
+  the PC, unless the bootloader is updated too; `spare-dongle bootloader` still opens it.
+
 ### Fixed
 
 - On macOS the tool runs with its input from `/dev/tty`, as the installer opens it, where it

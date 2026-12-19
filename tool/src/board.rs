@@ -6,7 +6,7 @@ use crate::device::{self, Refused, dongles};
 use crate::format::version;
 use crate::platform::{usable_port, wait_for_access};
 use crate::protocol::{
-    Action, BoardReply, ErrorCode, HOLYIOT, Identity, Loader, PRO_MICRO, SUPERMINI, ZephyrBoard,
+    BoardReply, ErrorCode, HOLYIOT, Identity, Loader, PRO_MICRO, SUPERMINI, ZephyrBoard,
 };
 
 struct Known {
@@ -463,7 +463,7 @@ pub fn into_bootloader(board: &Board) -> Result<(Loader, String)> {
     let (loader, port) = match &board.kind {
         Kind::Bootloader(shown, port) => (shown.loader(), port.clone()),
         Kind::Dongle => {
-            device::open_unchecked(Some(&board.serial))?.action(Action::Bootloader)?;
+            device::open_unchecked(Some(&board.serial))?.restart_to_flash()?;
             bootloader_port(
                 &board.serial,
                 "the dongle did not restart into its bootloader",

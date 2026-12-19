@@ -29,7 +29,7 @@ void usb_wakeup(void);
 
 /* Blocks until the host reads the report, or fails at once when the interface is not ready. */
 int usb_diag_send(const uint8_t report[DIAG_REPORT_LEN]);
-void usb_reboot_to_bootloader(void);
+void usb_reboot_to_bootloader(enum diag_entry entry);
 
 /* Queues a HID++ report for the host without waiting for it to be read. */
 void usb_hidpp_send(const struct receiver_msg *m);

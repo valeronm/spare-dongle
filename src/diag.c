@@ -75,8 +75,11 @@ static void diag_thread(void *a, void *b, void *c)
 			store_erase();
 			boot_restart();
 			break;
-		case DIAG_AFTER_BOOTLOADER:
-			usb_reboot_to_bootloader();
+		case DIAG_AFTER_BOOTLOADER_DRIVE:
+			usb_reboot_to_bootloader(DIAG_ENTRY_DRIVE);
+			break;
+		case DIAG_AFTER_BOOTLOADER_SERIAL:
+			usb_reboot_to_bootloader(DIAG_ENTRY_SERIAL);
 			break;
 		case DIAG_AFTER_NONE:
 			break;

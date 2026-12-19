@@ -35,6 +35,7 @@ pub enum Command {
     Events,
     Noise,
     Reboot,
+    /// arg is an `Entry`; firmware of 0.15.0 and earlier takes any as `Drive`.
     Bootloader,
     Clear,
     ForceChannels,
@@ -79,6 +80,18 @@ codes!(Command {
     Reset,
     Board,
 });
+
+/// What the bootloader shows the computer when the firmware restarts into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Entry {
+    /// Its UF2 drive and its serial port.
+    Drive = 0,
+    /// Its serial port alone.
+    Serial,
+}
+
+codes!(Entry { Drive, Serial });
 
 impl Command {
     pub fn answered(self, protocol: Protocol) -> bool {

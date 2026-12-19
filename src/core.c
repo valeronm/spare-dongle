@@ -1139,7 +1139,9 @@ bool core_take_request(struct diag_request *out)
 			diag_reply(out, NULL, 0, DIAG_AFTER_REBOOT);
 			break;
 		case DIAG_COMMAND_BOOTLOADER:
-			diag_reply(out, NULL, 0, DIAG_AFTER_BOOTLOADER);
+			diag_reply(out, NULL, 0,
+				   out->arg == DIAG_ENTRY_SERIAL ? DIAG_AFTER_BOOTLOADER_SERIAL
+								 : DIAG_AFTER_BOOTLOADER_DRIVE);
 			break;
 		case DIAG_COMMAND_RESET:
 			diag_reply(out, NULL, 0, DIAG_AFTER_RESET);

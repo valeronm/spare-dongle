@@ -9,7 +9,8 @@ use crate::protocol::{Loader, Running, Status, VersionMismatch, ZephyrBoard};
 use crate::{bootloader, device, dfu, images, sdfu, uf2};
 
 /// The Adafruit bootloader stops answering if its drive is read during an upload, and the host
-/// scans the drive 1-2 s after the bootloader starts.
+/// scans the drive 1-2 s after the bootloader starts; a bootloader entered by hand, from older
+/// firmware or with no firmware shows its drive.
 const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
 
 pub struct Flashing<'a> {

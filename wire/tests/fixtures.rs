@@ -214,6 +214,14 @@ fn a_board_reply_in_format_3_or_later_gives_the_bootloader_revision() {
 }
 
 #[test]
+fn a_request_for_the_bootloaders_serial_port_alone_asks_in_its_arg() {
+    let want = fixture("bootloader-serial-request.hex");
+    let sent = request(Command::Bootloader, 5, Entry::Serial as u32, &[]);
+    assert_eq!(sent[..want.len()], want);
+    assert_eq!(Entry::Drive as u32, 0);
+}
+
+#[test]
 fn a_board_of_any_release_is_reached_as_the_frozen_fixtures_hold() {
     const SEQ: u8 = 5;
     let sent = |command, data: &[u8], name: &str| {

@@ -41,8 +41,9 @@ void boot_restart(void)
 	sys_reboot(SYS_REBOOT_COLD);
 }
 
-/* The Adafruit nRF52 bootloader stays in UF2 and serial DFU mode when it finds this value. */
-#define BOOTLOADER_DFU_MAGIC 0x57
+/* The Adafruit nRF52 bootloader waits for an upload when it finds one of these values. */
+#define BOOTLOADER_DRIVE_MAGIC 0x57
+#define BOOTLOADER_SERIAL_MAGIC 0x4e
 
 /* The SoftDevice sits above the 4 kB MBR and keeps its information structure 0x2000 into itself. */
 #define SD_INFO_ADDRESS 0x3000
@@ -66,8 +67,10 @@ void boot_read(struct bootinfo *out)
 	out->loader = BOOTLOADER_ADAFRUIT;
 }
 
-void boot_to_bootloader(void)
+void boot_to_bootloader(enum diag_entry entry)
 {
-	nrf_power_gpregret_set(NRF_POWER, 0, BOOTLOADER_DFU_MAGIC);
+	nrf_power_gpregret_set(NRF_POWER, 0,
+			       entry == DIAG_ENTRY_SERIAL ? BOOTLOADER_SERIAL_MAGIC
+							  : BOOTLOADER_DRIVE_MAGIC);
 	sys_reboot(SYS_REBOOT_COLD);
 }

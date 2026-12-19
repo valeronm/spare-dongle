@@ -398,10 +398,10 @@ static const struct hid_device_ops hidpp_ops = {
 	.output_report = hidpp_output,
 };
 
-void usb_reboot_to_bootloader(void)
+void usb_reboot_to_bootloader(enum diag_entry entry)
 {
 	store_flush();
-	boot_to_bootloader();
+	boot_to_bootloader(entry);
 }
 
 static void enter_bootloader_on_touch(const struct device *dev)
@@ -409,7 +409,7 @@ static void enter_bootloader_on_touch(const struct device *dev)
 	uint32_t baud = 0;
 
 	if (uart_line_ctrl_get(dev, UART_LINE_CTRL_BAUD_RATE, &baud) == 0 && baud == 1200) {
-		usb_reboot_to_bootloader();
+		usb_reboot_to_bootloader(DIAG_ENTRY_DRIVE);
 	}
 }
 

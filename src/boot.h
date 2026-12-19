@@ -13,6 +13,6 @@ void boot_read(struct bootinfo *out);
 FUNC_NORETURN void boot_restart(void);
 
 /* Restarts into the bootloader, which then waits for an upload. */
-FUNC_NORETURN void boot_to_bootloader(void);
+FUNC_NORETURN void boot_to_bootloader(enum diag_entry entry);
 
 #endif

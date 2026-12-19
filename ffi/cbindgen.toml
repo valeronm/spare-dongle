@@ -12,7 +12,7 @@ extra_bindings = ["diagwire", "report", "hidmap", "hidkeys", "nuphy"]
 [export]
 # Enums no exported function takes, so cbindgen would leave them out.
 include = [
-  "Command", "ErrorCode", "Protocol", "DeviceKind", "Window", "Charging", "Loader",
+  "Command", "Entry", "ErrorCode", "Protocol", "DeviceKind", "Window", "Charging", "Loader",
   "EventType", "Divert", "Wheel", "Refused", "Forgotten", "Up", "Moved", "Phy", "ImageIdent",
 ]
 
@@ -37,6 +37,7 @@ include = [
 "Heard" = "diag_heard"
 "Detail" = "diag_detail"
 "Command" = "diag_command"
+"Entry" = "diag_entry"
 "ErrorCode" = "diag_error"
 "Protocol" = "protocol"
 "Window" = "diag_window"
