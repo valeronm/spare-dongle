@@ -29,7 +29,7 @@ use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, PasskeyEntry, Protocol,
     ProtocolInfo as _, Running, Status, Step, StoredDevice, Watch, ZephyrBoard, step_channel,
 };
-use crate::seen::{self, Row, Seen, Speaks};
+use crate::seen::{self, Opening, Row, Seen};
 use crate::style::tone_style;
 use crate::{board, convert, flashing, images};
 
@@ -726,12 +726,7 @@ impl<T: Transport> App<T> {
         if let Some(error) = &self.screen_error {
             return Some(Modal::trouble("Update", error, Some("any key closes")));
         }
-        let Seen::Dongle {
-            identity,
-            speaks: Speaks::Other(mismatch),
-            ..
-        } = &self.shown_row()?.seen
-        else {
+        let Opening::Misfit { identity, mismatch } = self.shown_row()?.seen.opening() else {
             return None;
         };
         let (then, keys, note) = match self.offer() {
@@ -750,7 +745,7 @@ impl<T: Transport> App<T> {
         Some(Modal {
             title: "Update",
             body: vec![
-                paragraph(&misfit(identity.as_ref(), *mismatch)),
+                paragraph(&misfit(identity.as_ref(), mismatch)),
                 vec![Line::default()],
                 paragraph(&then),
             ],
@@ -1595,16 +1590,11 @@ impl<T: Transport> App<T> {
         let Some(serial) = &self.shown else {
             return Screen::List;
         };
-        match self.row(serial) {
-            Some(r) if r.opens() => Screen::Live,
-            Some(Row {
-                seen: seen @ Seen::Dongle { .. },
-                ..
-            }) if seen::standing(seen, self.carried.as_ref()) != seen::Standing::Convert => {
-                Screen::Misfit
-            }
+        match self.row(serial).map(|r| r.seen.opening()) {
+            Some(Opening::Live) => Screen::Live,
+            Some(Opening::Misfit { .. }) => Screen::Misfit,
             None if matches!(self.connection, Connection::Disconnected(Some(_))) => Screen::Live,
-            _ => Screen::Board,
+            Some(Opening::Board) | None => Screen::Board,
         }
     }
 

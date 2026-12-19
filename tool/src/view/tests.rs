@@ -12,6 +12,7 @@ use crate::protocol::{
     BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, PRO_MICRO, Pairing,
     Protocol, Rssi, Running, Slot, SlotDevice, SlotMinute, SlotStatus,
 };
+use crate::seen::Speaks;
 use crate::style::BOLT_COLOR;
 use chrono::{DateTime, Local, TimeZone};
 use ratatui::{Terminal, backend::TestBackend};

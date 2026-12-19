@@ -40,6 +40,28 @@ impl Seen {
         }
     }
 
+    pub fn opening(&self) -> Opening {
+        match self {
+            Seen::Dongle {
+                speaks: Speaks::Ours(_),
+                ..
+            } => Opening::Live,
+            Seen::Dongle {
+                identity,
+                speaks: Speaks::Other(mismatch),
+                ..
+            } if !self.convertible() => Opening::Misfit {
+                identity: *identity,
+                mismatch: *mismatch,
+            },
+            _ => Opening::Board,
+        }
+    }
+
+    fn convertible(&self) -> bool {
+        self.runs().is_some_and(|r| crate::convert::convertible(&r))
+    }
+
     pub fn runs(&self) -> Option<Runs> {
         match self {
             Seen::Dongle {
@@ -52,6 +74,20 @@ impl Seen {
             Seen::NoSerial | Seen::NoAccess => None,
         }
     }
+}
+
+/// What opening a board shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opening {
+    /// The live view: it is a dongle speaking this tool's diagnostic protocol.
+    Live,
+    /// A box over the board list: its firmware is one this tool cannot work with.
+    Misfit {
+        identity: Option<Identity>,
+        mismatch: VersionMismatch,
+    },
+    /// A screen saying what the board needs.
+    Board,
 }
 
 /// The dongle's diagnostic protocol: the tool's, carrying the protocol the dongle runs, or another
@@ -134,7 +170,7 @@ pub fn standing(seen: &Seen, carried: Option<&Carried>) -> Standing {
         Seen::NoAccess => Standing::CantReach,
         // A dongle that gave no reply may run any protocol.
         Seen::Runs(Runs::Unread | Runs::SpareDongle { .. }) => Standing::CantTell,
-        _ if seen.runs().is_some_and(|r| crate::convert::convertible(&r)) => Standing::Convert,
+        _ if seen.convertible() => Standing::Convert,
         Seen::Dongle {
             identity, speaks, ..
         } => match (speaks, carried) {
@@ -279,9 +315,8 @@ impl Row {
             .or_else(|| board::loader_runs(&self.found.kind))
     }
 
-    /// Whether the live view opens it: it is a dongle speaking this tool's diagnostic protocol.
     pub fn opens(&self) -> bool {
-        self.seen.protocol().is_some()
+        self.seen.opening() == Opening::Live
     }
 
     /// Empty unless it speaks this tool's diagnostic protocol.
