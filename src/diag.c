@@ -9,6 +9,7 @@
 struct diag_part {
 	uint8_t report[DIAG_REPORT_LEN];
 	uint8_t after;
+	uint32_t arg;
 };
 
 BUILD_ASSERT(DIAG_PART_SLOTS * DIAG_CHUNK >= DIAG_PAYLOAD_MAX);
@@ -44,7 +45,10 @@ void diag_reply(const struct diag_request *req, const uint8_t *payload, size_t l
 		return;
 	}
 	for (size_t i = 0; i < count; i++) {
-		struct diag_part p = {.after = i + 1 == count ? after : DIAG_AFTER_NONE};
+		struct diag_part p = {
+			.after = i + 1 == count ? after : DIAG_AFTER_NONE,
+			.arg = req->arg,
+		};
 
 		diag_part(p.report, req, payload, len, i);
 		k_msgq_put(&diag_parts, &p, K_NO_WAIT);
@@ -75,11 +79,9 @@ static void diag_thread(void *a, void *b, void *c)
 			store_erase();
 			boot_restart();
 			break;
-		case DIAG_AFTER_BOOTLOADER_DRIVE:
-			usb_reboot_to_bootloader(DIAG_ENTRY_DRIVE);
-			break;
-		case DIAG_AFTER_BOOTLOADER_SERIAL:
-			usb_reboot_to_bootloader(DIAG_ENTRY_SERIAL);
+		case DIAG_AFTER_BOOTLOADER:
+			usb_reboot_to_bootloader(p.arg == DIAG_ENTRY_SERIAL ? DIAG_ENTRY_SERIAL
+									    : DIAG_ENTRY_DRIVE);
 			break;
 		case DIAG_AFTER_NONE:
 			break;

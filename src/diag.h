@@ -9,8 +9,7 @@
 enum diag_after {
 	DIAG_AFTER_NONE,
 	DIAG_AFTER_REBOOT,
-	DIAG_AFTER_BOOTLOADER_DRIVE,
-	DIAG_AFTER_BOOTLOADER_SERIAL,
+	DIAG_AFTER_BOOTLOADER,
 	DIAG_AFTER_RESET,
 };
 
@@ -22,7 +21,7 @@ bool diag_take_request(struct diag_request *out);
 
 /*
  * Never blocks: a reply that does not fit in the free part slots is dropped whole. after runs once
- * the host has read the last part.
+ * the host has read the last part; DIAG_AFTER_BOOTLOADER takes its entry from the request's arg.
  */
 void diag_reply(const struct diag_request *req, const uint8_t *payload, size_t len,
 		enum diag_after after);
