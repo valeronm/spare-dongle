@@ -4,13 +4,24 @@
 
 ### Changed
 
+- The live view opens a dongle whose firmware is too old or too new for the tool as a box over the
+  board list, which asks to update firmware that is too old, in place of a screen of its own.
+- The board list shows the dongles the live view opens first and every other board in a group below
+  them.
+- In the live view `tab` steps only through the dongles it opens, and the place in the title counts
+  only those; any other board opens from the board list.
+- The board list colors a dongle's version green when it is up to date and yellow when it is older
+  than the firmware the tool carries.
 - Flashing a dongle that already runs this release or later no longer opens its bootloader's drive on
   the PC, unless the bootloader is updated too; `spare-dongle bootloader` still opens it.
+- The live view's board screens highlight Enter as a key where they say what it does.
 
 ### Fixed
 
 - On macOS the tool runs with its input from `/dev/tty`, as the installer opens it, where it
   stopped with "Failed to initialize input reader".
+- For a dongle whose firmware is too old or too new, the tool says so and what to update, where it
+  compared diagnostic protocol numbers.
 
 ## [0.15.0] - 2026-12-17
 

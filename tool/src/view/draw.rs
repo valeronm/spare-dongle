@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use chrono::{DateTime, Duration as TimeDelta, Local};
 use ratatui::{
     Frame,
@@ -13,22 +15,23 @@ use ratatui::{
 };
 
 use super::history::{History, SlotHistory, events_window};
-use super::modal::{flow, words};
+use super::modal::{HINT_COLOR, flow, key_span, words};
 use crate::board::{Runs, Shown};
 use crate::flashing;
 use crate::format::{
     ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
-    channel_role, closes_in, counted_share, describe_event, device_lines, device_security, latency,
-    link_health, minute_latency_scale, name_parts, noise_level, noise_ruler, pairing_picked,
-    sentence, share, slot_health, slot_state, state_name, status_label, uptime, usb_state, version,
-    waiting_device, waits_for_passkey, watch_role, watch_summary,
+    channel_role, closes_in, counted_share, describe_event, device_lines, device_security,
+    firmware_version, latency, link_health, minute_latency_scale, name_parts, noise_level,
+    noise_ruler, pairing_picked, sentence, share, slot_health, slot_state, state_name,
+    status_label, uptime, usb_state, version, waiting_device, waits_for_passkey, watch_role,
+    watch_summary,
 };
 use crate::platform::udev_command;
 use crate::protocol::{
-    BUSY_DBM, Counter, DeviceKind, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow, Protocol,
-    ProtocolInfo as _, Running, SlotStatus, Status, StoredDevice, Watch,
+    BUSY_DBM, Counter, DeviceKind, Identity, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow,
+    Protocol, ProtocolInfo as _, Running, SlotStatus, Status, StoredDevice, VersionMismatch, Watch,
 };
-use crate::seen::{self, Carried, Row, Seen, Speaks, Standing, standing};
+use crate::seen::{self, Carried, Row, Seen, Standing, standing};
 use crate::style::{protocol_color, tone_style};
 
 pub(super) const EVENT_ROWS: usize = 8;
@@ -796,6 +799,20 @@ pub(super) fn draw_events(f: &mut Frame, area: Rect, history: Option<&History>) 
     rows
 }
 
+/// Green for a dongle's firmware as the build carries it, yellow for older.
+fn version_style(seen: &Seen, carried: Option<&Carried>) -> Style {
+    let (Seen::Dongle { identity, .. }, Some(carried)) = (seen, carried) else {
+        return Style::new();
+    };
+    match seen::firmware_against(identity.as_ref(), carried) {
+        Ordering::Less => Style::new().fg(Color::Yellow),
+        Ordering::Equal => Style::new().fg(Color::Green),
+        Ordering::Greater => Style::new(),
+    }
+}
+
+/// A blank line parts the dongles that open from the boards below them.
+///
 /// An offer wider than what its row leaves at `width` continues on lines of its own, under its
 /// column, breaking only between its parts.
 pub(super) fn list_lines(
@@ -831,23 +848,36 @@ pub(super) fn list_lines(
         .iter()
         .enumerate()
         .flat_map(|(i, ([n, name, runs, protocol], offer))| {
+            let row = &rows[i];
             let marker = if i == at { '▸' } else { ' ' };
             let lead = format!(
-                " {marker} {n:>w0$}  {name:<w1$}  {runs:<w2$}  {protocol:<w3$}  ",
+                " {marker} {n:>w0$}  {name:<w1$}  ",
                 w0 = widths[0],
                 w1 = widths[1],
-                w2 = widths[2],
-                w3 = widths[3],
             );
-            let indent = lead.chars().count();
+            let runs = format!("{runs:<w2$}", w2 = widths[2]);
+            let after = format!("  {protocol:<w3$}  ", w3 = widths[3]);
+            let indent = [&lead, &runs, &after]
+                .map(|t| t.chars().count())
+                .iter()
+                .sum();
             let mut parts = flow(with_commas(offer), " ", width.saturating_sub(indent))
                 .into_iter()
                 .map(|l| l.to_string());
             let first = parts.next().unwrap_or_default();
             let style = if i == at { BOLD } else { Style::new() };
-            std::iter::once(format!("{lead}{first}"))
-                .chain(parts.map(|p| format!("{:indent$}{p}", "")))
-                .map(|text| Line::from(text.trim_end().to_string()).style(style))
+            let row_line = Line::from(vec![
+                Span::raw(lead),
+                Span::styled(runs, version_style(&row.seen, carried)),
+                Span::raw(format!("{after}{first}").trim_end().to_string()),
+            ]);
+            let parts_groups = i > 0 && rows[i - 1].opens() && !row.opens();
+            parts_groups
+                .then(Line::default)
+                .into_iter()
+                .chain([row_line])
+                .chain(parts.map(|p| Line::from(format!("{:indent$}{p}", ""))))
+                .map(|line| line.style(style))
                 .collect::<Vec<_>>()
         })
         .collect()
@@ -874,42 +904,33 @@ pub(super) fn draw_list(
     );
 }
 
-/// A part of a board screen: prose wraps, a command keeps its line.
+/// A part of a board screen: prose wraps and shows the word Enter as a key, a command keeps its
+/// line.
 pub(super) enum Said {
     Prose(String),
     Command(String),
 }
 
+/// That this tool cannot work with the firmware a dongle runs.
+pub(super) fn misfit(identity: Option<&Identity>, mismatch: VersionMismatch) -> String {
+    let age = if mismatch.tool_behind() { "new" } else { "old" };
+    let version = firmware_version(identity);
+    let runs = match identity {
+        Some(_) => format!("{version} is"),
+        None => format!("is from {version},"),
+    };
+    format!("The dongle's firmware {runs} too {age} for this tool to work with.")
+}
+
+pub(super) const NO_FIRMWARE: &str =
+    "This build of spare-dongle carries no firmware; spare-dongle flash <file> writes one.";
+
 /// What a board that does not run SpareDongle speaking this tool's diagnostic protocol needs.
 fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said> {
     let prose = |text: &str| Said::Prose(text.to_string());
-    let no_firmware = || {
-        prose(
-            "This build of spare-dongle carries no firmware; spare-dongle flash <file> writes one.",
-        )
-    };
     let runs = row.seen.runs();
     let runs = runs.as_ref();
-    let mismatch = match &row.seen {
-        Seen::Dongle {
-            speaks: Speaks::Other(mismatch),
-            ..
-        } => Some(*mismatch),
-        _ => None,
-    };
-    let firmware = match &row.seen {
-        Seen::Dongle { identity, .. } => vec![Said::Prose(
-            identity.map_or("Firmware before 0.12.0.".to_string(), |i| {
-                format!("Firmware {}.", version(i.firmware_version))
-            }),
-        )],
-        _ => Vec::new(),
-    };
-    let fix = mismatch.map(|m| Said::Prose(sentence(&m.to_string())));
-    let fact = mismatch.map(|m| Said::Prose(sentence(&m.fact())));
     match standing(&row.seen, carried) {
-        // A board without a serial is never followed, so it has no screen.
-        Standing::NoSerial | Standing::Current | Standing::Ahead => Vec::new(),
         Standing::CantReach => vec![
             prose("Linux needs a udev rule for this board:"),
             Said::Command(udev_command()),
@@ -922,6 +943,14 @@ fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said>
         {
             vec![Said::Prose(sentence(why.reason()))]
         }
+        // A board without a serial is never followed, and a dongle opens its live view or a box
+        // over the list.
+        Standing::NoSerial
+        | Standing::Current
+        | Standing::Ahead
+        | Standing::Behind(_)
+        | Standing::ToolBehind
+        | Standing::Unknown => Vec::new(),
         Standing::CantTell => vec![prose(
             "The dongle's reply does not read, so the tool cannot tell which board it is; \
              spare-dongle flash --board <board> rewrites its firmware.",
@@ -935,11 +964,18 @@ fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said>
             let how = if carried.is_some() {
                 prose("Enter sets it up.")
             } else {
-                no_firmware()
+                prose(NO_FIRMWARE)
             };
             vec![prose(waits), how]
         }
         Standing::Convert => {
+            let firmware = match &row.seen {
+                Seen::Dongle { identity, .. } => Some(Said::Prose(format!(
+                    "Firmware {}.",
+                    firmware_version(identity.as_ref())
+                ))),
+                _ => None,
+            };
             let stops = runs.and_then(crate::convert::stops).map(prose);
             let how = if converts {
                 prose("Enter converts it.")
@@ -959,12 +995,6 @@ fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said>
                 .chain([prose("Keep the board plugged in until it is back."), how])
                 .collect()
         }
-        Standing::ToolBehind | Standing::Behind(_) => firmware.into_iter().chain(fix).collect(),
-        Standing::Unknown => firmware
-            .into_iter()
-            .chain(fact)
-            .chain([no_firmware()])
-            .collect(),
     }
 }
 
@@ -1008,10 +1038,8 @@ pub(super) fn update_part_list(
         ),
         None => format!("bootloader {to_loader}"),
     };
-    let firmware = |to: [u8; 3]| match identity {
-        Some(i) => format!("firmware {} → {}", version(i.firmware_version), version(to)),
-        None => format!("firmware before 0.12.0 → {}", version(to)),
-    };
+    let firmware =
+        |to: [u8; 3]| format!("firmware {} → {}", firmware_version(identity), version(to));
     match behind {
         seen::Behind::Firmware(to) => vec![firmware(to)],
         // The bootloader update overwrites the firmware, so the firmware goes on again after it.
@@ -1041,7 +1069,7 @@ pub(super) fn offer_rows(
         .map(Line::from)
         .chain([Line::from(vec![Span::styled(
             "u",
-            Style::new().fg(super::modal::HINT_COLOR),
+            Style::new().fg(HINT_COLOR),
         )])]);
     flow(pieces, " ", width.saturating_sub(indent + 2))
         .into_iter()
@@ -1107,7 +1135,11 @@ pub(super) fn draw_board(
                 if !lines.is_empty() {
                     lines.push(Line::default());
                 }
-                lines.extend(flow(words(&text), " ", width).into_iter().map(indented));
+                let pieces = words(&text).into_iter().map(|word| match &*word.content {
+                    "Enter" => key_span(word.content.into_owned(), HINT_COLOR),
+                    _ => word,
+                });
+                lines.extend(flow(pieces, " ", width).into_iter().map(indented));
             }
             Said::Command(command) => lines.push(indented(Line::from(command))),
         }

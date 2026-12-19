@@ -413,6 +413,14 @@ pub fn move_refused(s: &Status) -> String {
 /// The first release whose dongles report their version.
 const FIRST_REPORTING: [u8; 3] = [0, 12, 0];
 
+/// A dongle that reports no version runs firmware from before the first release that does.
+pub fn firmware_version(identity: Option<&crate::protocol::Identity>) -> String {
+    identity.map_or_else(
+        || format!("before {}", version(FIRST_REPORTING)),
+        |i| version(i.firmware_version),
+    )
+}
+
 const FLASH_DROPS: &str = " Its keyboard and mouse drop until it is back.";
 
 pub fn flash_question(serial: &str, runs: &Runs, image: &Flashing) -> Vec<(String, Tone)> {
@@ -1720,8 +1728,7 @@ mod tests {
             flashed(Err(read_status(&status_in_protocol(11))
                 .unwrap()
                 .unwrap_err())),
-            "flashed; the dongle speaks diagnostic protocol 11, this tool 10; install the \
-             spare-dongle tool from the firmware's release"
+            "flashed; the dongle's firmware is too new for this tool; update spare-dongle to use it"
         );
     }
 

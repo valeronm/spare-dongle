@@ -29,7 +29,7 @@ use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, PasskeyEntry, Protocol,
     ProtocolInfo as _, Running, Status, Step, StoredDevice, Watch, ZephyrBoard, step_channel,
 };
-use crate::seen::{self, Row, Seen};
+use crate::seen::{self, Row, Seen, Speaks};
 use crate::style::tone_style;
 use crate::{board, convert, flashing, images};
 
@@ -313,6 +313,8 @@ fn update_keys(behind: seen::Behind) -> Vec<(String, String)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
     List,
+    /// A box over the list, for a followed dongle whose firmware this tool cannot work with.
+    Misfit,
     /// The followed board's live view, or the wait for its dongle while it is gone.
     Live,
     Board,
@@ -370,7 +372,7 @@ impl<T: Transport> App<T> {
             }
             let now = match self.screen() {
                 Screen::Live => terminal_title(self.connection.status()),
-                Screen::List | Screen::Board => crate::PRODUCT.to_string(),
+                Screen::List | Screen::Misfit | Screen::Board => crate::PRODUCT.to_string(),
             };
             if now != title {
                 ratatui::crossterm::execute!(
@@ -516,7 +518,7 @@ impl<T: Transport> App<T> {
 
     /// What the followed board's screen or live view offers to flash, with its row.
     fn offer(&self) -> Option<(&Row, Offer)> {
-        let row = self.row(self.shown.as_deref()?)?;
+        let row = self.shown_row()?;
         let offer = match (
             self.screen(),
             seen::standing(&row.seen, self.carried.as_ref()),
@@ -526,7 +528,9 @@ impl<T: Transport> App<T> {
             (Screen::Board | Screen::Live, seen::Standing::Convert) if self.carried.is_some() => {
                 Offer::Convert
             }
-            (Screen::Board | Screen::Live, seen::Standing::Behind(behind)) => Offer::Update(behind),
+            (Screen::Misfit | Screen::Live, seen::Standing::Behind(behind)) => {
+                Offer::Update(behind)
+            }
             _ => return None,
         };
         Some((row, offer))
@@ -679,7 +683,8 @@ impl<T: Transport> App<T> {
     /// What the board screen asks, as `draw_board` shows it.
     fn asks(&self) -> Vec<Said> {
         match &self.asking {
-            None => Vec::new(),
+            // An update is asked about over the live view.
+            None | Some(Asking::Update(_)) => Vec::new(),
             Some(Asking::Which(boards)) => {
                 [
                     Said::Prose("Which board is it? The boards page shows each one:".into()),
@@ -706,11 +711,6 @@ impl<T: Transport> App<T> {
                 };
                 vec![Said::Prose(what)]
             }
-            Some(Asking::Update(behind)) => self
-                .update_question(*behind)
-                .map(Said::Prose)
-                .into_iter()
-                .collect(),
             Some(Asking::Convert(conversion)) => {
                 convert::question(&conversion.board().serial, conversion.runs())
                     .into_iter()
@@ -718,6 +718,61 @@ impl<T: Transport> App<T> {
                     .collect()
             }
         }
+    }
+
+    /// Why the followed dongle's firmware does not open, with its update's question or what else
+    /// helps; or why its update failed.
+    fn misfit_modal(&self) -> Option<Modal> {
+        if let Some(error) = &self.screen_error {
+            return Some(Modal::trouble("Update", error, Some("any key closes")));
+        }
+        let Seen::Dongle {
+            identity,
+            speaks: Speaks::Other(mismatch),
+            ..
+        } = &self.shown_row()?.seen
+        else {
+            return None;
+        };
+        let (then, keys, note) = match self.offer() {
+            Some((_, Offer::Update(behind))) => (
+                self.update_question(behind)?,
+                update_keys(behind),
+                "any other key cancels",
+            ),
+            _ if mismatch.tool_behind() => (
+                "Update spare-dongle to use it.".into(),
+                Vec::new(),
+                "any key closes",
+            ),
+            _ => (NO_FIRMWARE.into(), Vec::new(), "any key closes"),
+        };
+        Some(Modal {
+            title: "Update",
+            body: vec![
+                paragraph(&misfit(identity.as_ref(), *mismatch)),
+                vec![Line::default()],
+                paragraph(&then),
+            ],
+            keys,
+            note: Some(note),
+            color: HINT_COLOR,
+        })
+    }
+
+    /// Takes the key while the box over the list is open; any key but an update's closes it.
+    fn answer_misfit(&mut self, key: KeyCode) -> Option<Outcome> {
+        if self.screen_error.is_none()
+            && let Some((_, Offer::Update(behind))) = self.offer()
+        {
+            let outcome = self.answer(Asking::Update(behind), key);
+            // A plan that failed left its error, which the box shows next.
+            if outcome.is_some() || self.screen_error.is_some() {
+                return outcome;
+            }
+        }
+        self.back_to_list();
+        None
     }
 
     /// The update's or the conversion's question over the live view.
@@ -740,6 +795,7 @@ impl<T: Transport> App<T> {
     }
 
     fn poll(&mut self) {
+        let boxed = self.screen() == Screen::Misfit;
         let picked = self.rows.get(self.at).map(|r| r.found.clone());
         match self.boards.find() {
             Ok(found) => {
@@ -754,6 +810,9 @@ impl<T: Transport> App<T> {
             .and_then(|picked| self.rows.iter().position(|r| r.found.same_board(&picked)))
             .unwrap_or(self.at)
             .min(self.rows.len().saturating_sub(1));
+        if boxed && self.shown_row().is_none() {
+            self.back_to_list();
+        }
         let still_offered = match (&self.asking, self.offer()) {
             (Some(Asking::Which(_) | Asking::Confirm(_)), Some((_, Offer::SetUp))) => true,
             (Some(Asking::Update(asked)), Some((_, Offer::Update(now)))) => *asked == now,
@@ -772,7 +831,11 @@ impl<T: Transport> App<T> {
         let status = match self.session_mut() {
             Some(session) => session.device.status(),
             None => {
-                let Some(serial) = self.shown.as_deref().filter(|s| self.speaks(s)) else {
+                let Some(serial) = self
+                    .shown
+                    .as_deref()
+                    .filter(|s| self.row(s).is_some_and(Row::opens))
+                else {
                     return;
                 };
                 match self.boards.open(serial) {
@@ -1343,7 +1406,7 @@ impl<T: Transport> App<T> {
             flow(hints, "  ", width)
         };
         let (session, help) = match (self.screen(), &self.asking) {
-            (Screen::List, _) => (
+            (Screen::List | Screen::Misfit, _) => (
                 None,
                 hints(vec![
                     ("↑/↓".into(), "pick"),
@@ -1366,16 +1429,6 @@ impl<T: Transport> App<T> {
                 None,
                 hints(vec![("y".into(), "convert"), ("esc".into(), "cancel")]),
             ),
-            (Screen::Board, Some(Asking::Update(behind))) => (
-                None,
-                hints(
-                    update_keys(*behind)
-                        .iter()
-                        .map(|(k, d)| (k.clone(), d.as_str()))
-                        .chain([("esc".into(), "cancel")])
-                        .collect(),
-                ),
-            ),
             (Screen::Board, None) if let Some((_, offer)) = self.offer() => {
                 let does = match offer {
                     Offer::SetUp => "set up",
@@ -1394,20 +1447,22 @@ impl<T: Transport> App<T> {
         (session, error.chain(help).collect())
     }
 
-    fn serials(&self) -> Vec<String> {
+    /// The serials `tab` steps through: those of the dongles the live view opens.
+    fn live_serials(&self) -> Vec<String> {
         self.rows
             .iter()
+            .filter(|r| r.opens())
             .filter_map(|r| r.found.serial.clone())
             .collect()
     }
 
     fn can_tab(&self) -> bool {
-        next_board(&self.serials(), self.shown.as_deref()).is_some()
+        next_board(&self.live_serials(), self.shown.as_deref()).is_some()
     }
 
     /// `None` while no other board is found.
     fn among(&self) -> Option<Among> {
-        let found = self.serials();
+        let found = self.live_serials();
         next_board(&found, self.shown.as_deref())?;
         let serial = self.shown.clone()?;
         let place = found
@@ -1441,6 +1496,9 @@ impl<T: Transport> App<T> {
         if let Some(asking) = self.asking.take() {
             return self.answer(asking, key);
         }
+        if self.screen() == Screen::Misfit {
+            return self.answer_misfit(key);
+        }
         if self.screen() != Screen::List
             && self.session_mut().is_none_or(|s| s.at_rest())
             && let Some(outcome) = self.start_offer(key)
@@ -1454,7 +1512,7 @@ impl<T: Transport> App<T> {
             return self.handle_list(key);
         }
         if key == KeyCode::Tab
-            && let Some(next) = next_board(&self.serials(), self.shown.as_deref())
+            && let Some(next) = next_board(&self.live_serials(), self.shown.as_deref())
         {
             if let Connection::Connected(session) = &self.connection {
                 self.info_on_connect = matches!(session.overlay, Some(Overlay::Info));
@@ -1502,29 +1560,30 @@ impl<T: Transport> App<T> {
 
     /// Closes the followed board's session, with the cursor on its row.
     fn back_to_list(&mut self) {
-        if let Some(serial) = self.shown.take() {
-            self.at = self
-                .rows
-                .iter()
-                .position(|r| r.found.serial.as_deref() == Some(serial.as_str()))
-                .unwrap_or(self.at);
-        }
+        self.at = self.cursor();
+        self.shown = None;
         self.connection = Connection::Disconnected(None);
         self.info_on_connect = false;
         self.asking = None;
         self.screen_error = None;
     }
 
+    /// The followed board's row in the list, or the one last picked.
+    fn cursor(&self) -> usize {
+        self.rows
+            .iter()
+            .position(|r| r.found.serial.is_some() && r.found.serial == self.shown)
+            .unwrap_or(self.at)
+    }
+
+    fn shown_row(&self) -> Option<&Row> {
+        self.row(self.shown.as_deref()?)
+    }
+
     fn row(&self, serial: &str) -> Option<&Row> {
         self.rows
             .iter()
             .find(|r| r.found.serial.as_deref() == Some(serial))
-    }
-
-    /// Whether the board with `serial` runs SpareDongle speaking this tool's diagnostic protocol.
-    fn speaks(&self, serial: &str) -> bool {
-        self.row(serial)
-            .is_some_and(|r| r.seen.protocol().is_some())
     }
 
     /// The screen follows the board's row: a board gone from the list keeps the live view only
@@ -1537,7 +1596,13 @@ impl<T: Transport> App<T> {
             return Screen::List;
         };
         match self.row(serial) {
-            Some(r) if r.seen.protocol().is_some() => Screen::Live,
+            Some(r) if r.opens() => Screen::Live,
+            Some(Row {
+                seen: seen @ Seen::Dongle { .. },
+                ..
+            }) if seen::standing(seen, self.carried.as_ref()) != seen::Standing::Convert => {
+                Screen::Misfit
+            }
             None if matches!(self.connection, Connection::Disconnected(Some(_))) => Screen::Live,
             _ => Screen::Board,
         }
@@ -1563,11 +1628,11 @@ impl<T: Transport> App<T> {
                 let [body, footer] =
                     Layout::vertical([Constraint::Min(0), Constraint::Length(help.len() as u16)])
                         .areas(f.area());
-                if screen == Screen::List {
-                    let note = self.list_note();
-                    draw_list(f, body, &self.rows, self.at, self.carried.as_ref(), note);
+                if matches!(screen, Screen::List | Screen::Misfit) {
+                    let (at, carried) = (self.cursor(), self.carried.as_ref());
+                    draw_list(f, body, &self.rows, at, carried, self.list_note());
                 } else {
-                    let row = self.shown.as_deref().and_then(|s| self.row(s));
+                    let row = self.shown_row();
                     draw_board(
                         f,
                         body,
@@ -1579,6 +1644,11 @@ impl<T: Transport> App<T> {
                     );
                 }
                 f.render_widget(Paragraph::new(help), footer);
+                if screen == Screen::Misfit
+                    && let Some(modal) = self.misfit_modal()
+                {
+                    draw_modal(f, modal);
+                }
             }
         }
     }

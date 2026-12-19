@@ -549,7 +549,7 @@ pub(crate) mod tests {
     #[test]
     fn a_dongle_in_another_protocol_is_refused_on_connect() {
         let err = dongle_in_protocol(9).checked().err().unwrap().to_string();
-        assert!(err.starts_with("the dongle speaks diagnostic protocol 9, this tool 10;"));
+        assert!(err.starts_with("the dongle's firmware is too old for this tool;"));
     }
 
     #[test]

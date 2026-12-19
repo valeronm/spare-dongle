@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::num::NonZeroU8;
 
 use anyhow::Result;
@@ -156,12 +157,12 @@ pub fn standing(seen: &Seen, carried: Option<&Carried>) -> Standing {
 /// Firmware older than the build's, and a bootloader other than its pinned release, are behind;
 /// firmware that names neither is behind in both.
 fn behind(identity: Option<&Identity>, carried: &Carried) -> Standing {
-    let firmware = identity.map(|i| i.firmware_version);
-    if firmware.is_some_and(|f| f > carried.firmware) {
+    let firmware = firmware_against(identity, carried);
+    if firmware.is_gt() {
         return Standing::Ahead;
     }
     let (version, revision) = carried.bootloader;
-    let firmware_behind = firmware.is_none_or(|f| f < carried.firmware);
+    let firmware_behind = firmware.is_lt();
     let bootloader_behind =
         identity.is_none_or(|i| i.bootloader != Bootloader::SpareDongle { version, revision });
     match (firmware_behind, bootloader_behind) {
@@ -170,6 +171,13 @@ fn behind(identity: Option<&Identity>, carried: &Carried) -> Standing {
         (false, true) => Standing::Behind(Behind::Bootloader),
         (true, true) => Standing::Behind(Behind::Both(carried.firmware)),
     }
+}
+
+/// A dongle's firmware against the build's; firmware that gives no version is older.
+pub fn firmware_against(identity: Option<&Identity>, carried: &Carried) -> Ordering {
+    identity.map_or(Ordering::Less, |i| {
+        i.firmware_version.cmp(&carried.firmware)
+    })
 }
 
 /// Reads what the list shows of a board found, without waiting: a dongle is opened and asked its
@@ -257,14 +265,20 @@ impl Row {
             .or_else(|| board::loader_runs(&self.found.kind))
     }
 
+    /// Whether the live view opens it: it is a dongle speaking this tool's diagnostic protocol.
+    pub fn opens(&self) -> bool {
+        self.seen.protocol().is_some()
+    }
+
     /// Empty unless it speaks this tool's diagnostic protocol.
     pub fn protocol(&self) -> &'static str {
         self.seen.protocol().map_or("", |p| p.name())
     }
 }
 
-/// The rows for `found`, sorted by serial with boards that have none last; a board equal to one of
-/// `rows` keeps its read unless its row is to be read again, and any other is read.
+/// The rows for `found`, those that open first, each group sorted by serial with boards that have
+/// none last; a board equal to one of `rows` keeps its read unless its row is to be read again, and
+/// any other is read.
 pub fn refreshed(
     mut rows: Vec<Row>,
     found: Vec<Found>,
@@ -294,7 +308,7 @@ pub fn refreshed(
             }
         })
         .collect();
-    fresh.sort_by_key(|r| (r.found.serial.is_none(), r.found.serial.clone()));
+    fresh.sort_by_key(|r| (!r.opens(), r.found.serial.is_none(), r.found.serial.clone()));
     fresh
 }
 
@@ -309,10 +323,10 @@ pub(crate) mod tests {
         }
     }
 
-    const OLDER: Speaks = Speaks::Other(VersionMismatch {
+    pub(crate) const OLDER: Speaks = Speaks::Other(VersionMismatch {
         dongle: diagwire::VERSION - 1,
     });
-    const NEWER: Speaks = Speaks::Other(VersionMismatch {
+    pub(crate) const NEWER: Speaks = Speaks::Other(VersionMismatch {
         dongle: diagwire::VERSION + 1,
     });
 

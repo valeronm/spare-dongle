@@ -26,32 +26,23 @@ impl VersionMismatch {
     pub fn tool_behind(&self) -> bool {
         self.dongle > VERSION
     }
-
-    /// The mismatch, without what fixes it.
-    pub fn fact(&self) -> String {
-        format!(
-            "the dongle speaks diagnostic protocol {}, this tool {VERSION}",
-            self.dongle
-        )
-    }
 }
 
 impl std::fmt::Display for VersionMismatch {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let fix = if !self.tool_behind() {
+        f.write_str(if self.tool_behind() {
             concat!(
-                "flash the firmware from this tool's release with `",
+                "the dongle's firmware is too new for this tool; update ",
                 env!("CARGO_BIN_NAME"),
-                " flash`"
+                " to use it"
             )
         } else {
             concat!(
-                "install the ",
+                "the dongle's firmware is too old for this tool; update it with `",
                 env!("CARGO_BIN_NAME"),
-                " tool from the firmware's release"
+                " flash`"
             )
-        };
-        write!(f, "{}; {fix}", self.fact())
+        })
     }
 }
 
@@ -2132,20 +2123,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_older_dongle_is_told_to_take_this_tools_firmware() {
+    fn an_older_dongle_is_told_to_update_its_firmware() {
         assert_eq!(
             refusal(9),
-            "the dongle speaks diagnostic protocol 9, this tool 10; flash the firmware from this \
-             tool's release with `spare-dongle flash`"
+            "the dongle's firmware is too old for this tool; update it with `spare-dongle flash`"
         );
     }
 
     #[test]
-    fn a_newer_dongle_is_told_to_take_its_releases_tool() {
+    fn a_newer_dongle_is_told_to_update_the_tool() {
         assert_eq!(
             refusal(11),
-            "the dongle speaks diagnostic protocol 11, this tool 10; install the spare-dongle tool \
-             from the firmware's release"
+            "the dongle's firmware is too new for this tool; update spare-dongle to use it"
         );
     }
 

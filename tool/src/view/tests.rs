@@ -12,7 +12,6 @@ use crate::protocol::{
     BUSY_DBM, Command, Detail, ErrorCode, Event, Minute, NOISE_BUCKETS, Noise, PRO_MICRO, Pairing,
     Protocol, Rssi, Running, Slot, SlotDevice, SlotMinute, SlotStatus,
 };
-use crate::seen::Speaks;
 use crate::style::BOLT_COLOR;
 use chrono::{DateTime, Local, TimeZone};
 use ratatui::{Terminal, backend::TestBackend};
@@ -3111,6 +3110,66 @@ fn a_dongle_whose_reply_does_not_read_shows_its_board_screen() {
 }
 
 #[test]
+fn the_list_shows_the_dongles_it_opens_above_the_other_boards() {
+    let (mut app, _, _) = boards_in(
+        None,
+        &[("CC", Protocol::Bluetooth), ("DD", Protocol::Nuphy)],
+        vec![in_stock_bootloader("AA"), older_dongle("BB")],
+    );
+    app.poll();
+    let listed = |app: &mut App<Fake>| -> Vec<String> {
+        screen(&drawn(app))[1..=6]
+            .iter()
+            .map(|r| r.trim_matches(['│', ' ']).to_string())
+            .collect()
+    };
+    let rows = listed(&mut app);
+    assert!(
+        rows[0].starts_with("▸ 1 ") && rows[0].contains("Bluetooth"),
+        "{rows:?}"
+    );
+    assert!(
+        rows[1].starts_with("2 ") && rows[1].contains("NuPhy"),
+        "{rows:?}"
+    );
+    assert_eq!(rows[2], "", "{rows:?}");
+    assert!(
+        rows[3].starts_with("3 ") && rows[3].contains("bootloader"),
+        "{rows:?}"
+    );
+    assert!(
+        rows[4].starts_with("4 ") && rows[4].contains("older"),
+        "{rows:?}"
+    );
+    assert_eq!(rows[5], "", "{rows:?}");
+    app.handle(KeyCode::Down);
+    app.handle(KeyCode::Down);
+    assert!(listed(&mut app)[3].starts_with("▸ 3 "));
+    app.handle(KeyCode::Up);
+    assert!(listed(&mut app)[1].starts_with("▸ 2 "));
+}
+
+#[test]
+fn a_list_of_one_group_has_no_gap() {
+    for (dongles, others) in [
+        (
+            vec![("AA", Protocol::Nuphy), ("BB", Protocol::Nuphy)],
+            vec![],
+        ),
+        (
+            vec![],
+            vec![in_stock_bootloader("AA"), in_stock_bootloader("BB")],
+        ),
+    ] {
+        let (mut app, _, _) = boards_in(None, &dongles, others);
+        app.poll();
+        let rows = screen(&drawn(&mut app));
+        assert!(rows[1].contains(" 1  Pro Micro"), "{rows:?}");
+        assert!(rows[2].contains(" 2  Pro Micro"), "{rows:?}");
+    }
+}
+
+#[test]
 fn two_boards_show_the_list_with_what_each_needs() {
     let (mut app, _, _) = boards_in(
         None,
@@ -3266,22 +3325,41 @@ fn nothing_plugged_in_asks_for_a_board() {
 }
 
 #[test]
-fn tab_steps_through_every_board_in_list_order() {
-    let (mut app, _, _) = boards_in(
+fn tab_steps_only_through_the_dongles_the_live_view_opens() {
+    let (mut app, plugged, _) = boards_in(
         Some("AA"),
         &[("AA", Protocol::Nuphy), ("CC", Protocol::Bluetooth)],
+        vec![in_stock_bootloader("BB"), older_dongle("DD")],
+    );
+    app.poll();
+    assert!(dongle_shown(&mut app).0.contains("board 1 of 2 · AA"));
+    app.handle(KeyCode::Tab);
+    app.poll();
+    assert!(dongle_shown(&mut app).0.contains("board 2 of 2 · CC"));
+    app.handle(KeyCode::Tab);
+    app.poll();
+    assert!(dongle_shown(&mut app).0.contains("board 1 of 2 · AA"));
+    plugged.borrow_mut().pop();
+    app.poll();
+    let (title, footer) = dongle_shown(&mut app);
+    assert!(!title.contains("board 1"), "{title}");
+    assert!(!footer.contains("tab"), "{footer}");
+    assert!(app.handle(KeyCode::Tab).is_none());
+}
+
+#[test]
+fn tab_on_a_board_screen_opens_a_dongles_live_view() {
+    let (mut app, _, _) = boards_in(
+        Some("BB"),
+        &[("AA", Protocol::Nuphy)],
         vec![in_stock_bootloader("BB")],
     );
     app.poll();
-    assert!(dongle_shown(&mut app).0.contains("board 1 of 3 · AA"));
-    app.handle(KeyCode::Tab);
-    app.poll();
     assert!(app.session_mut().is_none());
-    assert!(drawn_text(&mut app).contains("The board waits in its bootloader."));
     assert!(footer(&mut app).contains("tab board"));
     app.handle(KeyCode::Tab);
     app.poll();
-    assert!(dongle_shown(&mut app).0.contains("board 3 of 3 · CC"));
+    assert!(app.session_mut().is_some());
 }
 
 #[test]
@@ -3403,22 +3481,6 @@ fn a_dongle_whose_reply_does_not_read_points_to_flash_with_board() {
 }
 
 #[test]
-fn a_dongle_on_another_diagnostic_protocol_shows_its_version_and_the_fix() {
-    for dongle in [diagwire::VERSION - 1, diagwire::VERSION + 1] {
-        let seen = seen::tests::spare_dongle(
-            &running().board,
-            Some(running().identity),
-            Speaks::Other(crate::protocol::VersionMismatch { dongle }),
-        );
-        let text = board_screen_of(in_port(board::Kind::Dongle), seen, true);
-        assert!(text.contains("Pro Micro"), "{text}");
-        assert!(text.contains("Firmware 0.12.0."), "{text}");
-        let mismatch = crate::protocol::VersionMismatch { dongle }.to_string();
-        assert!(text.contains(&crate::format::sentence(&mismatch)), "{text}");
-    }
-}
-
-#[test]
 fn a_board_linux_grants_no_access_shows_the_udev_command() {
     let text = board_screen_of(
         in_port(board::Kind::Bootloader(
@@ -3446,13 +3508,7 @@ fn a_followed_board_that_left_is_not_plugged_in() {
 fn on_other_protocol(image_start: u32) -> Seen {
     let mut identity = running().identity;
     identity.image_start = image_start;
-    seen::tests::spare_dongle(
-        &running().board,
-        Some(identity),
-        Speaks::Other(crate::protocol::VersionMismatch {
-            dongle: diagwire::VERSION - 1,
-        }),
-    )
+    seen::tests::spare_dongle(&running().board, Some(identity), seen::tests::OLDER)
 }
 
 #[test]
@@ -3480,26 +3536,6 @@ fn a_holyiot_on_nordics_layout_offers_the_conversion() {
 }
 
 #[test]
-fn a_build_without_images_says_so_on_an_older_dongles_screen() {
-    let text = board_screen_of(
-        in_port(board::Kind::Dongle),
-        on_other_protocol(0x26000),
-        false,
-    );
-    assert!(
-        text.contains(
-            "This build of spare-dongle carries no firmware; spare-dongle flash <file> writes one."
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("The dongle speaks diagnostic protocol"),
-        "{text}"
-    );
-    assert!(!text.contains("this tool's release"), "{text}");
-}
-
-#[test]
 fn an_offer_too_wide_for_its_row_continues_under_its_column() {
     let (mut app, _, _) = boards_in(
         None,
@@ -3523,7 +3559,7 @@ fn an_offer_too_wide_for_its_row_continues_under_its_column() {
     assert!(next.starts_with("bootloader update"), "{next:?}");
     let below = text(&rows[at + 1][..column]);
     assert!(below.trim_matches(['│', ' ']).is_empty(), "{below:?}");
-    assert!(text(&rows[at + 2]).contains("2  Pro Micro/SuperMini"));
+    assert!(text(&rows[at + 3]).contains("2  Pro Micro/SuperMini"));
 }
 
 /// The boards of `dongles`, whose listing fails while the returned flag is set.
@@ -3899,13 +3935,147 @@ fn an_update_trusts_the_board_the_firmware_names() {
     );
 }
 
+/// A dongle whose firmware gives no version, on an older diagnostic protocol.
+fn before_versions() -> Seen {
+    seen::tests::spare_dongle(&running().board, None, seen::tests::OLDER)
+}
+
+fn older_dongle(serial: &str) -> (board::Found, Seen) {
+    let found = board::Found {
+        serial: Some(serial.into()),
+        kind: board::Kind::Dongle,
+    };
+    (found, before_versions())
+}
+
 #[test]
-fn an_older_protocol_dongle_offers_its_update_on_its_board_screen() {
-    let (mut app, _, _) = setting_up(in_port(board::Kind::Dongle), on_other_protocol(0x26000));
-    assert!(footer(&mut app).contains("enter"), "{}", footer(&mut app));
-    app.handle(KeyCode::Enter);
+fn a_dongle_the_tool_cannot_work_with_opens_a_box_over_the_list() {
+    let too_new = seen::tests::spare_dongle(
+        &running().board,
+        Some(running().identity),
+        seen::tests::NEWER,
+    );
+    for (seen, carried, said) in [
+        (
+            before_versions(),
+            true,
+            "Update The dongle's firmware is from before 0.12.0, too old for this tool to work \
+             with.  Update firmware before 0.12.0 → 0.15.0?  y update  any other key cancels",
+        ),
+        (
+            on_other_protocol(0x26000),
+            true,
+            "Update The dongle's firmware 0.12.0 is too old for this tool to work with.  \
+             Update firmware 0.12.0 → 0.15.0?  y update  any other key cancels",
+        ),
+        (
+            on_other_protocol(0x26000),
+            false,
+            "Update The dongle's firmware 0.12.0 is too old for this tool to work with.  \
+             This build of spare-dongle carries no firmware; spare-dongle flash <file> writes \
+             one.  any key closes",
+        ),
+        (
+            too_new,
+            true,
+            "Update The dongle's firmware 0.12.0 is too new for this tool to work with.  \
+             Update spare-dongle to use it.  any key closes",
+        ),
+    ] {
+        let (mut app, _, _) = boards_in(None, &[], vec![(in_port(board::Kind::Dongle), seen)]);
+        app.carried = carried.then(seen::tests::carried);
+        app.poll();
+        assert_eq!(boxed(&mut app).join(" "), said);
+        assert!(drawn_text(&mut app).contains("┌ Boards "));
+        if !said.contains("y update") {
+            assert!(app.handle(KeyCode::Char('y')).is_none());
+            assert!(boxed(&mut app).is_empty());
+        }
+    }
+}
+
+#[test]
+fn opening_an_older_dongle_asks_over_the_list_and_a_cancel_stays_on_its_row() {
+    let (mut app, _, _) = boards_in(
+        Some("BB"),
+        &[("AA", Protocol::Nuphy)],
+        vec![older_dongle("BB")],
+    );
+    app.carried = Some(seen::tests::carried());
+    app.poll();
+    assert!(!boxed(&mut app).is_empty());
+    assert!(app.handle(KeyCode::Esc).is_none());
+    app.poll();
+    assert!(boxed(&mut app).is_empty());
     let text = drawn_text(&mut app);
-    assert!(text.contains("firmware 0.12.0 → 0.15.0"), "{text}");
+    assert!(text.contains("▸ 2  Pro Micro"), "{text}");
+    assert!(matches!(app.handle(KeyCode::Enter), Some(Outcome::Poll)));
+    assert!(!boxed(&mut app).is_empty());
+}
+
+#[test]
+fn a_failed_update_of_an_older_dongle_shows_its_error_over_the_list() {
+    let (mut app, _, flashes) = setting_up(in_port(board::Kind::Dongle), before_versions());
+    flashes.borrow_mut().fails_with = Some("the dongle did not restart".into());
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    app.flash(*plan, &mut |_| {});
+    app.poll();
+    assert_eq!(
+        boxed(&mut app).join(" "),
+        "Update The dongle did not restart  any key closes"
+    );
+    assert!(app.handle(KeyCode::Char('y')).is_none());
+    assert!(boxed(&mut app).is_empty());
+    assert!(drawn_text(&mut app).contains("┌ Boards "));
+}
+
+#[test]
+fn an_update_of_an_older_dongle_opens_its_live_view() {
+    let (mut app, others, flashes) = setting_up(in_port(board::Kind::Dongle), before_versions());
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    app.flash(*plan, &mut |_| {});
+    assert_eq!(flashes.borrow().flashed[0].2, None);
+    others.borrow_mut().clear();
+    app.poll();
+    assert!(app.session_mut().is_some());
+    assert!(boxed(&mut app).is_empty());
+}
+
+#[test]
+fn unplugging_an_older_dongle_closes_its_box() {
+    let (mut app, others, _) = setting_up(in_port(board::Kind::Dongle), before_versions());
+    others.borrow_mut().clear();
+    app.poll();
+    assert!(boxed(&mut app).is_empty());
+    assert!(drawn_text(&mut app).contains("Plug in a board."));
+}
+
+#[test]
+fn the_list_colors_the_version_by_whether_it_is_up_to_date() {
+    let version_color = |firmware: Option<[u8; 3]>, carried: bool| {
+        let identity = firmware.map(|firmware_version| crate::protocol::Identity {
+            firmware_version,
+            ..running().identity
+        });
+        let seen =
+            seen::tests::spare_dongle(&running().board, identity, Speaks::Ours(Protocol::Nuphy));
+        let (mut app, _, _) = boards_in(None, &[], vec![(in_port(board::Kind::Dongle), seen)]);
+        app.carried = carried.then(seen::tests::carried);
+        app.poll();
+        app.back_to_list();
+        let terminal = drawn(&mut app);
+        let word = firmware.map_or("older".to_string(), crate::format::version);
+        cell_at(&terminal, 1, &word).fg
+    };
+    assert_eq!(version_color(Some([0, 15, 0]), true), Color::Green);
+    assert_eq!(version_color(Some([0, 14, 0]), true), Color::Yellow);
+    assert_eq!(version_color(None, true), Color::Yellow);
+    assert_eq!(version_color(Some([0, 16, 0]), true), Color::Reset);
+    assert_eq!(version_color(Some([0, 14, 0]), false), Color::Reset);
 }
 
 #[test]
@@ -4043,7 +4213,10 @@ fn enter_then_y_converts_and_returns_to_the_list() {
     assert_eq!(flashes.borrow().converted, ["AA"]);
     app.poll();
     assert_eq!(app.screen(), Screen::List);
-    assert_eq!(app.serials(), ["NEW"]);
+    let [row] = app.rows.as_slice() else {
+        panic!("{:?}", app.rows);
+    };
+    assert_eq!(row.found.serial.as_deref(), Some("NEW"));
     let text = drawn_text(&mut app);
     assert!(text.contains("set up"), "{text}");
     assert!(!text.contains("convert bootloader"), "{text}");
@@ -4082,6 +4255,31 @@ fn converted_to(result: crate::convert::Converted) -> App<Fake> {
     app.convert(*conversion, &mut |_| {});
     app.poll();
     app
+}
+
+#[test]
+fn a_board_screen_highlights_enter_as_a_key() {
+    let (found, seen) = stock_bootloader();
+    let (set_up, _, _) = setting_up(found, seen);
+    let (convert, _) = nordic_screen();
+    let refused = converted_to(crate::convert::Converted::Refused("AA".into()));
+    for (mut app, said) in [
+        (set_up, "Enter sets"),
+        (convert, "Enter converts"),
+        (refused, "Enter tries"),
+    ] {
+        let terminal = drawn(&mut app);
+        let row = screen(&terminal)
+            .iter()
+            .position(|r| r.contains(said))
+            .unwrap_or_else(|| panic!("{said}")) as u16;
+        let key = cell_at(&terminal, row, said);
+        assert_eq!(key.fg, Color::Cyan, "{said}");
+        assert!(key.modifier.contains(Modifier::BOLD), "{said}");
+        let does = cell_at(&terminal, row, said.strip_prefix("Enter ").unwrap());
+        assert_eq!(does.fg, Color::Reset, "{said}");
+        assert!(!does.modifier.contains(Modifier::BOLD), "{said}");
+    }
 }
 
 #[test]
