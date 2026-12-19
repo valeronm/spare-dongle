@@ -185,6 +185,27 @@ struct UsbDevice {
     pid: u16,
     serial: Option<String>,
     strings: UsbStrings,
+    interface_classes: Vec<u8>,
+}
+
+const MASS_STORAGE: u8 = 0x08;
+
+/// The OS lists a board's interfaces one by one, the port's before the drive's.
+const INTERFACES_LISTED: Duration = Duration::from_millis(200);
+
+/// Whether a board whose port just appeared shows its bootloader's drive, or the OS does not list
+/// enough to tell.
+pub fn may_show_drive(serial: &str) -> bool {
+    std::thread::sleep(INTERFACES_LISTED);
+    usb_devices().map_or(true, |usb| drive_in(&usb, serial))
+}
+
+fn drive_in(usb: &[UsbDevice], serial: &str) -> bool {
+    usb.iter()
+        .find(|d| d.serial.as_deref() == Some(serial))
+        .is_none_or(|d| {
+            d.interface_classes.is_empty() || d.interface_classes.contains(&MASS_STORAGE)
+        })
 }
 
 fn strings_for<'a>(
@@ -214,6 +235,7 @@ fn usb_devices() -> Result<Vec<UsbDevice>> {
                 manufacturer: d.manufacturer_string().map(str::to_string),
                 product: d.product_string().map(str::to_string),
             },
+            interface_classes: d.interfaces().map(nusb::InterfaceInfo::class).collect(),
         })
         .collect())
 }
@@ -769,6 +791,7 @@ mod tests {
             pid,
             serial: Some(serial.into()),
             strings: strings(None, Some(product)),
+            interface_classes: Vec::new(),
         };
         let usb = [
             device(0x1915, 0x521f, "BB", "Open DFU Bootloader"),
@@ -781,6 +804,26 @@ mod tests {
         assert_eq!(product(Some("AA")).as_deref(), Some("HOLYIOT nRF52840 USB"));
         assert_eq!(product(Some("CC")), None);
         assert_eq!(product(None), None);
+    }
+
+    #[test]
+    fn only_a_board_listed_with_its_interfaces_and_no_drive_among_them_shows_none() {
+        let device = |serial: &str, interfaces: &[u8]| UsbDevice {
+            vid: 0x239a,
+            pid: 0x00b3,
+            serial: Some(serial.into()),
+            strings: strings(None, None),
+            interface_classes: interfaces.to_vec(),
+        };
+        let usb = [
+            device("SERIAL", &[0x02, 0x0a]),
+            device("DRIVE", &[0x02, 0x0a, MASS_STORAGE]),
+            device("UNLISTED", &[]),
+        ];
+        assert!(!drive_in(&usb, "SERIAL"));
+        for serial in ["DRIVE", "UNLISTED", "ABSENT"] {
+            assert!(drive_in(&usb, serial), "{serial}");
+        }
     }
 
     fn printed((which, running): (Which, String)) -> (String, String) {

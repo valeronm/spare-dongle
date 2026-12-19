@@ -11,7 +11,7 @@ use crate::{bootloader, device, dfu, images, sdfu, uf2};
 /// The Adafruit bootloader stops answering if its drive is read during an upload, and the host
 /// scans the drive 1-2 s after the bootloader starts; a bootloader entered by hand, from older
 /// firmware or with no firmware shows its drive.
-const BOOTLOADER_SETTLE: Duration = Duration::from_secs(3);
+const DRIVE_SETTLE: Duration = Duration::from_secs(3);
 
 pub struct Flashing<'a> {
     pub file: &'a str,
@@ -210,7 +210,7 @@ fn install_bootloader(
     report: &mut dyn FnMut(Step),
 ) -> Result<String> {
     report(Step::InstallingBootloader { tag: &update.tag });
-    upload(port, dfu::Target::Bootloader, &update.image, report).context(
+    upload(serial, port, dfu::Target::Bootloader, &update.image, report).context(
         "the bootloader update broke off; the board keeps its old bootloader and waits in it, \
          so run flash again",
     )?;
@@ -229,12 +229,13 @@ fn upload_adafruit(
     image: &[u8],
     report: &mut dyn FnMut(Step),
 ) -> Result<()> {
-    match upload(port, dfu::Target::Application, image, report) {
+    match upload(serial, port, dfu::Target::Application, image, report) {
         // A dongle's watchdog cannot be stopped and keeps counting in the bootloader, which does
         // not feed it while it erases; after that restart no watchdog runs.
         Err(e) if e.is::<dfu::LostWhileErasing>() => {
             report(Step::UploadingAgain);
             upload(
+                serial,
                 &board::back_in_bootloader(serial)?,
                 dfu::Target::Application,
                 image,
@@ -246,12 +247,15 @@ fn upload_adafruit(
 }
 
 fn upload(
+    serial: &str,
     port: &str,
     target: dfu::Target,
     image: &[u8],
     report: &mut dyn FnMut(Step),
 ) -> Result<()> {
-    std::thread::sleep(BOOTLOADER_SETTLE);
+    if board::may_show_drive(serial) {
+        std::thread::sleep(DRIVE_SETTLE);
+    }
     dfu::upload(
         &mut open_bootloader(port)?,
         target,
