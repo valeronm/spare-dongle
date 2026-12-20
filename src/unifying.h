@@ -126,8 +126,8 @@ struct unifying_host_msg {
 	struct hidpp_msg m;
 };
 
-/* One stored place's keyboard; the place is its slot. */
-struct unifying_keyboard {
+/* One stored place's device; the place is its slot. */
+struct unifying_place {
 	struct unifying_link link;
 	bool heard;
 	int8_t rssi;
@@ -146,7 +146,7 @@ struct unifying_keyboard {
 struct unifying_session {
 	struct unifying_receiver receiver;
 	struct unifying_pairing pairing;
-	struct unifying_keyboard keyboards[UNIFYING_PLACES];
+	struct unifying_place places[UNIFYING_PLACES];
 	uint32_t presses;
 	/* The host's LED state, which every stored keyboard is sent. */
 	uint8_t leds;

@@ -1951,7 +1951,7 @@ static void test_a_forgotten_keyboard_still_sending_is_ignored(void)
 	CHECK(!unifying_session_frame(&s, UNIFYING_PIPE_RECEIVER, connect_10, sizeof(connect_10), 0,
 				      1010, nonce, fake_aes, &out));
 	CHECK(!out.reconnected);
-	CHECK(!s.keyboards[0].heard);
+	CHECK(!s.places[0].heard);
 	CHECK(!unifying_has_device(&s.pairing));
 }
 
@@ -1964,11 +1964,11 @@ static void test_a_heard_paired_keyboard_is_connected_then_silent(void)
 	CHECK(unifying_has_device(&s.pairing) && !unifying_session_place_connected(&s, 0, 0));
 	unifying_session_frame(&s, PIPE_0, keep_alive_1100, sizeof(keep_alive_1100),
 			       -60, 1000, nonce, fake_aes, &out);
-	CHECK_EQ(s.keyboards[0].rssi, -60);
+	CHECK_EQ(s.places[0].rssi, -60);
 	CHECK(unifying_session_place_connected(&s, 0,
-					       1000 + 2 * s.keyboards[0].link.keepalive_ms - 1));
+					       1000 + 2 * s.places[0].link.keepalive_ms - 1));
 	CHECK(!unifying_session_place_connected(&s, 0,
-						1000 + 2 * s.keyboards[0].link.keepalive_ms));
+						1000 + 2 * s.places[0].link.keepalive_ms));
 }
 
 static void test_the_tick_moves_the_channel_while_pairing_is_open(void)
@@ -2070,9 +2070,9 @@ static void test_hearing_the_keyboard_after_a_move_ends_the_wait(void)
 	CHECK_EQ(unifying_session_move(&s, 41, 100), CHANMOVE_DONE);
 	unifying_session_frame(&s, PIPE_0, keep_alive_1100, sizeof(keep_alive_1100),
 			       -60, 150, nonce, fake_aes, &out);
-	tick_unqueued(&s, 150 + 2 * s.keyboards[0].link.keepalive_ms, &tick);
+	tick_unqueued(&s, 150 + 2 * s.places[0].link.keepalive_ms, &tick);
 	CHECK(tick.went_silent);
-	tick_unqueued(&s, 150 + 2 * s.keyboards[0].link.keepalive_ms + 1, &tick);
+	tick_unqueued(&s, 150 + 2 * s.places[0].link.keepalive_ms + 1, &tick);
 	CHECK(tick.release);
 }
 
@@ -2173,7 +2173,7 @@ static void hear(struct unifying_session *s, uint64_t now, struct unifying_frame
 
 static uint64_t silence_after(const struct unifying_session *s, uint64_t heard)
 {
-	return heard + 2 * (uint64_t)s->keyboards[0].link.keepalive_ms;
+	return heard + 2 * (uint64_t)s->places[0].link.keepalive_ms;
 }
 
 static const uint8_t find_request[] = {0x00, 0x10, 0x07, 0x00, 0x01, 0x1b, 0x04, 0x00, 0x00, 0xc9};
@@ -2298,7 +2298,7 @@ static void check_end(const struct hidpp_event *e, enum history_divert outcome,
 static uint64_t run_out_retries(struct unifying_session *s, uint64_t now,
 				uint32_t frames[UNIFYING_PLACES], const uint8_t *want, size_t len)
 {
-	uint64_t retry = 2 * (uint64_t)s->keyboards[0].link.keepalive_ms;
+	uint64_t retry = 2 * (uint64_t)s->places[0].link.keepalive_ms;
 	struct tick_result out;
 
 	for (int i = 0; i < HIDPP_TRIES; i++) {
@@ -2773,8 +2773,8 @@ static void test_the_battery_is_read_once_after_the_divert(void)
 	check_hidpp(&tick, read_battery_request, sizeof(read_battery_request));
 	hidpp(f, 0x07, 0x01, 0x55, 0x32, 0x01);
 	session_feed(&s, f, sizeof(f), 110, &out);
-	CHECK_EQ(s.keyboards[0].battery.level, 85);
-	CHECK_EQ(s.keyboards[0].battery.charging, DEVICE_CHARGING_CHARGING);
+	CHECK_EQ(s.places[0].battery.level, 85);
+	CHECK_EQ(s.places[0].battery.charging, DEVICE_CHARGING_CHARGING);
 	tick_unqueued(&s, 120, &tick);
 	CHECK(!hidpp_sent(&tick));
 }
@@ -2798,8 +2798,8 @@ static void test_battery_events_update_the_level_and_charging(void)
 		hidpp(f, 0x07, 0x00, steps[i].level, 0x00, steps[i].status);
 		session_feed(&s, f, sizeof(f), 200 + i, &out);
 		CHECK_EQ(out.reports, 0);
-		CHECK_EQ(s.keyboards[0].battery.level, steps[i].level);
-		CHECK_EQ(s.keyboards[0].battery.charging, steps[i].charging);
+		CHECK_EQ(s.places[0].battery.level, steps[i].level);
+		CHECK_EQ(s.places[0].battery.charging, steps[i].charging);
 	}
 }
 
@@ -2812,8 +2812,8 @@ static void test_a_charging_event_without_a_level_keeps_the_level_unknown(void)
 	session_battery_read(&s);
 	hidpp(f, 0x07, 0x00, 0x00, 0x00, 0x01);
 	session_feed(&s, f, sizeof(f), 200, &out);
-	CHECK_EQ(s.keyboards[0].battery.level, DEVICE_NO_BATTERY);
-	CHECK_EQ(s.keyboards[0].battery.charging, DEVICE_CHARGING_CHARGING);
+	CHECK_EQ(s.places[0].battery.level, DEVICE_NO_BATTERY);
+	CHECK_EQ(s.places[0].battery.charging, DEVICE_CHARGING_CHARGING);
 }
 
 static void test_a_battery_event_before_the_lookup_is_ignored(void)
@@ -2825,7 +2825,7 @@ static void test_a_battery_event_before_the_lookup_is_ignored(void)
 	session_diverted(&s);
 	hidpp(f, 0x07, 0x00, 0x64, 0x32, 0x00);
 	session_feed(&s, f, sizeof(f), 80, &out);
-	CHECK_EQ(s.keyboards[0].battery.level, DEVICE_NO_BATTERY);
+	CHECK_EQ(s.places[0].battery.level, DEVICE_NO_BATTERY);
 }
 
 static void test_a_keyboard_without_battery_status_is_asked_for_unified_battery(void)
@@ -2851,7 +2851,7 @@ static void test_a_keyboard_without_a_battery_feature_is_not_asked_its_level(voi
 	session_feed(&s, f, sizeof(f), 110, &out);
 	tick_unqueued(&s, 120, &tick);
 	CHECK(!hidpp_sent(&tick));
-	CHECK_EQ(s.keyboards[0].battery.level, DEVICE_NO_BATTERY);
+	CHECK_EQ(s.places[0].battery.level, DEVICE_NO_BATTERY);
 }
 
 static void test_an_unanswered_battery_read_logs_no_divert_event(void)
@@ -2867,7 +2867,7 @@ static void test_an_unanswered_battery_read_logs_no_divert_event(void)
 	tick_queue(&s, now, frames, &out);
 	CHECK(!hidpp_sent(&out));
 	CHECK(!out.hidpp_event[0].pending);
-	CHECK_EQ(s.keyboards[0].battery.level, DEVICE_NO_BATTERY);
+	CHECK_EQ(s.places[0].battery.level, DEVICE_NO_BATTERY);
 }
 
 static void session_reconnected_after_a_full_run(struct unifying_session *s)
@@ -2884,7 +2884,7 @@ static void test_a_reconnect_keeps_the_battery_level(void)
 	struct unifying_session s;
 
 	session_reconnected_after_a_full_run(&s);
-	CHECK_EQ(s.keyboards[0].battery.level, 85);
+	CHECK_EQ(s.places[0].battery.level, 85);
 }
 
 static void test_a_reconnect_takes_the_connect_battery_event_at_once(void)
@@ -2896,7 +2896,7 @@ static void test_a_reconnect_takes_the_connect_battery_event_at_once(void)
 	session_reconnected_after_a_full_run(&s);
 	hidpp(f, 0x07, 0x00, 0x32, 0x00, 0x00);
 	session_feed(&s, f, sizeof(f), 210, &out);
-	CHECK_EQ(s.keyboards[0].battery.level, 50);
+	CHECK_EQ(s.places[0].battery.level, 50);
 }
 
 static void test_a_reconnect_reads_no_battery_after_the_divert(void)
@@ -2928,7 +2928,7 @@ static void test_a_battery_fault_is_its_own_state(void)
 	for (uint8_t status = 5; status <= 7; status++) {
 		hidpp(f, 0x07, 0x00, 0x40, 0x00, status);
 		session_feed(&s, f, sizeof(f), 200 + status, &out);
-		CHECK_EQ(s.keyboards[0].battery.charging, DEVICE_CHARGING_BATTERY_FAULT);
+		CHECK_EQ(s.places[0].battery.charging, DEVICE_CHARGING_BATTERY_FAULT);
 	}
 }
 
@@ -2956,8 +2956,8 @@ static void test_a_keyboard_paired_into_a_place_gets_its_own_battery_run_and_led
 	unifying_session_frame(&s, unifying_place_pipe(1), f, sizeof(f), 0, 230, nonce, fake_aes,
 			       &out);
 	CHECK_EQ(out.event, UNIFYING_RX_PAIRED);
-	CHECK_EQ(s.keyboards[1].battery.level, DEVICE_NO_BATTERY);
-	CHECK_EQ(s.keyboards[0].battery.level, 85);
+	CHECK_EQ(s.places[1].battery.level, DEVICE_NO_BATTERY);
+	CHECK_EQ(s.places[0].battery.level, 85);
 	tick_queue(&s, 240, frames, &tick);
 	CHECK_EQ(tick.sends, 1);
 	CHECK(sent_to(&tick, 1, UNIFYING_QUEUED_LED) != NULL);
@@ -3038,7 +3038,7 @@ static void test_a_session_releases_a_held_key_once_after_twice_the_keep_alive(v
 	uint64_t limit;
 
 	session_holding_a_key(&s);
-	limit = 20 + 2 * (uint64_t)s.keyboards[0].link.keepalive_ms;
+	limit = 20 + 2 * (uint64_t)s.places[0].link.keepalive_ms;
 	tick_unqueued(&s, limit, &out);
 	CHECK(!out.release);
 	tick_unqueued(&s, limit + 1, &out);
@@ -3696,11 +3696,11 @@ static void test_a_connect_frame_resets_only_its_own_places_counter(void)
 	session_with_places(&s, 2);
 	send_key(&s, 0, 100, release, 1000, &out);
 	send_key(&s, 1, 500, release, 1010, &out);
-	CHECK(s.keyboards[0].link.synced);
-	CHECK(s.keyboards[1].link.synced);
+	CHECK(s.places[0].link.synced);
+	CHECK(s.places[1].link.synced);
 	connect_frame_from(&s, 1, 1020, &out);
-	CHECK(!s.keyboards[1].link.synced);
-	CHECK(s.keyboards[0].link.synced);
+	CHECK(!s.places[1].link.synced);
+	CHECK(s.places[0].link.synced);
 	CHECK(out.reconnected);
 	CHECK_EQ(out.place, 1);
 }
@@ -3848,8 +3848,8 @@ static void test_each_place_keeps_its_own_signal(void)
 	hear(&s, 1000, &out);
 	unifying_session_frame(&s, unifying_place_pipe(1), keep_alive_1100,
 			       sizeof(keep_alive_1100), -30, 1010, nonce, fake_aes, &out);
-	CHECK_EQ(s.keyboards[0].rssi, -60);
-	CHECK_EQ(s.keyboards[1].rssi, -30);
+	CHECK_EQ(s.places[0].rssi, -60);
+	CHECK_EQ(s.places[1].rssi, -30);
 }
 
 static void test_two_keyboards_type_under_their_own_places(void)
@@ -3869,7 +3869,7 @@ static void test_two_keyboards_type_under_their_own_places(void)
 	CHECK_EQ(out.reports, 1);
 	CHECK(reports_key_held(&out.report[0], 0x05));
 	CHECK(!out.release);
-	CHECK(s.keyboards[0].link.keyboard_down);
+	CHECK(s.places[0].link.keyboard_down);
 }
 
 static void test_a_silent_keyboard_releases_only_its_own_keys(void)
@@ -3902,7 +3902,7 @@ static void test_a_connect_frame_releases_only_its_keyboard(void)
 	connect_frame_from(&s, 1, 1020, &out);
 	CHECK_EQ(out.place, 1);
 	CHECK(out.release);
-	CHECK(s.keyboards[0].link.keyboard_down);
+	CHECK(s.places[0].link.keyboard_down);
 }
 
 static void test_the_keyboard_pressed_last_is_used_last(void)
@@ -3994,9 +3994,9 @@ static void test_a_keyboards_frame_is_taken_two_packets_after_queueing(void)
 	tick_all(&s, 1010, true, 0x02, frames, &tick);
 	unifying_session_led_queued(&s, 0, 0x02, 5);
 	unifying_session_taken(&s, 0, 6, 1020);
-	CHECK_EQ(s.keyboards[0].queue.frame, UNIFYING_QUEUED_LED);
+	CHECK_EQ(s.places[0].queue.frame, UNIFYING_QUEUED_LED);
 	unifying_session_taken(&s, 0, 7, 1030);
-	CHECK_EQ(s.keyboards[0].queue.frame, UNIFYING_QUEUED_NONE);
+	CHECK_EQ(s.places[0].queue.frame, UNIFYING_QUEUED_NONE);
 }
 
 static void test_a_sleeping_keyboards_frame_does_not_hold_back_another(void)

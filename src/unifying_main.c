@@ -253,7 +253,7 @@ static void apply_place(uint8_t place, const struct unifying_place_out *out)
 	if (out->went_silent) {
 		core_log(place, DEVICE_KIND_KEYBOARD,
 			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_LOST,
-					      .LINK_LOST = {.rssi = session.keyboards[place].rssi,
+					      .LINK_LOST = {.rssi = session.places[place].rssi,
 							    .since_input_s = core_since_input_s(place),
 							    .gap_ms = out->silent_ms}});
 	}
@@ -349,7 +349,7 @@ static void slots(struct diag_slot *out, uint64_t now_ms)
 
 static void fill_status(struct diag_status *st, uint8_t slot, uint64_t now_ms)
 {
-	const struct unifying_keyboard *k = &session.keyboards[slot];
+	const struct unifying_place *k = &session.places[slot];
 
 	unifying_pairing_status(&session.pairing, now_ms, st);
 	st->channel = session.channel;
