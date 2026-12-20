@@ -51,7 +51,7 @@ void unifying_link_reset(struct unifying_link *l);
  * A connect frame is what a keyboard sends on the receiver's own address after it boots. The
  * keyboard picks a new counter on every boot, so a connect frame from the keyboard with
  * device_octet, received on the receiver's own address, forgets the known counter and drops any
- * held frame. Returns true when keys were held, which are then to be released.
+ * held frame. Returns true when keys or buttons were held, which are then to be released.
  */
 bool unifying_link_reconnect(struct unifying_link *l, uint8_t device_octet,
 			     const struct unifying_frame *f);
@@ -121,7 +121,7 @@ void unifying_link_keepalive(struct unifying_link *l, const struct unifying_fram
 
 /*
  * Returns true once when a key is held and nothing was heard for twice the keep-alive timeout; the
- * held state is then cleared.
+ * held keys are then forgotten, and a held mouse button is left as it is.
  */
 bool unifying_link_silent(struct unifying_link *l, uint64_t now_ms);
 
@@ -176,7 +176,7 @@ struct unifying_frame_out {
 	/* The place the frame came from, on its own pipe or as a connect frame; else
 	 * UNIFYING_NO_PLACE. */
 	uint8_t place;
-	/* That place's held keys are to be released (a connect frame). */
+	/* What that place holds is to be released (a connect frame). */
 	bool release;
 	uint8_t reply_pipe;
 	size_t reply_len;
@@ -225,12 +225,19 @@ struct unifying_tick_out {
 	uint8_t pipes;
 };
 
+enum unifying_release {
+	UNIFYING_RELEASE_NONE,
+	/* The keys and usages the place holds; its mouse buttons stay down. */
+	UNIFYING_RELEASE_KEYS,
+	UNIFYING_RELEASE_ALL,
+};
+
 /* What the caller must do for one place after the tick; zeroed by the call. */
 struct unifying_place_out {
 	bool went_silent;
 	/* Time since the place's last frame when its silence was noticed. */
 	uint32_t silent_ms;
-	bool release;
+	enum unifying_release release;
 	/* Nothing to queue when send.len is 0. */
 	struct unifying_send send;
 	struct hidpp_event hidpp_event;
@@ -239,7 +246,7 @@ struct unifying_place_out {
 };
 
 struct unifying_forget_out {
-	/* The forgotten place held keys; release its slot. */
+	/* The forgotten place held keys or buttons; release its slot. */
 	bool release;
 	bool window_closed;
 	bool set_channel;

@@ -27,16 +27,27 @@ static bool is_connect_frame(const struct unifying_frame *f, uint8_t device_octe
 	return shape && frame[2] == 0x07 && frame[0] == device_octet;
 }
 
-static bool any_held(const struct unifying_link *l)
+static bool keys_held(const struct unifying_link *l)
 {
 	return l->keyboard_down || l->media_down || l->divert_down;
 }
 
-static void forget_held(struct unifying_link *l)
+static bool any_held(const struct unifying_link *l)
+{
+	return keys_held(l) || l->buttons_down;
+}
+
+static void forget_keys(struct unifying_link *l)
 {
 	l->keyboard_down = false;
 	l->media_down = false;
 	l->divert_down = false;
+}
+
+static void forget_held(struct unifying_link *l)
+{
+	forget_keys(l);
+	l->buttons_down = false;
 }
 
 bool unifying_link_reconnect(struct unifying_link *l, uint8_t device_octet,
@@ -311,10 +322,10 @@ void unifying_link_keepalive(struct unifying_link *l, const struct unifying_fram
 
 bool unifying_link_silent(struct unifying_link *l, uint64_t now_ms)
 {
-	bool silent = any_held(l) && now_ms - l->last_ms > 2 * (uint64_t)l->keepalive_ms;
+	bool silent = keys_held(l) && now_ms - l->last_ms > 2 * (uint64_t)l->keepalive_ms;
 
 	if (silent) {
-		forget_held(l);
+		forget_keys(l);
 	}
 	return silent;
 }
@@ -635,9 +646,16 @@ void unifying_session_tick_place(struct unifying_session *s, uint8_t place, uint
 			out->went_silent = true;
 			out->silent_ms = (uint32_t)(now_ms - k->link.last_ms);
 			drop_host(k, place, &out->unanswered);
+			if (k->link.buttons_down) {
+				forget_held(&k->link);
+				out->release = UNIFYING_RELEASE_ALL;
+			}
 		}
-		out->release = (found_after_move(s, k) || now_ms >= s->search_until_ms) &&
-			       unifying_link_silent(&k->link, now_ms);
+		if (out->release == UNIFYING_RELEASE_NONE &&
+		    (found_after_move(s, k) || now_ms >= s->search_until_ms) &&
+		    unifying_link_silent(&k->link, now_ms)) {
+			out->release = UNIFYING_RELEASE_KEYS;
+		}
 	}
 	unifying_session_taken(s, place, frames_count, now_ms);
 	/* The ACK payloads of a pairing attempt share the radio's queue. */

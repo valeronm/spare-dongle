@@ -804,6 +804,7 @@ static const uint32_t no_frames[UNIFYING_PLACES];
 struct tick_result {
 	uint8_t went_silent;
 	uint8_t release;
+	uint8_t release_all;
 	uint32_t silent_ms[UNIFYING_PLACES];
 	size_t sends;
 	struct unifying_send send[UNIFYING_PLACES];
@@ -838,7 +839,8 @@ static void tick_all(struct unifying_session *s, uint64_t now, bool leds_changed
 
 		unifying_session_tick_place(s, place, now, frames[place], &p);
 		out->went_silent |= (uint8_t)(p.went_silent << place);
-		out->release |= (uint8_t)(p.release << place);
+		out->release |= (uint8_t)((p.release != UNIFYING_RELEASE_NONE) << place);
+		out->release_all |= (uint8_t)((p.release == UNIFYING_RELEASE_ALL) << place);
 		out->silent_ms[place] = p.silent_ms;
 		if (p.send.len != 0) {
 			out->send[out->sends++] = p.send;
@@ -4063,6 +4065,117 @@ static void test_moving_a_mouse_makes_it_used(void)
 	CHECK(s.places[1].pressed != 0);
 }
 
+static const uint8_t keep_alive_8[] = {0x00, 0x40, 0x00, 0x08, 0xb8};
+
+static void session_with_a_mouse_holding_left(struct unifying_session *s)
+{
+	struct unifying_frame_out out;
+
+	session_with_kinds(s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	send(s, 1, keep_alive_8, sizeof(keep_alive_8), 990, &out);
+	send(s, 1, left_press, sizeof(left_press), 1000, &out);
+}
+
+static void test_a_held_button_outlasts_twice_the_keep_alive(void)
+{
+	struct unifying_session s;
+	struct tick_result tick;
+
+	session_with_a_mouse_holding_left(&s);
+	CHECK_EQ(s.places[1].link.keepalive_ms, 8);
+	tick_unqueued(&s, 1000 + 2 * 8 + 1, &tick);
+	CHECK_EQ(tick.release, 0);
+	CHECK(s.places[1].link.buttons_down);
+}
+
+static void test_a_held_button_is_released_when_the_mouse_goes_silent(void)
+{
+	struct unifying_session s;
+	struct tick_result tick;
+	uint64_t silent = 1000 + 2 * UNIFYING_KEEPALIVE_DEFAULT_MS;
+
+	session_with_a_mouse_holding_left(&s);
+	tick_unqueued(&s, silent - 1, &tick);
+	CHECK_EQ(tick.release, 0);
+	tick_unqueued(&s, silent, &tick);
+	CHECK_EQ(tick.went_silent, 1u << 1);
+	CHECK_EQ(tick.release_all, 1u << 1);
+	CHECK(!s.places[1].link.buttons_down);
+	tick_unqueued(&s, silent + 1000, &tick);
+	CHECK_EQ(tick.release, 0);
+}
+
+static void test_a_key_release_leaves_the_same_places_button_down(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct tick_result tick;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	send(&s, 1, keep_alive_8, sizeof(keep_alive_8), 980, &out);
+	send_key(&s, 1, 100, release, 985, &out);
+	send_key(&s, 1, 101, press_a, 990, &out);
+	send(&s, 1, left_press, sizeof(left_press), 1000, &out);
+	tick_unqueued(&s, 1000 + 2 * 8 + 1, &tick);
+	CHECK_EQ(tick.release, 1u << 1);
+	CHECK_EQ(tick.release_all, 0);
+	CHECK(!s.places[1].link.keyboard_down);
+	CHECK(s.places[1].link.buttons_down);
+}
+
+static void test_a_silent_mouse_holding_a_key_and_a_button_is_released_whole(void)
+{
+	static const uint8_t keep_alive_2000[] = {0x00, 0x40, 0x07, 0xd0, 0xe9};
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct tick_result tick;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	send(&s, 1, keep_alive_2000, sizeof(keep_alive_2000), 980, &out);
+	send_key(&s, 1, 100, release, 985, &out);
+	send_key(&s, 1, 101, press_a, 990, &out);
+	send(&s, 1, left_press, sizeof(left_press), 1000, &out);
+	tick_unqueued(&s, 1000 + 2 * 2000 + 1, &tick);
+	CHECK_EQ(tick.went_silent, 1u << 1);
+	CHECK_EQ(tick.release_all, 1u << 1);
+	CHECK(!s.places[1].link.keyboard_down);
+	CHECK(!s.places[1].link.buttons_down);
+}
+
+static void test_a_connect_frame_releases_a_held_button(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_a_mouse_holding_left(&s);
+	connect_frame_from(&s, 1, 1010, &out);
+	CHECK(out.release);
+	CHECK(!s.places[1].link.buttons_down);
+}
+
+static void test_forgetting_a_mouse_releases_its_button(void)
+{
+	struct unifying_session s;
+	struct unifying_forget_out forget;
+
+	session_with_a_mouse_holding_left(&s);
+	unifying_session_forget(&s, 1, &forget);
+	CHECK(forget.release);
+}
+
+static void test_a_silent_mouse_holding_nothing_releases_nothing(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct tick_result tick;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	send(&s, 1, keep_alive_8, sizeof(keep_alive_8), 1000, &out);
+	tick_unqueued(&s, 1000 + 2 * UNIFYING_KEEPALIVE_DEFAULT_MS, &tick);
+	CHECK_EQ(tick.went_silent, 1u << 1);
+	CHECK_EQ(tick.release, 0);
+}
+
 static void test_forgetting_a_keyboard_releases_its_keys_and_keeps_the_other(void)
 {
 	struct unifying_session s;
@@ -4667,6 +4780,13 @@ int main(void)
 	RUN(test_a_mouse_place_refuses_a_pointer_frame_with_a_bad_checksum);
 	RUN(test_a_mouse_place_types_between_its_pointer_frames);
 	RUN(test_moving_a_mouse_makes_it_used);
+	RUN(test_a_held_button_outlasts_twice_the_keep_alive);
+	RUN(test_a_held_button_is_released_when_the_mouse_goes_silent);
+	RUN(test_a_key_release_leaves_the_same_places_button_down);
+	RUN(test_a_silent_mouse_holding_a_key_and_a_button_is_released_whole);
+	RUN(test_a_connect_frame_releases_a_held_button);
+	RUN(test_forgetting_a_mouse_releases_its_button);
+	RUN(test_a_silent_mouse_holding_nothing_releases_nothing);
 	RUN(test_forgetting_a_keyboard_releases_its_keys_and_keeps_the_other);
 	RUN(test_a_keyboard_heard_again_after_a_silence_is_sent_the_leds_again);
 	RUN(test_a_lock_change_queues_a_frame_for_each_heard_keyboard);
