@@ -41,6 +41,7 @@ struct unifying_link {
 	bool keyboard_down;
 	bool media_down;
 	bool divert_down;
+	bool buttons_down;
 	uint32_t refused;
 };
 
@@ -75,6 +76,10 @@ size_t unifying_keystroke(struct unifying_link *l, const uint8_t key[UNIFYING_KE
 /* The usage's high byte (frame byte 3) is unconfirmed: every key seen used a usage below 0x100. */
 bool unifying_media_report(struct unifying_link *l, const struct unifying_frame *f,
 			   struct report *out);
+
+/* The layout comes from a Logitech M720 capture, as Logitech does not document it, and wheel and
+ * pan stay in the mouse's own steps. */
+bool unifying_pointer_report(const struct unifying_frame *f, struct report *out);
 
 struct unifying_led {
 	uint8_t wanted;

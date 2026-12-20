@@ -946,6 +946,13 @@ static const uint8_t media_volume_down[] = {0x00, 0xc3, 0xea, 0x00, 0x00,
 static const uint8_t media_mute[] = {0x00, 0xc3, 0xcd, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70};
 static const uint8_t media_release[] = {0x00, 0xc3, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3d};
 static const uint8_t keep_alive_1100[] = {0x00, 0x40, 0x04, 0x4c, 0x70};
+static const uint8_t left_press[] = {0x00, 0xc2, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3d};
+static const uint8_t move_up_left[] = {0x00, 0xc2, 0x00, 0x00, 0xf7, 0x1f, 0xfe, 0x00, 0x00, 0x2a};
+static const uint8_t forward_moving[] = {0x00, 0xc2, 0x10, 0x00, 0x02,
+					 0xe0, 0xff, 0x00, 0x00, 0x4d};
+static const uint8_t wheel_up[] = {0x00, 0xc2, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x3d};
+static const uint8_t wheel_down[] = {0x00, 0xc2, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x3f};
+static const uint8_t tilt_left[] = {0x00, 0xc2, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x3f};
 static const uint8_t set_keep_alive_88[] = {0x00, 0x4f, 0x00, 0x00, 0x58,
 					    0x32, 0x14, 0x00, 0x00, 0x13};
 static const uint8_t pairing_complete[] = {0x00, 0x4f, 0x06, 0x01, 0x00,
@@ -1539,6 +1546,58 @@ static void test_media_frames_carry_the_usage_in_bytes_2_and_3(void)
 	CHECK_EQ(r.tag, REPORT_CONSUMER);
 	CHECK_EQ(r.consumer, 0);
 	CHECK(!l.media_down);
+}
+
+static void test_a_pointer_frame_carries_buttons_motion_wheel_and_pan(void)
+{
+	struct report r;
+
+	CHECK(unifying_pointer_report(checked(left_press, sizeof(left_press)), &r));
+	CHECK_EQ(r.tag, REPORT_MOUSE);
+	CHECK_EQ(r.mouse.buttons, 0x01);
+	CHECK_EQ(r.mouse.x, 0);
+	CHECK_EQ(r.mouse.y, 0);
+	CHECK_EQ(r.mouse.wheel, 0);
+	CHECK_EQ(r.mouse.pan, 0);
+	CHECK(unifying_pointer_report(checked(move_up_left, sizeof(move_up_left)), &r));
+	CHECK_EQ(r.mouse.buttons, 0);
+	CHECK_EQ(r.mouse.x, -9);
+	CHECK_EQ(r.mouse.y, -31);
+	CHECK(unifying_pointer_report(checked(forward_moving, sizeof(forward_moving)), &r));
+	CHECK_EQ(r.mouse.buttons, 0x10);
+	CHECK_EQ(r.mouse.x, 2);
+	CHECK_EQ(r.mouse.y, -2);
+	CHECK(unifying_pointer_report(checked(wheel_up, sizeof(wheel_up)), &r));
+	CHECK_EQ(r.mouse.wheel, 1);
+	CHECK(unifying_pointer_report(checked(wheel_down, sizeof(wheel_down)), &r));
+	CHECK_EQ(r.mouse.wheel, -1);
+	CHECK(unifying_pointer_report(checked(tilt_left, sizeof(tilt_left)), &r));
+	CHECK_EQ(r.mouse.pan, -1);
+}
+
+static void test_a_pointer_frame_carries_its_extremes(void)
+{
+	uint8_t f[] = {0x00, 0xc2, 0xff, 0x5a, 0x00, 0x08, 0x80, 0x80, 0x80, 0x00};
+	struct report r;
+
+	seal(f, sizeof(f));
+	CHECK(unifying_pointer_report(checked(f, sizeof(f)), &r));
+	CHECK_EQ(r.mouse.buttons, 0xff);
+	CHECK_EQ(r.mouse.x, -2048);
+	CHECK_EQ(r.mouse.y, -2048);
+	CHECK_EQ(r.mouse.wheel, -128);
+	CHECK_EQ(r.mouse.pan, -128);
+}
+
+static void test_a_frame_of_another_length_or_type_is_no_pointer_report(void)
+{
+	uint8_t f[UNIFYING_FRAME_MAX] = {0x00, 0xc2};
+	struct report r;
+
+	seal(f, sizeof(f));
+	CHECK(!unifying_pointer_report(checked(keep_alive_1100, sizeof(keep_alive_1100)), &r));
+	CHECK(!unifying_pointer_report(checked(media_mute, sizeof(media_mute)), &r));
+	CHECK(!unifying_pointer_report(checked(f, sizeof(f)), &r));
 }
 
 static void test_a_media_usage_outside_the_descriptor_is_not_held(void)
@@ -3403,7 +3462,8 @@ static void give_place_key(uint8_t record[UNIFYING_RECORD_LEN], uint8_t place)
 	record[sizeof(((struct unifying_device *)0)->wpid)] = 0x10 + place;
 }
 
-static void session_with_places(struct unifying_session *s, uint8_t n)
+/* types is NULL to keep the type the record was paired with. */
+static void session_with_kinds(struct unifying_session *s, const uint8_t *types, uint8_t n)
 {
 	struct unifying_pairing done = open_pairing();
 	uint8_t record[UNIFYING_RECORD_LEN];
@@ -3413,8 +3473,16 @@ static void session_with_places(struct unifying_session *s, uint8_t n)
 	unifying_session_init(s, &receiver);
 	for (uint8_t place = 0; place < n; place++) {
 		give_place_key(record, place);
+		if (types) {
+			record[offsetof(struct unifying_device, type)] = types[place];
+		}
 		unifying_session_restore(s, place, record);
 	}
+}
+
+static void session_with_places(struct unifying_session *s, uint8_t n)
+{
+	session_with_kinds(s, NULL, n);
 }
 
 static void send(struct unifying_session *s, uint8_t place, const uint8_t *f, size_t len,
@@ -3926,6 +3994,75 @@ static void test_the_keyboard_pressed_last_is_used_last(void)
 	CHECK(!unifying_session_used_last(&s, 0, silent));
 }
 
+static const uint8_t keyboard_and_mouse[] = {0x01, 0x02};
+
+static void test_a_mouse_place_reports_its_pointer_frames(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	send(&s, 1, left_press, sizeof(left_press), 1000, &out);
+	CHECK_EQ(out.place, 1);
+	CHECK(!out.invalid);
+	CHECK_EQ(out.reports, 1);
+	CHECK_EQ(out.report[0].tag, REPORT_MOUSE);
+	CHECK_EQ(out.report[0].mouse.buttons, 0x01);
+	CHECK(s.places[1].link.buttons_down);
+}
+
+static void test_a_keyboard_place_ignores_a_pointer_frame(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	send(&s, 0, left_press, sizeof(left_press), 1000, &out);
+	CHECK_EQ(out.place, 0);
+	CHECK(!out.invalid);
+	CHECK_EQ(out.reports, 0);
+	CHECK(!s.places[0].link.buttons_down);
+}
+
+static void test_a_mouse_place_refuses_a_pointer_frame_with_a_bad_checksum(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	uint8_t bad[sizeof(left_press)];
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	memcpy(bad, left_press, sizeof(bad));
+	bad[sizeof(bad) - 1] ^= 0x10;
+	send(&s, 1, bad, sizeof(bad), 1000, &out);
+	CHECK(out.invalid);
+	CHECK_EQ(out.reports, 0);
+	CHECK(!s.places[1].link.buttons_down);
+}
+
+static void test_a_mouse_place_types_between_its_pointer_frames(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	send_key(&s, 1, 100, release, 1000, &out);
+	send(&s, 1, move_up_left, sizeof(move_up_left), 1010, &out);
+	CHECK_EQ(out.reports, 1);
+	send_key(&s, 1, 101, press_a, 1020, &out);
+	CHECK_EQ(out.reports, 1);
+	CHECK(reports_key_held(&out.report[0], 0x04));
+}
+
+static void test_moving_a_mouse_makes_it_used(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	send(&s, 1, move_up_left, sizeof(move_up_left), 1000, &out);
+	CHECK(s.places[1].pressed != 0);
+}
+
 static void test_forgetting_a_keyboard_releases_its_keys_and_keeps_the_other(void)
 {
 	struct unifying_session s;
@@ -4393,6 +4530,9 @@ int main(void)
 	RUN(test_media_frames_carry_the_usage_in_bytes_2_and_3);
 	RUN(test_a_media_usage_outside_the_descriptor_is_not_held);
 	RUN(test_a_media_frame_of_another_type_or_length_is_refused);
+	RUN(test_a_pointer_frame_carries_buttons_motion_wheel_and_pan);
+	RUN(test_a_pointer_frame_carries_its_extremes);
+	RUN(test_a_frame_of_another_length_or_type_is_no_pointer_report);
 	RUN(test_the_led_frame_carries_the_led_bits);
 	RUN(test_keep_alive_frames_set_the_timeout);
 	RUN(test_other_frames_leave_the_timeout_but_count_as_heard);
@@ -4522,6 +4662,11 @@ int main(void)
 	RUN(test_a_silent_keyboard_releases_only_its_own_keys);
 	RUN(test_a_connect_frame_releases_only_its_keyboard);
 	RUN(test_the_keyboard_pressed_last_is_used_last);
+	RUN(test_a_mouse_place_reports_its_pointer_frames);
+	RUN(test_a_keyboard_place_ignores_a_pointer_frame);
+	RUN(test_a_mouse_place_refuses_a_pointer_frame_with_a_bad_checksum);
+	RUN(test_a_mouse_place_types_between_its_pointer_frames);
+	RUN(test_moving_a_mouse_makes_it_used);
 	RUN(test_forgetting_a_keyboard_releases_its_keys_and_keeps_the_other);
 	RUN(test_a_keyboard_heard_again_after_a_silence_is_sent_the_leds_again);
 	RUN(test_a_lock_change_queues_a_frame_for_each_heard_keyboard);

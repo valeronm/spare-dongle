@@ -3,6 +3,8 @@
 
 #define REPORT_MEDIA 0x03
 #define MEDIA_FRAME_LEN 10
+#define REPORT_POINTER 0x02
+#define POINTER_FRAME_LEN 10
 #define PLAINTEXT_MARKER 0xc9
 #define REPORT_KEEPALIVE 0x40
 #define REPORT_SET_KEEPALIVE 0x0f
@@ -176,6 +178,28 @@ bool unifying_media_report(struct unifying_link *l, const struct unifying_frame 
 	*out = (struct report){.tag = REPORT_CONSUMER, .consumer = usage};
 	out->consumer = report_usage_declared(out) ? usage : 0;
 	l->media_down = out->consumer != 0;
+	return true;
+}
+
+static int16_t signed_12_bit(unsigned value)
+{
+	return (int16_t)((int)(value ^ 0x800) - 0x800);
+}
+
+bool unifying_pointer_report(const struct unifying_frame *f, struct report *out)
+{
+	const uint8_t *b = f->bytes;
+
+	if (!unifying_frame_shaped(f, POINTER_FRAME_LEN, REPORT_POINTER)) {
+		return false;
+	}
+	*out = (struct report){
+		.tag = REPORT_MOUSE,
+		.mouse = {.buttons = b[2],
+			  .x = signed_12_bit(b[4] | (b[5] & 0x0fu) << 8),
+			  .y = signed_12_bit(b[5] >> 4 | (unsigned)b[6] << 4),
+			  .wheel = (int8_t)b[7],
+			  .pan = (int8_t)b[8]}};
 	return true;
 }
 
@@ -451,6 +475,11 @@ static bool place_frame(struct unifying_session *s, uint8_t place, const struct 
 	unifying_link_keepalive(l, f);
 	n = unifying_keystroke(l, s->pairing.devices[place].key, f, now_ms, aes, typed);
 	if (n == 0 && unifying_media_report(l, f, &typed[0])) {
+		n = 1;
+	}
+	if (n == 0 && unifying_device_points(&s->pairing.devices[place]) &&
+	    unifying_pointer_report(f, &typed[0])) {
+		l->buttons_down = typed[0].mouse.buttons != 0;
 		n = 1;
 	}
 	out->invalid = l->refused != refused;
