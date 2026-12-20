@@ -1534,8 +1534,8 @@ fn the_pair_key_opens_pairing_without_asking() {
         boxed(&mut app),
         [
             "Pairing open",
-            "Switch the keyboard off and on, after holding an Easy-Switch",
-            "key until it blinks fast if it has them",
+            "Switch the device off and on, after holding its Easy-Switch",
+            "key until it blinks fast if it has one",
             "",
             "Closes in 42 s",
             "",
