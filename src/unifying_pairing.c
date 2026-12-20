@@ -79,6 +79,11 @@ static bool type_points(uint8_t type)
 	return type == TYPE_MOUSE || type == TYPE_TRACKBALL || type == TYPE_TOUCHPAD;
 }
 
+static bool type_pairs(uint8_t type)
+{
+	return type == TYPE_KEYBOARD || type_points(type);
+}
+
 enum device_kind unifying_device_kind(const struct unifying_device *d)
 {
 	return type_points(d->type) ? DEVICE_KIND_MOUSE : DEVICE_KIND_KEYBOARD;
@@ -207,7 +212,7 @@ void unifying_pairing_status(const struct unifying_pairing *p, uint64_t now_ms,
 uint8_t unifying_sweep_channel(struct unifying_sweep *s, const struct unifying_pairing *p,
 			       uint8_t current, uint64_t now_ms)
 {
-	/* A stored keyboard types on current, and a pairing keyboard hops until it finds it. */
+	/* A stored device sends on current, and a pairing device hops until it finds it. */
 	if (!unifying_pairing_window_open(p, now_ms) || unifying_pairing_attempting(p) ||
 	    unifying_has_device(p) || now_ms - s->last_ms < UNIFYING_SWEEP_DWELL_MS) {
 		return current;
@@ -324,7 +329,7 @@ static size_t start(struct unifying_attempt *a, const struct unifying_receiver *
 		    const uint8_t nonce[UNIFYING_NONCE_LEN], const uint8_t *frame, uint64_t now_ms,
 		    uint8_t *reply, enum unifying_rx_event *event)
 {
-	if (!(frame[14] & CAP_UNIFYING) || frame[13] != TYPE_KEYBOARD) {
+	if (!(frame[14] & CAP_UNIFYING) || !type_pairs(frame[13])) {
 		*a = (struct unifying_attempt){0};
 		*event = UNIFYING_RX_REFUSED;
 		return 0;

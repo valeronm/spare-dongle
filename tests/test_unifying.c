@@ -206,14 +206,57 @@ static void test_request_1_without_the_unifying_bit_is_refused(void)
 	CHECK_EQ(p.attempt.state, UNIFYING_IDLE);
 }
 
-static void test_request_1_from_a_mouse_is_refused(void)
+static void test_request_1_from_a_pointing_device_is_answered(void)
+{
+	static const uint8_t pointing[] = {0x02, 0x08, 0x09};
+
+	for (size_t i = 0; i < sizeof(pointing); i++) {
+		struct unifying_pairing p = open_pairing();
+		uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
+		enum unifying_rx_event ev;
+
+		request_1(f, 0xe1, 0x05);
+		f[13] = pointing[i];
+		seal(f, UNIFYING_FRAME_MAX);
+		CHECK_EQ(feed_ev(&p, f, sizeof(f), 0, reply, &ev), UNIFYING_FRAME_MAX);
+		CHECK_EQ(ev, UNIFYING_RX_ANSWERED_1);
+		CHECK_EQ(reply[13], pointing[i]);
+	}
+}
+
+static void test_the_m720s_captured_requests_pair_it_as_a_mouse(void)
+{
+	static const uint8_t requests[][UNIFYING_FRAME_MAX] = {
+		{0x93, 0x5f, 0x01, 0x52, 0x77, 0x97, 0x58, 0x96, 0x08, 0x40, 0x5e,
+		 0x04, 0x03, 0x02, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09},
+		{0x93, 0x5f, 0x02, 0xea, 0x5b, 0x69, 0x23, 0x3b, 0x34, 0xee, 0x10,
+		 0x1e, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xaf},
+		{0x00, 0x5f, 0x03, 0x01, 0x0e, 0x4d, 0x37, 0x32, 0x30, 0x20, 0x54,
+		 0x72, 0x69, 0x61, 0x74, 0x68, 0x6c, 0x6f, 0x6e, 0x00, 0x00, 0xd4}};
+	static const uint8_t serial[UNIFYING_SERIAL_LEN] = {0x3b, 0x34, 0xee, 0x10};
+	struct unifying_pairing p = open_pairing();
+	uint8_t reply[UNIFYING_FRAME_MAX];
+
+	for (size_t i = 0; i < sizeof(requests) / sizeof(requests[0]); i++) {
+		feed(&p, requests[i], sizeof(requests[i]), 10 * i, reply);
+	}
+	CHECK(p.stored[0]);
+	CHECK_EQ(p.devices[0].type, 0x02);
+	CHECK_EQ(p.devices[0].wpid[0], 0x40);
+	CHECK_EQ(p.devices[0].wpid[1], 0x5e);
+	CHECK_MEM(p.devices[0].serial, serial, sizeof(serial));
+	CHECK_MEM(p.devices[0].name, "M720 Triathlon\0", UNIFYING_NAME_MAX);
+	CHECK(unifying_device_points(&p.devices[0]));
+}
+
+static void test_request_1_from_a_numpad_is_refused(void)
 {
 	struct unifying_pairing p = open_pairing();
 	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
 	enum unifying_rx_event ev;
 
 	request_1(f, 0xe1, 0x05);
-	f[13] = 0x02;
+	f[13] = 0x03;
 	seal(f, UNIFYING_FRAME_MAX);
 	CHECK_EQ(feed_ev(&p, f, sizeof(f), 0, reply, &ev), 0);
 	CHECK_EQ(ev, UNIFYING_RX_REFUSED);
@@ -3031,13 +3074,15 @@ static void test_a_keyboard_paired_into_a_place_gets_its_own_battery_run_and_led
 	check_hidpp_to(&tick, 1, request, sizeof(request));
 }
 
-static void pair_into_place_0(struct unifying_session *s)
+static void pair_into_place_0(struct unifying_session *s, uint8_t type)
 {
 	struct unifying_frame_out out;
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	unifying_session_open_pairing(s, 200);
 	request_1(f, 0xe1, 0x05);
+	f[13] = type;
+	seal(f, UNIFYING_FRAME_MAX);
 	unifying_session_frame(s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 210, nonce, fake_aes,
 			       &out);
 	request_2(f, 0xe1);
@@ -3062,7 +3107,7 @@ static void test_a_keyboard_paired_after_the_last_is_forgotten_gets_the_pcs_lock
 	tick_queue(&s, 101, frames, &tick);
 	unifying_session_forget(&s, 0, &forgot);
 	CHECK(!unifying_has_device(&s.pairing));
-	pair_into_place_0(&s);
+	pair_into_place_0(&s, 0x01);
 	tick_queue(&s, 240, frames, &tick);
 	CHECK_EQ(leds_of(&tick), 0x02);
 }
@@ -3074,7 +3119,7 @@ static void test_a_keyboard_paired_after_boot_is_sent_every_lock_off(void)
 	uint32_t frames[UNIFYING_PLACES] = {0};
 
 	unifying_session_init(&s, &receiver);
-	pair_into_place_0(&s);
+	pair_into_place_0(&s, 0x01);
 	tick_queue(&s, 240, frames, &tick);
 	CHECK_EQ(leds_of(&tick), 0x00);
 }
@@ -4260,6 +4305,20 @@ static void test_the_receiver_view_gives_each_place_its_kind(void)
 	CHECK_EQ(v.devices[1].kind, DEVICE_KIND_MOUSE);
 }
 
+static void test_a_mouse_that_pairs_gets_the_mouse_run_and_no_leds(void)
+{
+	struct unifying_session s;
+	struct tick_result tick;
+	uint32_t frames[UNIFYING_PLACES] = {0};
+
+	unifying_session_init(&s, &receiver);
+	pair_into_place_0(&s, 0x02);
+	CHECK_EQ(unifying_session_kind(&s, 0), DEVICE_KIND_MOUSE);
+	tick_queue_leds(&s, 240, true, 0x02, frames, &tick);
+	CHECK(sent_to(&tick, 0, UNIFYING_QUEUED_LED) == NULL);
+	check_hidpp(&tick, find_battery_request, sizeof(find_battery_request));
+}
+
 static void test_a_keyboard_paired_into_a_forgotten_mouses_place_is_a_keyboard(void)
 {
 	static const uint8_t mouse[] = {0x02};
@@ -4272,7 +4331,7 @@ static void test_a_keyboard_paired_into_a_forgotten_mouses_place_is_a_keyboard(v
 	session_with_kinds(&s, mouse, sizeof(mouse));
 	hear_place(&s, 0, 10, &out);
 	unifying_session_forget(&s, 0, &forgot);
-	pair_into_place_0(&s);
+	pair_into_place_0(&s, 0x01);
 	CHECK_EQ(unifying_session_kind(&s, 0), DEVICE_KIND_KEYBOARD);
 	tick_queue(&s, 240, frames, &tick);
 	CHECK(sent_to(&tick, 0, UNIFYING_QUEUED_LED) != NULL);
@@ -4672,7 +4731,9 @@ int main(void)
 	RUN(test_key_permutes_and_masks_the_key_data);
 	RUN(test_request_1_is_answered_with_the_assigned_address);
 	RUN(test_request_1_without_the_unifying_bit_is_refused);
-	RUN(test_request_1_from_a_mouse_is_refused);
+	RUN(test_request_1_from_a_pointing_device_is_answered);
+	RUN(test_the_m720s_captured_requests_pair_it_as_a_mouse);
+	RUN(test_request_1_from_a_numpad_is_refused);
 	RUN(test_request_2_is_answered_with_the_nonce_and_derives_the_key);
 	RUN(test_request_3_gets_the_final_response_and_completes);
 	RUN(test_a_paired_device_holds_what_the_keyboard_reported_about_itself);
@@ -4900,6 +4961,7 @@ int main(void)
 	RUN(test_a_keyboard_and_a_mouse_are_each_used_last);
 	RUN(test_of_two_mice_the_one_moved_last_is_used_last);
 	RUN(test_the_receiver_view_gives_each_place_its_kind);
+	RUN(test_a_mouse_that_pairs_gets_the_mouse_run_and_no_leds);
 	RUN(test_a_keyboard_paired_into_a_forgotten_mouses_place_is_a_keyboard);
 	RUN(test_forgetting_a_keyboard_releases_its_keys_and_keeps_the_other);
 	RUN(test_a_keyboard_heard_again_after_a_silence_is_sent_the_leds_again);

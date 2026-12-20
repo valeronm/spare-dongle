@@ -110,11 +110,11 @@ uint8_t unifying_octet_place(uint8_t octet);
  * payload, written to reply (UNIFYING_FRAME_MAX bytes), or 0 when there is none, and sets *event to
  * what the frame did.
  * nonce is copied in when Request 1 starts an attempt, so it must be one no earlier attempt used.
- * A repeat of an answered request gets 0, since ESB keeps its reply queued until the keyboard moves
- * on. A Request 1 from anything but a Unifying-compatible keyboard discards any attempt in
- * progress. Request 1 starts an attempt on the lowest empty place and is ignored when none is
- * empty; Request 3 stores the device there. A Request 1 is ignored while the window is
- * closed; Requests 2 and 3 are not.
+ * A repeat of an answered request gets 0, since ESB keeps its reply queued until the device moves
+ * on. A Request 1 from anything but a Unifying-compatible keyboard, mouse, trackball or touchpad
+ * discards any attempt in progress. Request 1 starts an attempt on the lowest empty place and is
+ * ignored when none is empty; Request 3 stores the device there. A Request 1 is ignored while the
+ * window is closed; Requests 2 and 3 are not.
  */
 size_t unifying_pairing_rx(struct unifying_pairing *p, const struct unifying_receiver *r,
 			   const uint8_t nonce[UNIFYING_NONCE_LEN], const struct unifying_frame *f,
@@ -127,9 +127,9 @@ size_t unifying_pairing_rx(struct unifying_pairing *p, const struct unifying_rec
 bool unifying_pairing_expired(struct unifying_pairing *p, uint64_t now_ms);
 
 /*
- * Returns the channel to listen on: while pairing is open with no keyboard stored and no attempt
- * running it steps through the pairing channels every UNIFYING_SWEEP_DWELL_MS, since the keyboard
- * hops them too; otherwise it is current.
+ * Returns the channel to listen on: while pairing is open with no device stored and no attempt
+ * running it steps through the pairing channels every UNIFYING_SWEEP_DWELL_MS, since the pairing
+ * device hops them too; otherwise it is current.
  */
 uint8_t unifying_sweep_channel(struct unifying_sweep *s, const struct unifying_pairing *p,
 			       uint8_t current, uint64_t now_ms);
@@ -145,7 +145,7 @@ bool unifying_pairing_end_attempt(struct unifying_pairing *p);
 bool unifying_pairing_ran_out(struct unifying_pairing *p, uint64_t now_ms);
 /* The window is open, or an attempt holds it past its time. */
 bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms);
-/* The window is DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
+/* The window is DIAG_WINDOW_PAIRING while a device pairs, even past the window's time. */
 void unifying_pairing_status(const struct unifying_pairing *p, uint64_t now_ms,
 			     struct diag_status *st);
 
@@ -169,7 +169,7 @@ uint8_t unifying_listen_pipes(const struct unifying_pairing *p);
 /* The address a device list shows for the place: product ID, serial, then the place's octet. */
 void unifying_list_address(const struct unifying_pairing *p, uint8_t place,
 			   uint8_t out[DIAG_ADDR_LEN]);
-/* One entry per stored place, in place order; a place is its keyboard's slot, heard or not.
+/* One entry per stored place, in place order; a place is its device's slot, heard or not.
  * Returns the number written. */
 size_t unifying_list(const struct unifying_pairing *p, struct diag_device out[UNIFYING_PLACES]);
 /* The stored place whose list address is addr, else UNIFYING_NO_PLACE. */
