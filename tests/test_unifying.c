@@ -4245,6 +4245,44 @@ static void test_the_list_gives_each_stored_keyboard_its_place_as_its_slot_unhea
 	CHECK_MEM(list[1].name, s.pairing.devices[2].name, sizeof(s.pairing.devices[2].name));
 }
 
+static void test_a_pointing_type_is_a_mouse_that_may_point(void)
+{
+	static const uint8_t pointing[] = {0x02, 0x08, 0x09};
+
+	for (size_t i = 0; i < sizeof(pointing); i++) {
+		struct unifying_device d = {.type = pointing[i]};
+
+		CHECK_EQ(unifying_device_kind(&d), DEVICE_KIND_MOUSE);
+		CHECK(unifying_device_points(&d));
+	}
+}
+
+static void test_any_other_type_is_a_keyboard_that_may_not_point(void)
+{
+	static const uint8_t others[] = {0x00, 0x01, 0x03, 0x0b, 0xff};
+
+	for (size_t i = 0; i < sizeof(others); i++) {
+		struct unifying_device d = {.type = others[i]};
+
+		CHECK_EQ(unifying_device_kind(&d), DEVICE_KIND_KEYBOARD);
+		CHECK(!unifying_device_points(&d));
+	}
+}
+
+static void test_the_device_list_gives_each_place_its_kind(void)
+{
+	struct unifying_pairing p = {0};
+	struct unifying_device keyboard = {.type = 0x01};
+	struct unifying_device mouse = {.type = 0x02};
+	struct diag_device list[UNIFYING_PLACES];
+
+	unifying_pairing_restore(&p, 0, &keyboard);
+	unifying_pairing_restore(&p, 1, &mouse);
+	CHECK_EQ(unifying_list(&p, list), 2);
+	CHECK_EQ(list[0].kind, DEVICE_KIND_KEYBOARD);
+	CHECK_EQ(list[1].kind, DEVICE_KIND_MOUSE);
+}
+
 static void test_a_list_address_of_an_unstored_place_finds_no_place(void)
 {
 	struct unifying_session s;
@@ -4476,6 +4514,9 @@ int main(void)
 	RUN(test_stored_places_with_one_id_and_serial_have_their_own_list_addresses);
 	RUN(test_a_list_address_of_an_unstored_place_finds_no_place);
 	RUN(test_the_list_gives_each_stored_keyboard_its_place_as_its_slot_unheard);
+	RUN(test_a_pointing_type_is_a_mouse_that_may_point);
+	RUN(test_any_other_type_is_a_keyboard_that_may_not_point);
+	RUN(test_the_device_list_gives_each_place_its_kind);
 	RUN(test_the_prefix_table_has_the_pairing_receiver_and_place_octets);
 	RUN(test_two_keyboards_type_under_their_own_places);
 	RUN(test_a_silent_keyboard_releases_only_its_own_keys);

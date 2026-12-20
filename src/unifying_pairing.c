@@ -7,6 +7,9 @@
 #define STEP_FINAL 0x06
 #define CAP_UNIFYING 0x04
 #define TYPE_KEYBOARD 0x01
+#define TYPE_MOUSE 0x02
+#define TYPE_TRACKBALL 0x08
+#define TYPE_TOUCHPAD 0x09
 #define REPORT_TYPE_MASK 0x1f
 #define REPORT_ENCRYPTED_KEYBOARD 0x13
 #define REPORT_LEDS 0x0e
@@ -71,6 +74,21 @@ bool unifying_has_device(const struct unifying_pairing *p)
 	return unifying_first_stored(p) != UNIFYING_NO_PLACE;
 }
 
+static bool type_points(uint8_t type)
+{
+	return type == TYPE_MOUSE || type == TYPE_TRACKBALL || type == TYPE_TOUCHPAD;
+}
+
+enum device_kind unifying_device_kind(const struct unifying_device *d)
+{
+	return type_points(d->type) ? DEVICE_KIND_MOUSE : DEVICE_KIND_KEYBOARD;
+}
+
+bool unifying_device_points(const struct unifying_device *d)
+{
+	return type_points(d->type);
+}
+
 _Static_assert(DIAG_ADDR_LEN >= 2 + UNIFYING_SERIAL_LEN + 1, "device list address");
 
 void unifying_list_address(const struct unifying_pairing *p, uint8_t place,
@@ -94,7 +112,8 @@ size_t unifying_list(const struct unifying_pairing *p, struct diag_device out[UN
 
 	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
 		if (p->stored[place]) {
-			out[n] = (struct diag_device){.kind = DEVICE_KIND_KEYBOARD, .slot = place};
+			out[n] = (struct diag_device){
+				.kind = unifying_device_kind(&p->devices[place]), .slot = place};
 			unifying_list_address(p, place, out[n].addr);
 			memcpy(out[n].name, p->devices[place].name, sizeof(p->devices[place].name));
 			n++;

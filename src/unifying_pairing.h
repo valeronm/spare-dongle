@@ -155,6 +155,10 @@ bool unifying_has_device(const struct unifying_pairing *p);
 /* The lowest stored place, else UNIFYING_NO_PLACE. */
 uint8_t unifying_first_stored(const struct unifying_pairing *p);
 
+/* DEVICE_KIND_MOUSE for a mouse, a trackball or a touchpad; every other type is a keyboard. */
+enum device_kind unifying_device_kind(const struct unifying_device *d);
+bool unifying_device_points(const struct unifying_device *d);
+
 void unifying_pairing_restore(struct unifying_pairing *p, uint8_t place,
 			      const struct unifying_device *d);
 void unifying_pairing_forget(struct unifying_pairing *p, uint8_t place);
