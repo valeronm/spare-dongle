@@ -3,8 +3,8 @@
 An open USB receiver for wireless keyboards and mice, for when the original receiver is lost or not
 good enough, running on a
 [Pro Micro nRF52840, a SuperMini nRF52840 or a HOLYIOT nRF52840 USB dongle](#hardware). It
-supports NuPhy 2.4G on NuPhy's QMK keyboards, Logitech Unifying keyboards and Bluetooth LE keyboards
-and mice, one at a time; [Protocols](#protocols) lists what each supports and how it compares.
+supports NuPhy 2.4G on NuPhy's QMK keyboards and Logitech Unifying and Bluetooth LE keyboards and
+mice, one at a time; [Protocols](#protocols) lists what each supports and how it compares.
 The keyboard keeps its own firmware.
 
 Compared with NuPhy's own dongle it drops no valid keyboard report, and in NuPhy and Unifying
@@ -29,7 +29,7 @@ through the dongle, and the dongle's events.
 | NuPhy 2.4G, QMK keyboards | [🟢 full](docs/nuphy.md) | [❌ no protection](docs/nuphy.md#security) | [under 1 ms](docs/nuphy.md#on-air) (1 Mbps ESB, on demand) |
 | Logi Bolt | [🟡 partial](docs/bolt.md): Bolt mice, in Bluetooth mode | [🟢 safe even during pairing](docs/bolt.md#security) | [up to 7.5 ms](docs/bolt.md#reliability) (7.5 ms BLE interval) |
 | Bluetooth LE | [🟡 partial](docs/bluetooth.md): up to four devices at once | [🔴 to 🟢, by how the device paired](docs/bluetooth.md#security) | [up to 7.5–20 ms](docs/bluetooth.md#on-air), by device interval |
-| Logitech Unifying | [🟡 partial](docs/unifying.md): up to six keyboards at once | [🔴 weak at any time](docs/unifying.md#security) | [under 1 ms](docs/unifying.md#on-air) (2 Mbps ESB, on demand) |
+| Logitech Unifying | [🟡 partial](docs/unifying.md): up to six keyboards and mice at once | [🔴 weak at any time](docs/unifying.md#security) | [under 1 ms](docs/unifying.md#on-air) (2 Mbps ESB, on demand) |
 | NuPhy 2.4G, NuPhyIO keyboards | 🔴 none yet | ❌ no protection | — |
 | Bluetooth Classic | ❌ not supported: the nRF52840 has no Classic radio | 🔴 to 🟢, by how the device paired | — |
 
@@ -147,8 +147,8 @@ In NuPhy mode a new keyboard replaces the one paired before; in Unifying mode it
 **NuPhy:** in 2.4G mode, hold Fn+4 for 3 seconds. Keep the keyboard close, since it transmits at
 low power while pairing. If the link gets worse after the Wi-Fi around you changes, pair again.
 
-**Unifying:** switch the keyboard off and on. On a keyboard with Easy-Switch keys, such as the MX
-Keys, first hold an Easy-Switch key until it blinks fast.
+**Unifying:** switch the keyboard or mouse off and on. On a device with Easy-Switch keys, such as
+the MX Keys, first hold an Easy-Switch key until it blinks fast.
 
 **Bluetooth:** the dongle keeps up to four keyboards and mice connected at once and passes on the
 input of each. Run `spare-dongle pair` and put the keyboard or mouse in Bluetooth pairing mode. The

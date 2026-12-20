@@ -32,7 +32,7 @@ waited for by its serial until `tab` moves on.
   counter totals, and each device's signal, battery and counters, and under Bluetooth its link
   parameters and what it asked for.
 - `history`: the per-minute counters and noise the devices share, oldest first, and under NuPhy
-  and Unifying the packets, signal and longest latency of the first keyboard in `devices` beside
+  and Unifying the packets, signal and longest latency of the first device in `devices` beside
   them.
 - `history <n>`: the per-minute packets, signal and longest latency of the device at that place in
   `devices`.
@@ -47,14 +47,14 @@ pairing, whose readings fit between the keyboard's packets, so typing goes on me
 minute of history also records the noise on the home channel, the one the dongle listens on, and
 each gap or loss event records the noise on the link's channel. Both are read between keyboard
 packets. A NuPhy keyboard's home channel is the first of its three. In Unifying mode the minute's
-noise is recorded only while a keyboard is stored, because a dongle with none has no home channel. A
-Unifying keyboard's silence is logged but not counted as a link loss, because an idle MX Keys sleeps
+noise is recorded only while a device is stored, because a dongle with none has no home channel. A
+Unifying device's silence is logged but not counted as a link loss, because an idle MX Keys sleeps
 after a few minutes. Each time a Unifying keyboard connects or wakes, an event
 records how many keys the dongle diverted over HID++, or what stopped it.
 
 ## Pairing and channels
 
-- `pair` opens pairing for 30 seconds. A Unifying dongle that stores six keyboards refuses it until
+- `pair` opens pairing for 30 seconds. A Unifying dongle that stores six devices refuses it until
   one is forgotten.
 - `move <channel>` moves the link to one of the keyboard's channels, until the dongle moves it again
   or restarts.
@@ -70,7 +70,7 @@ Unifying keyboard's channels are fixed by its firmware, so the command exists on
 ## Devices
 
 The dongle holds one device under NuPhy, the keyboard, up to six under Unifying, each a stored
-keyboard, and up to four under Bluetooth, each a keyboard or a mouse. `status` and the live
+keyboard or mouse, and up to four under Bluetooth, each a keyboard or a mouse. `status` and the live
 view show each device paired or connected, each with its own name, signal and counters, and
 `status` also its last packet; the channel, noise, USB and the other link-wide counters are shared.
 The live view shows the shared state in one dongle box, and below it a keyboard's box and chart
@@ -101,7 +101,7 @@ live view shows the interval and PHY on each device's `link` row.
 The dongle keeps a Bluetooth device's history with its connection, so `history <n>` reads it
 only while the device is connected. A device connects back into the place it last held, and one
 that takes over another's place shows that device's earlier minutes as its own. A Unifying
-keyboard keeps its place, so `history <n>` reads its history while it sleeps too.
+device keeps its place, so `history <n>` reads its history while it sleeps too.
 
 `devices` lists the paired devices with their kind, marking the keyboard and mouse used last as
 `used last` and the other connected ones as `connected`, and `forget <n>` removes the one at that

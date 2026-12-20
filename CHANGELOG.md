@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Unifying mode pairs mice, trackballs and touchpads beside keyboards, up to six devices in all;
+  only the M720 Triathlon was tested.
+
 ### Changed
 
 - The live view opens a dongle whose firmware is too old or too new for the tool as a box over the

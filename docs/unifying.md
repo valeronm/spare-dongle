@@ -2,8 +2,8 @@
 
 This page compares SpareDongle with a Logitech Unifying receiver, from Logitech's public
 specifications, its receiver release notes and the Unifying security research, then describes the
-link on air. Only the original MX Keys was tested. HID++ is Logitech's protocol for configuring
-the receiver and its devices.
+link on air. Only the original MX Keys and an M720 Triathlon mouse were tested. HID++ is Logitech's
+protocol for configuring the receiver and its devices.
 
 - [Features](#features)
 - [Reliability](#reliability)
@@ -20,10 +20,10 @@ side was not checked.
 |---|---|---|---|
 | **Devices** | | | |
 | Keyboards | yes | yes | ⚪ |
-| Mice | yes | no | 🔴 |
+| Mice | yes | yes, with trackballs and touchpads | ⚪ |
 | Devices paired | up to six | up to six | ⚪ |
-| Devices connected at once | up to six[^unifying] | up to six keyboards | ⚪ |
-| Mouse wheel | with a paired mouse | no mice | 🔴 |
+| Devices connected at once | up to six[^unifying] | up to six | ⚪ |
+| Mouse wheel | in notches until Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] turns on high resolution | in notches | 🔴 |
 | **Keys** | | | |
 | Keyboard keys (6KRO) | yes | yes | ⚪ |
 | More than six held keys | no: the keyboard sends six | the same | ⚪ |
@@ -32,7 +32,7 @@ side was not checked.
 | Vendor-specific keys | with Logitech Options or Solaar | no, besides the brightness keys it diverts | 🔴 |
 | **Back to the keyboard** | | | |
 | Lock LEDs | yes[^dj] | yes ([After pairing](#after-pairing)) | ⚪ |
-| Wakes a suspended PC | on any key | the same | ⚪ |
+| Wakes a suspended PC | on any key or mouse movement | the same | ⚪ |
 | Tells the keyboard the PC suspended | no: the link carries no such message | the same | ⚪ |
 | **Pairing** | | | |
 | Pairing opens | on request from Logitech Options or Solaar | on request from the tool or a patched Solaar | ⚪ |
@@ -45,7 +45,7 @@ side was not checked.
 | Battery | with Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] | yes, with charging ([HID++](#hid)) | ⚪ |
 | Signal | no | yes | 🟢 |
 | Signal history | no | per minute | 🟢 |
-| Noise history | no | per minute, on the channel it listens on, while a keyboard is stored | 🟢 |
+| Noise history | no | per minute, on the channel it listens on, while a device is stored | 🟢 |
 | Noise on the keyboard's channels | no | yes | 🟢 |
 | Noise map | no | yes | 🟢 |
 | Latency | no | per minute | 🟢 |
@@ -55,11 +55,17 @@ side was not checked.
 | HID++ passed to Logitech Options and Solaar | yes[^solaar] | to Solaar patched to know the dongle; Logitech Options not tried | 🔴 |
 
 On the PC, Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] speaks HID++. SpareDongle
-stores up to six keyboards, and every one it hears types at once, the keys held on each merged with
-the others' as on a USB hub, so Shift held on one keyboard applies to the keys typed on another.
-Each pairing takes a free place, so pairing the same Easy-Switch key again leaves its earlier
-pairing stored until it is forgotten. SpareDongle and the Unifying receiver both pair a keyboard
-that is switched off and on while pairing is open[^solaar-pair] ([Pairing](#pairing)).
+stores up to six devices, and every one it hears works at once, the keys held on each keyboard
+merged with the others' as on a USB hub, so Shift held on one keyboard applies to the keys typed on
+another. Each pairing takes a free place, so pairing the same Easy-Switch key again leaves its
+earlier pairing stored until it is forgotten. SpareDongle and the Unifying receiver both pair a
+device that is switched off and on while pairing is open[^solaar-pair] ([Pairing](#pairing)).
+
+A mouse, a trackball or a touchpad pairs as a keyboard does, and it points, clicks, scrolls and
+tilts its wheel. A button that sends keys, as the M720's gesture button does, types them. Only the
+M720 was tested: a trackball and a touchpad pair on the assumption that they report as it does. A
+keyboard with a built-in touchpad that pairs as a keyboard types, but its touchpad does not move
+the pointer ([Security](#security)); none was tested.
 
 In Unifying mode the dongle passes HID++ between the PC and each keyboard it hears, as in Bluetooth
 mode, and what can be configured is up to the program on the PC. Solaar, once patched to know the
@@ -68,7 +74,7 @@ while the dongle hears it, and reads and changes its settings; the Fn swap was c
 first read of the MX Keys takes about 5 s. It also unpairs a keyboard, which the dongle forgets as
 `spare-dongle forget` does, and pairs one from its pairing window with no passkey. The dongle
 stores the keyboard as soon as it pairs, before Solaar asks for it, so a keyboard that pairs as
-Solaar's window is closed stays stored.
+Solaar's window is closed stays stored. Solaar was not tried with a mouse in Unifying mode.
 
 ## Reliability
 
@@ -77,11 +83,13 @@ Solaar's window is closed stays stored.
 | Channel after pairing | moves after a missed keep-alive[^newlin] | moves only to a quieter channel | 🟢 |
 
 SpareDongle keeps measuring the noise on the keyboard's channels between packets and moves to a
-clearly quieter one. Only noise strong enough to matter at the signal of the weakest keyboard
-heard counts, so keyboards close to the dongle rarely cause a move.
+clearly quieter one. Only noise strong enough to matter at the signal of the weakest device
+heard counts, so devices close to the dongle rarely cause a move.
 
-A keyboard that goes silent or reconnects releases only the keys held on it, and the keys held on
-the other keyboards stay held.
+A device that goes silent or reconnects releases only what is held on it, and what the other
+devices hold stays held. A held mouse button outlasts a short dropout, so a lost frame does not end
+a drag, and is released once the mouse has been silent for a little over 2 s. A held key is
+released sooner, because the PC repeats a key for as long as it stays held.
 
 No public source reports how often a Unifying receiver drops reports. SpareDongle lost none of
 49,832 packets from an MX Keys at close range.
@@ -102,14 +110,21 @@ frame can fake. Before the keyboard's counter is known, and for 5 s after a fail
 types a key press only once the next frame confirms it. A forged media key or connect frame sent to
 a stored keyboard's address releases no keys held on the other keyboards.
 
+A mouse does not encrypt its pointer reports[^mousejack-mice], so anyone in radio range who knows
+a paired mouse's address can move the pointer and click. SpareDongle accepts a pointer report only
+on the address of a device that paired as a mouse, a trackball or a touchpad, so a dongle with only
+keyboards paired accepts none. It types every encrypted keystroke a paired mouse sends, where the
+Unifying receiver refuses some[^rqr-10].
+
 | | Unifying receiver | SpareDongle |  |
 |---|---|---|---|
 | Unencrypted keystrokes (MouseJack) | refused[^mousejack-fix] | refused | ⚪ |
 | Unencrypted media keys | accepted[^newlin] | accepted, any usage ([After pairing](#after-pairing)) | ⚪ |
+| Unencrypted pointer reports | accepted[^mousejack-mice] | accepted on the address of a paired mouse, trackball or touchpad | ⚪ |
 | Replayed keystrokes (KeyJack, CVE-2019-13053) | refused until 23 replays flush its cache[^keyjack-fix][^mengs-2] | refused until a forged connect frame | ⚪ |
 | Key derived from a recorded pairing (CVE-2019-13052) | not fixed[^mengs-1][^logi-advisory] | not fixed | ⚪ |
 | Pairing while pairing is closed (forced pairing) | refused on RQR12[^forced] | refused | ⚪ |
-| Keyboard keys sent by a paired mouse | some refused[^rqr-10] | no mice pair | ⚪ |
+| Keyboard keys sent by a paired mouse | some refused[^rqr-10] | typed when encrypted | 🔴 |
 | Link key read over USB (CVE-2019-13055) | refused on RQR24[^rqr-10][^logi-advisory] | no command returns it | ⚪ |
 | Firmware | Logitech-signed only[^mengs-2] | any image, see [Firmware updates](../README.md#firmware-updates) | 🔴 |
 
@@ -118,11 +133,12 @@ can change the screen brightness, as with the media keys.
 
 ## On air
 
-The keyboard and the receiver talk over Nordic Enhanced ShockBurst (ESB) at 2 Mbps, as on the
+A device and the receiver talk over Nordic Enhanced ShockBurst (ESB) at 2 Mbps, as on the
 [NuPhy link](nuphy.md#on-air), sending on demand with no polling interval (under 1 ms on air for a
-clean frame). The original MX Keys has wireless product ID (WPID) `408A`.
+clean frame). The original MX Keys has wireless product ID (WPID) `408A` and the M720 Triathlon
+`405E`.
 
-Each stored place is a keyboard of its own, and the dongle keeps its link, silence, LEDs, HID++
+Each stored place is a device of its own, and the dongle keeps its link, silence, LEDs, HID++
 channel and battery apart from the other places', in `src/unifying.c`. The dongle's own frames, LED
 and HID++, ride on the ACK payloads of each keyboard's pipe, at most one waiting per pipe. ESB hands
 a queued payload to the next frame on that pipe and drops it at the one after, so the dongle counts
@@ -185,6 +201,26 @@ What the code does not show:
 - In Windows mode, F1 and F2 (screen brightness without Fn) send no frame of any type until the
   receiver diverts them over HID++, as Solaar does on a genuine receiver[^solaar-1374].
 
+### Pointing devices
+
+The pointer report's layout is in `unifying_pointer_report()` in `src/unifying.c`, and the device
+types that pair and point are in `src/unifying_pairing.c`. What the code does not show:
+
+- The M720 pairs through the same requests as the MX Keys, with device type `0x02` in Request 1.
+- A pointer report is not encrypted. The M720 sends its back button as bit `0x08` and its forward
+  button as `0x10`, one wheel step per notch with the wheel in ratchet mode, and a wheel tilt as a
+  horizontal step.
+- The M720's gesture button sends no pointer report: it types Ctrl+Alt+Tab as encrypted keystrokes
+  with the same key and counter as a keyboard's.
+- The M720 shortens its keep-alive to 8 ms while it moves, then lengthens it to 88 ms and to 1.1 s
+  as it rests. The dongle releases a held key after twice the keep-alive, which is too short for a
+  held button, so a button is held until the place counts as silent.
+- The set-keep-alive frames of a moving M720 repeat bytes 5 and 6 of its last pointer report in
+  their own bytes 5 and 6; the dongle does not read them.
+- The dongle ignores the pointer reports of a device that paired as a keyboard, a keyboard with a
+  built-in touchpad included: the type a device paired with is all it has to tell such a keyboard
+  from one without a touchpad.
+
 ### HID++
 
 The requests and the control IDs the receiver diverts are in `src/unifying.c`. What the code does
@@ -230,9 +266,15 @@ checked against the MX Keys on air:
 - Which response filler bytes a keyboard checks.
 - What the connect frames' fields mean beyond their observed bytes.
 - How two keyboards sending at the same moment share the channel, since only one was on air.
+- Whether a trackball and a touchpad send the pointer report the M720 sends.
+- Whether a Unifying receiver accepts a pointer report on a keyboard's address.
 
 [^unifying]: Logitech, [What is Unifying](https://www.logitech.com/en-hk/resource-center/what-is-unifying.html):
     "Connect up to six Logitech Unifying wireless mice or keyboards".
+[^mousejack-mice]: Bastille, [MouseJack technical details](https://www.bastille.net/research/vulnerabilities/mousejack/technical-details):
+    "none of the mice that were tested encrypt their wireless communications", so an attacker can
+    "transmit their own movement/click packets to a dongle"; the Unifying dongle is listed as
+    affected.
 [^newlin]: Marc Newlin, [MouseJack white paper](https://github.com/BastilleResearch/mousejack/blob/master/doc/pdf/DEFCON-24-Marc-Newlin-MouseJack-Injecting-Keystrokes-Into-Wireless-Mice.whitepaper.pdf):
     Unifying keyboards encrypt keyboard packets with 128-bit AES but not multimedia key packets, and
     a dongle and its device stay on a channel until a keepalive is missed (section 5.2.2).
