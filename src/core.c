@@ -219,6 +219,15 @@ void core_release_device(uint8_t slot)
 	unlock_reports(changed);
 }
 
+void core_release_device_keys(uint8_t slot)
+{
+	unsigned changed;
+
+	lock_reports();
+	changed = reports_release_device_keys(&reports, slot);
+	unlock_reports(changed);
+}
+
 static struct history_totals totals(void)
 {
 	struct history_totals t = {

@@ -424,6 +424,27 @@ static void test_releasing_a_keyboard_keeps_a_mouse_button_held(void)
 	CHECK(reports_any_held(&r));
 }
 
+static void test_releasing_a_slots_keys_keeps_its_button_held(void)
+{
+	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
+	struct report_entry out;
+
+	before();
+	send_key(0x09);
+	reports_update(&r, 0, &consumer, REPORT_UNSTAMPED);
+	mouse_from(0, 1, 0);
+	drain();
+	CHECK_EQ(reports_release_device_keys(&r, 0),
+		 1u << REPORT_IFACE_KEYBOARD | 1u << REPORT_IFACE_EXTRA);
+	CHECK(reports_peek(&r, REPORT_IFACE_KEYBOARD, &out));
+	CHECK_EQ(out.report.boot[2], 0x00);
+	CHECK(reports_peek(&r, REPORT_IFACE_EXTRA, &out));
+	CHECK_EQ(out.report.usage, 0);
+	CHECK(!reports_peek(&r, REPORT_IFACE_MOUSE, &out));
+	drain();
+	CHECK_EQ(reports_release_device(&r, 0), 1u << REPORT_IFACE_MOUSE);
+}
+
 static void test_releasing_a_mouse_keeps_a_key_held(void)
 {
 	struct report consumer = {.tag = REPORT_CONSUMER, .consumer = 0x00e9};
@@ -1098,6 +1119,7 @@ int main(void)
 	RUN(test_release_all_lets_go_of_a_held_mouse_button);
 	RUN(test_releasing_a_keyboard_keeps_a_mouse_button_held);
 	RUN(test_releasing_a_mouse_keeps_a_key_held);
+	RUN(test_releasing_a_slots_keys_keeps_its_button_held);
 	RUN(test_releasing_a_mouse_lets_go_of_the_consumer_usage_it_holds);
 	RUN(test_a_mouse_report_encodes_in_report_protocol);
 	RUN(test_a_mouse_report_encodes_in_boot_protocol);

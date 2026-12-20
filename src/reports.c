@@ -396,6 +396,12 @@ unsigned reports_release_device(struct reports *r, uint8_t slot)
 	return send_all_held(r);
 }
 
+unsigned reports_release_device_keys(struct reports *r, uint8_t slot)
+{
+	r->held[slot] = (struct report_held){.buttons = r->held[slot].buttons};
+	return send_all_held(r);
+}
+
 void reports_release_all(struct reports *r)
 {
 	memset(r->held, 0, sizeof(r->held));

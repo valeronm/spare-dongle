@@ -134,6 +134,9 @@ unsigned reports_update_diverted(struct reports *r, uint8_t slot, uint16_t usage
 				 struct report_stamp stamp);
 /* Releases what the slot holds, and returns the interfaces whose report changed. */
 unsigned reports_release_device(struct reports *r, uint8_t slot);
+/* Releases what the slot holds except its mouse buttons, and returns the interfaces whose report
+ * changed. */
+unsigned reports_release_device_keys(struct reports *r, uint8_t slot);
 void reports_release_all(struct reports *r);
 /* Returns true while the host sees any key, modifier or media usage down. */
 bool reports_any_held(const struct reports *r);

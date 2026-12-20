@@ -95,6 +95,9 @@ bool core_submit_diverted(uint8_t slot, uint16_t usage, const uint32_t *received
 void core_release_keys(void);
 /* Releases what the slot's device holds without waking the host or counting as input. */
 void core_release_device(uint8_t slot);
+/* Releases what the slot's device holds except its mouse buttons, without waking the host or
+ * counting as input. */
+void core_release_device_keys(uint8_t slot);
 /* Returns true once after each host LED change; *leds always receives the current LEDs. */
 bool core_take_leds(uint8_t *leds);
 void core_watchdog_feed(void);
