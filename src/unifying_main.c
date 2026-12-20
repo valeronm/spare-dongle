@@ -19,6 +19,12 @@ _Static_assert(sizeof(((struct diag_status *)0)->keyboard_serial) == UNIFYING_SE
 
 static struct unifying_session session;
 static uint8_t next_nonce[UNIFYING_NONCE_LEN];
+static int wheel_carry[UNIFYING_PLACES];
+
+static enum device_kind kind_of(uint8_t place)
+{
+	return unifying_session_kind(&session, place);
+}
 
 static void print_hex(const char *label, const uint8_t *buf, size_t len)
 {
@@ -59,20 +65,20 @@ static void on_paired(uint8_t place)
 	err = store_save_unifying(place, record, sizeof(record));
 	printk("pairing saved in place %u: %d\n", place, err);
 	core_slot_paired(place);
-	core_log(place, DEVICE_KIND_KEYBOARD,
+	wheel_carry[place] = 0;
+	core_log(place, kind_of(place),
 		 (struct diag_detail){.tag = DIAG_DETAIL_UNIFYING_PAIRED,
 				      .UNIFYING_PAIRED = {.wpid = {d->wpid[0], d->wpid[1]},
 							  .kind = d->type,
 							  .store_err = err}});
 }
 
-/* The keyboard is stored before the host is told of it: it expects each step of its pairing
+/* A device is stored before the host is told of it: it expects each step of its pairing
  * answered within milliseconds, faster than the host asks to pair it. */
 static void report_found(uint8_t place)
 {
 	const struct unifying_device *d = &session.pairing.devices[place];
-	struct receiver_found f = {.kind = DEVICE_KIND_KEYBOARD,
-				   .number = receiver_number_of(place)};
+	struct receiver_found f = {.kind = kind_of(place), .number = receiver_number_of(place)};
 	uint8_t addr[DIAG_ADDR_LEN];
 
 	unifying_list_address(&session.pairing, place, addr);
@@ -147,8 +153,23 @@ static uint8_t link_up_kind(enum unifying_heard h)
 static void log_hidpp_event(uint8_t place, const struct hidpp_event *e)
 {
 	if (e->pending) {
-		core_log(place, DEVICE_KIND_KEYBOARD, e->detail);
+		core_log(place, kind_of(place), e->detail);
 	}
+}
+
+/* A mouse report's wheel arrives in the mouse's steps and leaves in the PC's. */
+static void submit(uint8_t place, const struct report *report, const uint32_t *received_us)
+{
+	struct report r = *report;
+
+	if (r.tag == REPORT_MOUSE) {
+		int wheel = reports_scale_wheel(&wheel_carry[place], r.mouse.wheel,
+						hidpp_wheel_steps(&session.places[place].chan.run),
+						usb_mouse_wheel_steps());
+
+		r.mouse.wheel = (int8_t)reports_clamp(wheel, -INT8_MAX, INT8_MAX);
+	}
+	core_submit(place, &r, received_us);
 }
 
 static void apply_frame(const struct unifying_frame_out *out, const struct rx_item *item)
@@ -164,7 +185,7 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 		listen(out->pipes);
 	}
 	if (out->heard != UNIFYING_HEARD_NONE) {
-		core_log(out->place, DEVICE_KIND_KEYBOARD,
+		core_log(out->place, kind_of(out->place),
 			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_UP,
 					      .LINK_UP = {.channel = session.channel,
 							  .rssi = item->rssi,
@@ -172,12 +193,12 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 							  .down_ms = out->down_ms}});
 	}
 	if (out->reconnected) {
-		core_log(out->place, DEVICE_KIND_KEYBOARD,
+		core_log(out->place, kind_of(out->place),
 			 (struct diag_detail){.tag = DIAG_DETAIL_RECONNECT,
 					      .RECONNECT = {.release_all = out->release}});
 	}
 	if (out->attack_started) {
-		core_log(out->place, DEVICE_KIND_KEYBOARD,
+		core_log(out->place, kind_of(out->place),
 			 (struct diag_detail){.tag = DIAG_DETAIL_ATTACK});
 	}
 	if (out->event == UNIFYING_RX_ANSWERED_1) {
@@ -202,7 +223,7 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 		core_release_device(out->place);
 	}
 	for (size_t i = 0; i < out->reports; i++) {
-		core_submit(out->place, &out->report[i], &item->received_us);
+		submit(out->place, &out->report[i], &item->received_us);
 	}
 	if (out->diverted) {
 		core_submit_diverted(out->place, out->diverted_usage, &item->received_us);
@@ -244,14 +265,16 @@ static void apply_tick(const struct unifying_tick_out *out)
 
 static void apply_place(uint8_t place, const struct unifying_place_out *out)
 {
-	if (out->release) {
+	if (out->release == UNIFYING_RELEASE_KEYS) {
+		core_release_device_keys(place);
+	} else if (out->release == UNIFYING_RELEASE_ALL) {
 		core_release_device(place);
 	}
 	if (out->send.len != 0) {
 		queue_send(&out->send);
 	}
 	if (out->went_silent) {
-		core_log(place, DEVICE_KIND_KEYBOARD,
+		core_log(place, kind_of(place),
 			 (struct diag_detail){.tag = DIAG_DETAIL_LINK_LOST,
 					      .LINK_LOST = {.rssi = session.places[place].rssi,
 							    .since_input_s = core_since_input_s(place),
@@ -339,7 +362,7 @@ static void slots(struct diag_slot *out, uint64_t now_ms)
 {
 	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
 		out[place] = (struct diag_slot){
-			.kind = DEVICE_KIND_KEYBOARD,
+			.kind = kind_of(place),
 			.stored = session.pairing.stored[place],
 			.ready = unifying_session_place_connected(&session, place, now_ms),
 			.used_last = unifying_session_used_last(&session, place, now_ms),
@@ -375,11 +398,12 @@ static void send_devices(const struct diag_request *req)
 	core_reply_devices(req, devices, unifying_list(&session.pairing, devices));
 }
 
-/* A store failure keeps the keyboard; a radio failure comes after it is forgotten. *unanswered is
+/* A store failure keeps the device; a radio failure comes after it is forgotten. *unanswered is
  * reported after the caller's own answer. */
 static enum diag_error forget_place(uint8_t place, struct unifying_host_msg *unanswered)
 {
 	struct unifying_forget_out out;
+	enum device_kind kind = kind_of(place);
 	uint8_t addr[DIAG_ADDR_LEN];
 	int radio_err = 0;
 	int listen_err;
@@ -397,8 +421,9 @@ static enum diag_error forget_place(uint8_t place, struct unifying_host_msg *una
 	if (out.release) {
 		core_release_device(place);
 	}
+	wheel_carry[place] = 0;
 	*unanswered = out.unanswered;
-	core_log_keyboard_forgotten(addr);
+	core_log_keyboard_forgotten(kind, addr);
 	if (out.window_closed) {
 		core_log_pairing_closed();
 	}
@@ -484,7 +509,7 @@ static void receiver_forget(uint8_t number)
 	send_unanswered(&unanswered);
 }
 
-/* A found keyboard is already paired, so the host never asks to pair one. */
+/* A found device is already paired, so the host never asks to pair one. */
 static bool receiver_act(enum receiver_action action, uint64_t now_ms)
 {
 	switch (action) {
@@ -538,7 +563,8 @@ FUNC_NORETURN void unifying_run(int store_err)
 	for (uint8_t place = 0; store_err == 0 && place < UNIFYING_PLACES; place++) {
 		if (store_load_unifying(place, record, sizeof(record))) {
 			unifying_session_restore(&session, place, record);
-			printk("restored the keyboard in place %u\n", place);
+			printk("restored the %s in place %u\n", device_kind_name(kind_of(place)),
+			       place);
 		}
 	}
 	sys_rand_get(next_nonce, sizeof(next_nonce));
