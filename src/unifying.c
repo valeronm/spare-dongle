@@ -372,11 +372,13 @@ static void drop_host(struct unifying_place *k, uint8_t place, struct unifying_h
 	}
 }
 
-static void place_reset(struct unifying_place *k)
+static void place_reset(struct unifying_session *s, uint8_t place)
 {
+	struct unifying_place *k = &s->places[place];
+
 	*k = (struct unifying_place){0};
 	unifying_link_reset(&k->link);
-	hidchan_init(&k->chan, DEVICE_KIND_KEYBOARD, link_retry_ms(&k->link));
+	hidchan_init(&k->chan, unifying_session_kind(s, place), link_retry_ms(&k->link));
 	k->battery = DEVICE_BATTERY_UNKNOWN;
 }
 
@@ -385,7 +387,7 @@ void unifying_session_init(struct unifying_session *s, const struct unifying_rec
 	memset(s, 0, sizeof(*s));
 	s->receiver = *r;
 	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
-		place_reset(&s->places[place]);
+		place_reset(s, place);
 	}
 	s->channel = diag_unifying_channels[s->sweep.index];
 }
@@ -397,6 +399,7 @@ void unifying_session_restore(struct unifying_session *s, uint8_t place,
 		return;
 	}
 	unifying_record_restore(&s->pairing, place, record);
+	place_reset(s, place);
 }
 
 void unifying_session_forget(struct unifying_session *s, uint8_t place,
@@ -412,7 +415,7 @@ void unifying_session_forget(struct unifying_session *s, uint8_t place,
 	out->release = any_held(&s->places[place].link);
 	unifying_pairing_forget(&s->pairing, place);
 	drop_host(&s->places[place], place, &out->unanswered);
-	place_reset(&s->places[place]);
+	place_reset(s, place);
 	if (!unifying_has_device(&s->pairing)) {
 		struct unifying_receiver r = s->receiver;
 		struct pairwin window = s->pairing.window;
@@ -553,7 +556,7 @@ bool unifying_session_frame(struct unifying_session *s, uint8_t pipe, const uint
 
 		out->paired_place = s->pairing.attempt.place;
 		out->place = out->paired_place;
-		place_reset(k);
+		place_reset(s, out->paired_place);
 		unifying_link_heard(&k->link, now_ms);
 		unifying_link_keepalive(&k->link, f);
 		unifying_led_want(&k->led, s->leds);
@@ -571,8 +574,8 @@ bool unifying_session_frame(struct unifying_session *s, uint8_t pipe, const uint
 	return handled;
 }
 
-/* Gives the place's next frame, an LED change before a HID++ request, while none waits on its
- * pipe. */
+/* Gives the place's next frame, for a keyboard an LED change before a HID++ request, while none
+ * waits on its pipe. */
 static void queue_next(struct unifying_session *s, uint8_t place, uint64_t now_ms,
 		       struct unifying_send *send)
 {
@@ -583,7 +586,8 @@ static void queue_next(struct unifying_session *s, uint8_t place, uint64_t now_m
 		return;
 	}
 	*send = (struct unifying_send){.place = place};
-	if (unifying_led_due(&k->led, &leds)) {
+	if (unifying_session_kind(s, place) == DEVICE_KIND_KEYBOARD &&
+	    unifying_led_due(&k->led, &leds)) {
 		send->frame = UNIFYING_QUEUED_LED;
 		send->leds = leds;
 		send->len = unifying_led_frame(leds, send->bytes);
@@ -747,7 +751,7 @@ void unifying_session_view(const struct unifying_session *s, uint64_t now_ms,
 		}
 		out->listed = true;
 		out->online = unifying_session_place_connected(s, place, now_ms);
-		out->kind = DEVICE_KIND_KEYBOARD;
+		out->kind = unifying_device_kind(d);
 		out->wpid = (uint16_t)(d->wpid[0] << 8 | d->wpid[1]);
 		memcpy(out->unit_id, d->serial, sizeof(out->unit_id));
 		receiver_copy_name(out->name, (const char *)d->name, sizeof(d->name));
@@ -767,6 +771,13 @@ enum hidchan_host_result unifying_session_from_host(struct unifying_session *s, 
 	return hidchan_from_host(&s->places[place].chan, request, now_ms, reply);
 }
 
+enum device_kind unifying_session_kind(const struct unifying_session *s, uint8_t place)
+{
+	return place < UNIFYING_PLACES && s->pairing.stored[place]
+		       ? unifying_device_kind(&s->pairing.devices[place])
+		       : DEVICE_KIND_KEYBOARD;
+}
+
 bool unifying_session_place_connected(const struct unifying_session *s, uint8_t place,
 				      uint64_t now_ms)
 {
@@ -781,12 +792,14 @@ static bool used_after(const struct unifying_place *a, const struct unifying_pla
 }
 
 /* The lowest place breaks a tie. */
-static uint8_t used_last_place(const struct unifying_session *s, uint64_t now_ms)
+static uint8_t used_last_place(const struct unifying_session *s, enum device_kind kind,
+			       uint64_t now_ms)
 {
 	uint8_t last = UNIFYING_NO_PLACE;
 
 	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
 		if (unifying_session_place_connected(s, place, now_ms) &&
+		    unifying_session_kind(s, place) == kind &&
 		    (last == UNIFYING_NO_PLACE ||
 		     used_after(&s->places[place], &s->places[last]))) {
 			last = place;
@@ -797,7 +810,8 @@ static uint8_t used_last_place(const struct unifying_session *s, uint64_t now_ms
 
 bool unifying_session_used_last(const struct unifying_session *s, uint8_t place, uint64_t now_ms)
 {
-	return place < UNIFYING_PLACES && used_last_place(s, now_ms) == place;
+	return place < UNIFYING_PLACES &&
+	       used_last_place(s, unifying_session_kind(s, place), now_ms) == place;
 }
 
 int unifying_session_home(const struct unifying_session *s)

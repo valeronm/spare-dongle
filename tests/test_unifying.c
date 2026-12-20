@@ -4176,6 +4176,113 @@ static void test_a_silent_mouse_holding_nothing_releases_nothing(void)
 	CHECK_EQ(tick.release, 0);
 }
 
+static void test_a_place_has_its_devices_kind(void)
+{
+	struct unifying_session s;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	CHECK_EQ(unifying_session_kind(&s, 0), DEVICE_KIND_KEYBOARD);
+	CHECK_EQ(unifying_session_kind(&s, 1), DEVICE_KIND_MOUSE);
+	CHECK_EQ(unifying_session_kind(&s, 2), DEVICE_KIND_KEYBOARD);
+	CHECK_EQ(unifying_session_kind(&s, UNIFYING_PLACES), DEVICE_KIND_KEYBOARD);
+}
+
+static void test_a_mouse_place_is_sent_no_leds(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct tick_result tick;
+	uint32_t frames[UNIFYING_PLACES] = {0};
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	hear_place(&s, 0, 10, &out);
+	hear_place(&s, 1, 10, &out);
+	tick_queue_leds(&s, 20, true, 0x02, frames, &tick);
+	CHECK(sent_to(&tick, 0, UNIFYING_QUEUED_LED) != NULL);
+	CHECK(sent_to(&tick, 1, UNIFYING_QUEUED_LED) == NULL);
+	two_packets(frames, 0);
+	two_packets(frames, 1);
+	connect_frame_from(&s, 1, 30, &out);
+	tick_queue(&s, 40, frames, &tick);
+	CHECK(sent_to(&tick, 1, UNIFYING_QUEUED_LED) == NULL);
+}
+
+static void test_a_mouse_place_gets_the_mouse_run(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct tick_result tick;
+	uint8_t request[sizeof(find_battery_request)];
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	hear_place(&s, 1, 10, &out);
+	tick_unqueued(&s, 20, &tick);
+	memcpy(request, find_battery_request, sizeof(request));
+	request[2] = unifying_place_octet(1);
+	seal(request, sizeof(request));
+	check_hidpp_to(&tick, 1, request, sizeof(request));
+}
+
+static void test_a_keyboard_and_a_mouse_are_each_used_last(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	send_key(&s, 0, 100, release, 1000, &out);
+	send_key(&s, 0, 101, press_a, 1010, &out);
+	send(&s, 1, move_up_left, sizeof(move_up_left), 1020, &out);
+	CHECK(unifying_session_used_last(&s, 0, 1020));
+	CHECK(unifying_session_used_last(&s, 1, 1020));
+}
+
+static void test_of_two_mice_the_one_moved_last_is_used_last(void)
+{
+	static const uint8_t mice[] = {0x02, 0x02};
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_kinds(&s, mice, sizeof(mice));
+	send(&s, 0, move_up_left, sizeof(move_up_left), 1000, &out);
+	send(&s, 1, move_up_left, sizeof(move_up_left), 1010, &out);
+	CHECK(unifying_session_used_last(&s, 1, 1010));
+	CHECK(!unifying_session_used_last(&s, 0, 1010));
+}
+
+static void test_the_receiver_view_gives_each_place_its_kind(void)
+{
+	struct unifying_session s;
+	struct receiver_view v;
+
+	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	unifying_session_view(&s, 0, &v);
+	CHECK_EQ(v.devices[0].kind, DEVICE_KIND_KEYBOARD);
+	CHECK_EQ(v.devices[1].kind, DEVICE_KIND_MOUSE);
+}
+
+static void test_a_keyboard_paired_into_a_forgotten_mouses_place_is_a_keyboard(void)
+{
+	static const uint8_t mouse[] = {0x02};
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct unifying_forget_out forgot;
+	struct tick_result tick;
+	uint32_t frames[UNIFYING_PLACES] = {0};
+
+	session_with_kinds(&s, mouse, sizeof(mouse));
+	hear_place(&s, 0, 10, &out);
+	unifying_session_forget(&s, 0, &forgot);
+	pair_into_place_0(&s);
+	CHECK_EQ(unifying_session_kind(&s, 0), DEVICE_KIND_KEYBOARD);
+	tick_queue(&s, 240, frames, &tick);
+	CHECK(sent_to(&tick, 0, UNIFYING_QUEUED_LED) != NULL);
+	two_packets(frames, 0);
+	tick_queue(&s, 250, frames, &tick);
+	check_hidpp(&tick, find_request, sizeof(find_request));
+	send(&s, 0, left_press, sizeof(left_press), 260, &out);
+	CHECK_EQ(out.reports, 0);
+}
+
 static void test_forgetting_a_keyboard_releases_its_keys_and_keeps_the_other(void)
 {
 	struct unifying_session s;
@@ -4787,6 +4894,13 @@ int main(void)
 	RUN(test_a_connect_frame_releases_a_held_button);
 	RUN(test_forgetting_a_mouse_releases_its_button);
 	RUN(test_a_silent_mouse_holding_nothing_releases_nothing);
+	RUN(test_a_place_has_its_devices_kind);
+	RUN(test_a_mouse_place_is_sent_no_leds);
+	RUN(test_a_mouse_place_gets_the_mouse_run);
+	RUN(test_a_keyboard_and_a_mouse_are_each_used_last);
+	RUN(test_of_two_mice_the_one_moved_last_is_used_last);
+	RUN(test_the_receiver_view_gives_each_place_its_kind);
+	RUN(test_a_keyboard_paired_into_a_forgotten_mouses_place_is_a_keyboard);
 	RUN(test_forgetting_a_keyboard_releases_its_keys_and_keeps_the_other);
 	RUN(test_a_keyboard_heard_again_after_a_silence_is_sent_the_leds_again);
 	RUN(test_a_lock_change_queues_a_frame_for_each_heard_keyboard);

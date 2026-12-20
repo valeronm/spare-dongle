@@ -300,16 +300,18 @@ void unifying_session_replies_dropped(struct unifying_session *s,
 /* False when every place is stored. */
 bool unifying_session_open_pairing(struct unifying_session *s, uint64_t now_ms);
 
+/* The kind of the place's stored device; DEVICE_KIND_KEYBOARD for an empty place. */
+enum device_kind unifying_session_kind(const struct unifying_session *s, uint8_t place);
 bool unifying_session_place_connected(const struct unifying_session *s, uint8_t place,
 				      uint64_t now_ms);
-/* The connected keyboard pressed last, or else the one heard last. */
+/* The connected device of the place's kind pressed or moved last, or else the one heard last. */
 bool unifying_session_used_last(const struct unifying_session *s, uint8_t place, uint64_t now_ms);
 
 /* Call before each frame from place, with radio_frames_received on its pipe: the frame that
  * proves a HID++ request was taken may carry its reply. */
 void unifying_session_taken(struct unifying_session *s, uint8_t place, uint32_t frames_count,
 			    uint64_t now_ms);
-/* Fills the stored keyboards, numbered by place plus one. */
+/* Fills the stored devices, numbered by place plus one. */
 void unifying_session_view(const struct unifying_session *s, uint64_t now_ms,
 			   struct receiver_view *v);
 enum hidchan_host_result unifying_session_from_host(struct unifying_session *s, uint8_t number,
