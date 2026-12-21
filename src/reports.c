@@ -501,19 +501,23 @@ uint32_t reports_latency_average_us(const struct report_latency *l)
 
 static size_t encode_mouse(const struct report_mouse *m, bool boot, uint8_t out[REPORT_MOUSE_LEN])
 {
+	int max = boot ? INT8_MAX : INT16_MAX;
+	int x = clamp(m->x, -max, max);
+	int y = clamp(m->y, -max, max);
+
 	out[0] = (uint8_t)m->buttons;
 	if (boot) {
-		out[1] = (uint8_t)clamp(m->x, -127, 127);
-		out[2] = (uint8_t)clamp(m->y, -127, 127);
+		out[1] = (uint8_t)x;
+		out[2] = (uint8_t)y;
 		return REPORT_MOUSE_BOOT_LEN;
 	}
 	out[1] = (uint8_t)(m->buttons >> 8);
-	out[2] = (uint8_t)m->x;
-	out[3] = (uint8_t)((uint16_t)m->x >> 8);
-	out[4] = (uint8_t)m->y;
-	out[5] = (uint8_t)((uint16_t)m->y >> 8);
-	out[6] = (uint8_t)m->wheel;
-	out[7] = (uint8_t)m->pan;
+	out[2] = (uint8_t)x;
+	out[3] = (uint8_t)((uint16_t)x >> 8);
+	out[4] = (uint8_t)y;
+	out[5] = (uint8_t)((uint16_t)y >> 8);
+	out[6] = (uint8_t)clamp(m->wheel, -INT8_MAX, INT8_MAX);
+	out[7] = (uint8_t)clamp(m->pan, -INT8_MAX, INT8_MAX);
 	return REPORT_MOUSE_LEN;
 }
 

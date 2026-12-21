@@ -493,6 +493,19 @@ static void test_a_mouse_report_encodes_in_report_protocol(void)
 	CHECK_MEM(out, want, REPORT_MOUSE_LEN);
 }
 
+static void test_a_mouse_report_stays_within_the_range_the_pc_is_told(void)
+{
+	const struct report_usb r = {
+		.kind = REPORT_USB_MOUSE,
+		.mouse = {.x = INT16_MIN, .y = INT16_MIN, .wheel = INT8_MIN, .pan = INT8_MIN},
+	};
+	uint8_t out[REPORT_USB_MAX_LEN];
+	const uint8_t want[REPORT_MOUSE_LEN] = {0, 0, 0x01, 0x80, 0x01, 0x80, 0x81, 0x81};
+
+	CHECK_EQ(reports_encode(&r, false, out), REPORT_MOUSE_LEN);
+	CHECK_MEM(out, want, REPORT_MOUSE_LEN);
+}
+
 static void test_a_mouse_report_encodes_in_boot_protocol(void)
 {
 	const struct report_usb r = {
@@ -1132,6 +1145,7 @@ int main(void)
 	RUN(test_releasing_a_slots_keys_keeps_its_button_held);
 	RUN(test_releasing_a_mouse_lets_go_of_the_consumer_usage_it_holds);
 	RUN(test_a_mouse_report_encodes_in_report_protocol);
+	RUN(test_a_mouse_report_stays_within_the_range_the_pc_is_told);
 	RUN(test_a_mouse_report_encodes_in_boot_protocol);
 	RUN(test_a_boot_keyboard_report_encodes_as_its_eight_bytes);
 	RUN(test_an_nkro_report_encodes_behind_its_report_id);
