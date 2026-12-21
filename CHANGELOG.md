@@ -27,6 +27,8 @@
 - The tool's messages and help about a channel move, a running pairing, a reboot and a Unifying
   dongle with nothing paired speak of a device instead of a keyboard, and of a key or button instead
   of a key.
+- The events show how a mouse's wheel was set only when it changed, where they repeated it at every
+  connect.
 - The live view's board screens highlight Enter as a key where they say what it does.
 
 ### Fixed

@@ -89,6 +89,8 @@ struct hidpp {
 	enum hidpp_wheel_mode wheel_mode;
 	/* Another requester set the wheel since this connect. */
 	bool wheel_set_by_other;
+	/* The last wheel outcome hidpp_take_event gave, kept across connects. */
+	struct diag_detail wheel_reported;
 	/* Requests the device took without answering. */
 	uint8_t tries;
 	bool awaiting;
@@ -131,7 +133,8 @@ void hidpp_want_hires(struct hidpp *x, bool on);
 void hidpp_want_ids(struct hidpp *x);
 /* The mouse's wheel steps per notch: its multiplier once it confirms high resolution, else 1. */
 uint8_t hidpp_wheel_steps(const struct hidpp *x);
-/* Copies out the event the run settled, once. */
+/* Copies out the event the run settled, once; a wheel outcome only when it differs from the last
+ * one copied out. */
 bool hidpp_take_event(struct hidpp *x, struct hidpp_event *out);
 
 #endif

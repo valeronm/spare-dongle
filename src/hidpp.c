@@ -507,13 +507,30 @@ bool hidpp_rx(struct hidpp *x, struct device_battery *b, const struct hidpp_msg 
 	return true;
 }
 
+static bool wheel_repeated(const struct hidpp *x, const struct diag_detail *d)
+{
+	const struct diag_detail *last = &x->wheel_reported;
+
+	return last->tag == DIAG_DETAIL_WHEEL_SET &&
+	       last->WHEEL_SET.outcome == d->WHEEL_SET.outcome &&
+	       last->WHEEL_SET.steps == d->WHEEL_SET.steps;
+}
+
 bool hidpp_take_event(struct hidpp *x, struct hidpp_event *out)
 {
-	if (!x->event.pending) {
+	struct hidpp_event event = x->event;
+
+	x->event.pending = false;
+	if (!event.pending) {
 		return false;
 	}
-	*out = x->event;
-	x->event.pending = false;
+	if (event.detail.tag == DIAG_DETAIL_WHEEL_SET) {
+		if (wheel_repeated(x, &event.detail)) {
+			return false;
+		}
+		x->wheel_reported = event.detail;
+	}
+	*out = event;
 	return true;
 }
 

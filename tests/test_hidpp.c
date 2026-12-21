@@ -364,17 +364,66 @@ static void test_a_mouse_that_keeps_confirming_another_mode_is_given_up_on_in_th
 	CHECK(!hidpp_request(&x, DEVICE, 110, 1000, &m));
 }
 
-static void test_a_mouse_without_the_wheel_feature_reports_it_at_each_connect(void)
+static void test_a_mouse_without_the_wheel_feature_reports_it_once(void)
 {
 	struct hidpp x;
 	struct device_battery b;
+	struct hidpp_event event;
 
 	mouse_past_battery(&x, &b);
 	request(&x, 20);
 	reply(&x, &b, 0x00, 0x01, 0x00, 0x00, 0x00);
 	check_wheel_event(&x, HISTORY_WHEEL_NO_FEATURE, 0);
 	hidpp_start(&x);
-	check_wheel_event(&x, HISTORY_WHEEL_NO_FEATURE, 0);
+	CHECK(!hidpp_take_event(&x, &event));
+}
+
+static void reconnect_with_wheel(struct hidpp *x, struct device_battery *b, uint64_t now,
+				 uint8_t mode)
+{
+	hidpp_start(x);
+	request(x, now);
+	reply(x, b, 0x04, 0x01, 80, 0x00, 0x00);
+	request(x, now + 10);
+	reply(x, b, WHEEL_AT, 0x21, mode, 0x00, 0x00);
+}
+
+static void test_a_wheel_setting_is_reported_again_only_once_it_changes(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_event event;
+
+	mouse_with_wheel(&x, &b);
+	hidpp_want_hires(&x, true);
+	request(&x, 40);
+	reply(&x, &b, WHEEL_AT, 0x21, 0x02, 0x00, 0x00);
+	check_wheel_event(&x, HISTORY_WHEEL_HIRES, 8);
+	reconnect_with_wheel(&x, &b, 50, 0x02);
+	CHECK_EQ(hidpp_wheel_steps(&x), 8);
+	CHECK(!hidpp_take_event(&x, &event));
+	hidpp_want_hires(&x, false);
+	request(&x, 70);
+	reply(&x, &b, WHEEL_AT, 0x21, 0x00, 0x00, 0x00);
+	check_wheel_event(&x, HISTORY_WHEEL_NOTCHES, 0);
+	reconnect_with_wheel(&x, &b, 80, 0x00);
+	CHECK(!hidpp_take_event(&x, &event));
+	hidpp_want_hires(&x, true);
+	request(&x, 100);
+	reply(&x, &b, WHEEL_AT, 0x21, 0x02, 0x00, 0x00);
+	check_wheel_event(&x, HISTORY_WHEEL_HIRES, 8);
+}
+
+static void test_a_wheel_setting_lost_to_a_reconnect_is_still_reported(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+
+	mouse_with_wheel(&x, &b);
+	request(&x, 40);
+	reply(&x, &b, WHEEL_AT, 0x21, 0x00, 0x00, 0x00);
+	reconnect_with_wheel(&x, &b, 50, 0x00);
+	check_wheel_event(&x, HISTORY_WHEEL_NOTCHES, 0);
 }
 
 static void test_an_unanswered_wheel_setting_is_reported(void)
@@ -1069,7 +1118,9 @@ int main(void)
 	RUN(test_a_pc_change_while_the_set_is_in_flight_is_sent_after_its_reply);
 	RUN(test_the_believed_mode_is_the_one_the_reply_confirms);
 	RUN(test_a_mouse_that_keeps_confirming_another_mode_is_given_up_on_in_that_mode);
-	RUN(test_a_mouse_without_the_wheel_feature_reports_it_at_each_connect);
+	RUN(test_a_mouse_without_the_wheel_feature_reports_it_once);
+	RUN(test_a_wheel_setting_is_reported_again_only_once_it_changes);
+	RUN(test_a_wheel_setting_lost_to_a_reconnect_is_still_reported);
 	RUN(test_an_unanswered_wheel_setting_is_reported);
 	RUN(test_a_refused_wheel_setting_is_reported);
 	RUN(test_a_mouse_is_asked_for_its_wheel_instead_of_a_divert);

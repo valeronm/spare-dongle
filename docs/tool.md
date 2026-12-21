@@ -49,8 +49,9 @@ each gap or loss event records the noise on the link's channel. Both are read be
 packets. A NuPhy keyboard's home channel is the first of its three. In Unifying mode the minute's
 noise is recorded only while a device is stored, because a dongle with none has no home channel. A
 Unifying device's silence is logged but not counted as a link loss, because an idle MX Keys sleeps
-after a few minutes. Each time a Unifying keyboard connects or wakes, an event
-records how many keys the dongle diverted over HID++, or what stopped it.
+after a few minutes. Each time a Unifying keyboard connects or wakes, an event records how many keys
+the dongle diverted over HID++, or what stopped it. An event records how a Unifying mouse's wheel
+was set, by the dongle or by another program such as Solaar, whenever that changes.
 
 ## Pairing and channels
 

@@ -1378,26 +1378,27 @@ fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
                 u16::from(diverted) + u16::from(refused),
             ),
         },
-        Ok(Detail::WheelSet { outcome, steps }) => match Wheel::from_code(outcome) {
-            Some(Wheel::Hires) => {
-                format!("mouse wheel in high resolution, {steps} steps per notch")
+        Ok(Detail::WheelSet { outcome, steps }) => {
+            let wheel = named.map_or("mouse wheel".into(), |_| format!("{subject} has its wheel"));
+            match Wheel::from_code(outcome) {
+                Some(Wheel::Hires) => {
+                    format!("{wheel} in high resolution, {steps} steps per notch")
+                }
+                Some(Wheel::Notches) => format!("{wheel} in notches"),
+                Some(Wheel::NoFeature) => {
+                    format!("{wheel} left in notches: no high-resolution feature")
+                }
+                Some(Wheel::Unanswered) => {
+                    format!("{wheel} left in notches: HID++ request unanswered")
+                }
+                Some(Wheel::Refused) => format!("{wheel} left in notches: HID++ request refused"),
+                Some(Wheel::ByOther) if steps > 0 => format!(
+                    "{wheel} in high resolution, {steps} steps per notch, set by another program"
+                ),
+                Some(Wheel::ByOther) => format!("{wheel} in notches, set by another program"),
+                None => format!("mouse wheel setting ended with outcome {outcome}"),
             }
-            Some(Wheel::Notches) => "mouse wheel in notches".into(),
-            Some(Wheel::NoFeature) => {
-                "mouse wheel left in notches: no high-resolution feature".into()
-            }
-            Some(Wheel::Unanswered) => {
-                "mouse wheel left in notches: HID++ request unanswered".into()
-            }
-            Some(Wheel::Refused) => "mouse wheel left in notches: HID++ request refused".into(),
-            Some(Wheel::ByOther) if steps > 0 => {
-                format!(
-                    "mouse wheel in high resolution, {steps} steps per notch, set by another program"
-                )
-            }
-            Some(Wheel::ByOther) => "mouse wheel in notches, set by another program".into(),
-            None => format!("mouse wheel setting ended with outcome {outcome}"),
-        },
+        }
         Err(t) => format!("unknown event {t}"),
     }
 }
@@ -2731,6 +2732,22 @@ mod tests {
                 event(EventType::KeyboardForgotten, 0x08, 0x10, 2, 0xee34_3b5e)
             ),
             "mouse forgotten, M720, address 08: it paired again"
+        );
+        assert_eq!(
+            on_1(event(EventType::WheelSet, 0, 8, 0, 0)),
+            "mouse M720 has its wheel in high resolution, 8 steps per notch"
+        );
+        assert_eq!(
+            on_1(event(EventType::WheelSet, 1, 0, 0, 0)),
+            "mouse M720 has its wheel in notches"
+        );
+        assert_eq!(
+            on_1(event(EventType::WheelSet, 2, 0, 0, 0)),
+            "mouse M720 has its wheel left in notches: no high-resolution feature"
+        );
+        assert_eq!(
+            on_1(event(EventType::WheelSet, 5, 0, 0, 0)),
+            "mouse M720 has its wheel in notches, set by another program"
         );
     }
 
