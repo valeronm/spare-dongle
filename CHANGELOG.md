@@ -32,6 +32,8 @@
   stopped with "Failed to initialize input reader".
 - For a dongle whose firmware is too old or too new, the tool says so and what to update, where it
   compared diagnostic protocol numbers.
+- In Unifying mode the events no longer give an earlier device's events the name of the device paired
+  in its place later.
 
 ## [0.15.0] - 2026-12-17
 

@@ -1166,8 +1166,30 @@ fn forgotten_why(cause: u8, kind: Option<DeviceKind>) -> String {
     }
 }
 
-/// `s` gives the protocol, and `stored` the stored devices the event is read against.
-pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
+/// An event before its place's last pairing may be about the device that pairing replaced.
+fn before_last_pairing(events: &[(u32, Event)], at: usize) -> bool {
+    let e = &events[at].1;
+    let last = events.iter().rposition(|(_, p)| {
+        p.slot == e.slot && matches!(p.detail, Ok(Detail::UnifyingPaired { .. }))
+    });
+    // The dongle logs a new device's link up just before its pairing.
+    let own = matches!(e.detail, Ok(Detail::LinkUp { .. }));
+    last.is_some_and(|last| at + usize::from(own) < last)
+}
+
+/// The event at `at` of `events`, which run up to the newest, oldest first; `stored` is as of then.
+pub fn describe_listed_event(
+    events: &[(u32, Event)],
+    at: usize,
+    s: &Status,
+    stored: &[StoredDevice],
+) -> String {
+    let e = events[at].1;
+    let slot = e.slot.filter(|_| !before_last_pairing(events, at));
+    describe_event(&Event { slot, ..e }, s, stored)
+}
+
+fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
     let protocol = s.protocol();
     let kind = e.kind.map_or("device", DeviceKind::name);
     let device = |addr: &[u8; EVENT_ADDR_LEN]| event_device(addr, stored, protocol);
@@ -2498,6 +2520,60 @@ mod tests {
 
     fn k780_in_slot_4() -> StoredDevice {
         stored_keyboard(4, [0x40, 0x1b, 0x11, 0x22, 0x33, 0x44, 0x0b], "K780")
+    }
+
+    fn listed(events: &[Event], stored: &[StoredDevice]) -> Vec<String> {
+        let s = crate::protocol::tests::six_unifying_keyboards();
+        let events: Vec<_> = (0..).zip(events.iter().copied()).collect();
+        (0..events.len())
+            .map(|at| describe_listed_event(&events, at, &s, stored))
+            .collect()
+    }
+
+    #[test]
+    fn events_before_a_places_last_pairing_do_not_take_the_new_devices_name() {
+        let mouse = Event {
+            kind: Some(DeviceKind::Mouse),
+            ..event(EventType::Reconnect, 0, 0, 0, 0)
+        };
+        let keyboard = event(EventType::Reconnect, 0, 0, 0, 0);
+        let k780 = Event {
+            slot: Some(4),
+            ..keyboard
+        };
+        assert_eq!(
+            listed(
+                &[
+                    mouse,
+                    keyboard,
+                    k780,
+                    event(EventType::UnifyingPaired, 0x70, 0x15, 1, 0),
+                    keyboard,
+                ],
+                &[mx_keys_in_slot_0(), k780_in_slot_4()]
+            ),
+            [
+                "mouse reconnected",
+                "keyboard reconnected",
+                "keyboard K780 reconnected",
+                "paired keyboard MX Keys, WPID 7015",
+                "keyboard MX Keys reconnected",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_link_up_logged_just_before_a_pairing_names_the_paired_device() {
+        let up = event(EventType::LinkUp, 5, 0xc4, 0, 0);
+        let paired = event(EventType::UnifyingPaired, 0x70, 0x15, 1, 0);
+        let texts = listed(&[up, paired, up, paired], &[mx_keys_in_slot_0()]);
+        assert_eq!(texts[0], "link up on channel 5, signal -60 dBm");
+        assert_eq!(texts[1], "paired keyboard, WPID 7015");
+        assert_eq!(
+            texts[2],
+            "keyboard MX Keys connected on channel 5, signal -60 dBm"
+        );
+        assert_eq!(texts[3], "paired keyboard MX Keys, WPID 7015");
     }
 
     #[test]

@@ -20,7 +20,7 @@ use crate::board::{Runs, Shown};
 use crate::flashing;
 use crate::format::{
     ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
-    channel_role, closes_in, counted_share, describe_event, device_lines, device_security,
+    channel_role, closes_in, counted_share, describe_listed_event, device_lines, device_security,
     firmware_version, latency, link_health, minute_latency_scale, name_parts, noise_level,
     noise_ruler, pairing_picked, sentence, share, slot_health, slot_state, state_name,
     status_label, uptime, usb_state, version, waiting_device, waits_for_passkey, watch_role,
@@ -780,15 +780,14 @@ pub(super) fn draw_events(f: &mut Frame, area: Rect, history: Option<&History>) 
             events.len()
         )
     };
-    let items: Vec<ListItem> = events[shown]
-        .iter()
+    let items: Vec<ListItem> = shown
         .rev()
-        .map(|(_, e)| {
-            let at = history.boot + TimeDelta::milliseconds(e.time_ms as i64);
+        .map(|i| {
+            let at = history.boot + TimeDelta::milliseconds(events[i].1.time_ms as i64);
             ListItem::new(format!(
                 "{}  {}",
                 at.format(CLOCK),
-                describe_event(e, &history.status, &history.devices)
+                describe_listed_event(events, i, &history.status, &history.devices)
             ))
         })
         .collect();

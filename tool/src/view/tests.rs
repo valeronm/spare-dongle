@@ -1379,6 +1379,35 @@ fn the_devices_the_events_name_are_fetched_only_with_new_events() {
 }
 
 #[test]
+fn the_events_list_leaves_events_before_a_places_pairing_unnamed() {
+    let mut app = dongle_listing_devices(Protocol::Unifying, |_| {});
+    refreshed_with_events(&mut app, Protocol::Unifying, 1);
+    let slot = history(&mut app).devices[0].slot;
+    assert!(slot.is_some());
+    let about = |detail, kind| Event {
+        time_ms: 0,
+        detail: Ok(detail),
+        slot,
+        kind: Some(kind),
+        noise: None,
+    };
+    let reconnect = Detail::Reconnect { release_all: false };
+    let paired = Detail::UnifyingPaired {
+        wpid: [0, 0],
+        kind: 1,
+        store_err: 0,
+    };
+    history(&mut app).events = vec![
+        (0, about(reconnect, DeviceKind::Mouse)),
+        (1, about(paired, DeviceKind::Keyboard)),
+        (2, about(reconnect, DeviceKind::Keyboard)),
+    ];
+    let text = drawn_at(&mut app, 80, 30).join("\n");
+    assert!(text.contains("mouse reconnected"), "{text}");
+    assert!(text.contains("keyboard MX Keys reconnected"), "{text}");
+}
+
+#[test]
 fn the_events_list_names_a_stored_unifying_keyboard() {
     let mut app = dongle_listing_devices(Protocol::Unifying, |_| {});
     refreshed_with_events(&mut app, Protocol::Unifying, 1);

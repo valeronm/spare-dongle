@@ -12,8 +12,8 @@ use crate::device::{self, Device, Refused, Transport};
 use crate::flashing::{BoardChoice, board_choice};
 use crate::format::{
     LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
-    describe_event, device_security, flash_question, flashed, hex, joined, last_packet, latency,
-    link_health, name_parts, noise_level, paired, pairing_offer, reset_by, state_name,
+    describe_listed_event, device_security, flash_question, flashed, hex, joined, last_packet,
+    latency, link_health, name_parts, noise_level, paired, pairing_offer, reset_by, state_name,
     status_label, unifying_kind, uptime, usb_state, wall_clock,
 };
 use crate::protocol::ProtocolInfo as _;
@@ -350,12 +350,11 @@ pub fn follow_pairing<T: Transport>(
         }
         std::thread::sleep(poll);
     };
-    let outcomes: Vec<_> = dev
-        .events_between(from_event, s.events_total)?
-        .into_iter()
-        .filter(|(_, e)| {
+    let events = dev.events_between(from_event, s.events_total)?;
+    let outcomes: Vec<usize> = (0..events.len())
+        .filter(|&i| {
             matches!(
-                e.detail,
+                events[i].1.detail,
                 Ok(Detail::BtPaired { .. } | Detail::BtRefused { .. })
             )
         })
@@ -365,8 +364,8 @@ pub fn follow_pairing<T: Transport>(
         return Ok(());
     }
     let stored = stored_devices(dev, s.protocol())?;
-    for (_, e) in outcomes {
-        writeln!(out, "{}", describe_event(&e, &s, &stored))?;
+    for i in outcomes {
+        writeln!(out, "{}", describe_listed_event(&events, i, &s, &stored))?;
     }
     Ok(())
 }
@@ -626,12 +625,13 @@ pub fn events<T: Transport>(dev: &mut Device<T>, s: &Status, count: u32) -> Resu
     let now = Local::now();
     let from = s.events_total.saturating_sub(count);
     let stored = stored_devices(dev, s.protocol())?;
-    for (_, e) in dev.events_between(from, s.events_total)? {
+    let listed = dev.events_between(from, s.events_total)?;
+    for (i, (_, e)) in listed.iter().enumerate() {
         let at = wall_clock(now, s.uptime_ms, e.time_ms);
         println!(
             "{}  {}",
             at.format("%Y-%m-%d %H:%M:%S%.3f"),
-            describe_event(&e, s, &stored)
+            describe_listed_event(&listed, i, s, &stored)
         );
     }
     Ok(())
