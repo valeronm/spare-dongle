@@ -49,7 +49,7 @@ was not checked.
 | Signal | in the PC's settings | yes | ⚪ |
 | Signal history | no | per minute | 🟢 |
 | Noise history | no | per minute, across the data channels | 🟢 |
-| Noise on the keyboard's channels | no | no: the devices hop across every channel | ⚪ |
+| Noise on the link's channels | no | no: the devices hop across every channel | ⚪ |
 | Noise map | no | no | ⚪ |
 | Latency | no | per minute | 🟢 |
 | Events | no | connects, disconnects, pairings and refused pairings | 🟢 |

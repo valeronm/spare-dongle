@@ -46,7 +46,7 @@ side was not checked.
 | Signal | no | yes | 🟢 |
 | Signal history | no | per minute | 🟢 |
 | Noise history | no | per minute, on the channel it listens on, while a device is stored | 🟢 |
-| Noise on the keyboard's channels | no | yes | 🟢 |
+| Noise on the link's channels | no | yes | 🟢 |
 | Noise map | no | yes | 🟢 |
 | Latency | no | per minute | 🟢 |
 | Events | no | connects, silences, refused keystrokes, channel moves and pairings | 🟢 |
@@ -83,7 +83,7 @@ Solaar's window is closed stays stored. Solaar was not tried with a mouse in Uni
 |---|---|---|---|
 | Channel after pairing | moves after a missed keep-alive[^newlin] | moves only to a quieter channel | 🟢 |
 
-SpareDongle keeps measuring the noise on the keyboard's channels between packets and moves to a
+SpareDongle keeps measuring the noise on the link's channels between packets and moves to a
 clearly quieter one. Only noise strong enough to matter at the signal of the weakest device
 heard counts, so devices close to the dongle rarely cause a move.
 

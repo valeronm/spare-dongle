@@ -48,7 +48,7 @@ not checked.
 | Signal | no | yes | 🟢 |
 | Signal history | no | per minute | 🟢 |
 | Noise history | no | per minute, on the channel it listens on | 🟢 |
-| Noise on the keyboard's channels | no | yes | 🟢 |
+| Noise on the link's channels | no | yes | 🟢 |
 | Noise map | no | yes | 🟢 |
 | Latency | no | per minute | 🟢 |
 | Events | no | connects, gaps, link losses, channel moves and pairings | 🟢 |
