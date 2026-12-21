@@ -9,6 +9,8 @@
 
 ### Changed
 
+- A Unifying dongle no longer uses channel 32, where the M720 Triathlon's pointer moves in jerks, and
+  `move 32` is refused.
 - The live view opens a dongle whose firmware is too old or too new for the tool as a box over the
   board list, which asks to update firmware that is too old, in place of a screen of its own.
 - The board list shows the dongles the live view opens first and every other board in a group below

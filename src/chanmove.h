@@ -5,7 +5,7 @@
 
 enum chanmove_result {
 	CHANMOVE_DONE,
-	/* The keyboard never looks for the dongle on that channel. */
+	/* The dongle never moves to that channel. */
 	CHANMOVE_NOT_A_CHANNEL,
 	/* No keyboard paired, pairing open, in NuPhy the host suspended or, in Unifying, a pairing
 	 * handshake running. */

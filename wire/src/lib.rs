@@ -104,11 +104,11 @@ pub const NUPHY_PAIRING_CHANNEL: u8 = 2;
 pub const NUPHY_FIXED_COUNT: usize = 7;
 /// The keyboard firmware fixes these channels besides the three it gets at pairing.
 pub const NUPHY_FIXED_CHANNELS: [u8; NUPHY_FIXED_COUNT] = [16, 22, 44, 48, 58, 72, 78];
-pub const UNIFYING_CHANNEL_COUNT: usize = 11;
-/// A paired MX Keys searches only these after an unacknowledged packet; they are its pairing
-/// channels too.
-pub const UNIFYING_CHANNELS: [u8; UNIFYING_CHANNEL_COUNT] =
-    [5, 8, 17, 32, 35, 41, 44, 62, 65, 71, 74];
+pub const UNIFYING_CHANNEL_COUNT: usize = 10;
+/// A paired MX Keys searches only these and channel 32 after an unacknowledged packet; they are its
+/// pairing channels too. Channel 32 is left out because an M720 sends each frame three to six times
+/// there, though the dongle measures the channel as quiet.
+pub const UNIFYING_CHANNELS: [u8; UNIFYING_CHANNEL_COUNT] = [5, 8, 17, 35, 41, 44, 62, 65, 71, 74];
 
 pub fn bucket(dbm: i8) -> u8 {
     if dbm < BUSY_DBM {

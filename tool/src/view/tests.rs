@@ -2809,7 +2809,7 @@ fn a_unifying_device_box_names_the_keyboard_in_its_title() {
     );
     assert_eq!(
         inside_box(&rows[2]),
-        "channels  5 8 17 32 35 41 44 62 65 71 74"
+        "channels  5 8 17 35 41 44 62 65 71 74"
     );
     let title = &rows[CHANNELS_DEVICE_TITLE_ROW];
     assert!(

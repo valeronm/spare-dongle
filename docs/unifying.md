@@ -158,6 +158,10 @@ the code does not show:
 - A receiver hands each device its own last address octet; `unifying_place_octet()` in
   `src/unifying_pairing.c` holds the ones SpareDongle uses, which are its own choice.
 - A receiver moved off the pairing channels, to 38, 50 or 68, was never found again.
+- Devices also search channel 32, which the dongle never uses. The M720 sent each frame there three
+  to six times to either of two boards, which made the pointer jerk, though the dongle measured the
+  channel as quiet and received nearly every copy intact. On the other channels it sent almost every
+  frame once. The cause is unknown, and no other device was checked.
 
 ### Pairing
 

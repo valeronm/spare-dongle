@@ -432,10 +432,11 @@ static void test_encrypted_keyboard_frame_is_recognized(void)
 static void test_pairing_address_and_channels_are_the_fixed_ones(void)
 {
 	static const uint8_t address[5] = {0xbb, 0x0a, 0xdc, 0xa5, 0x75};
-	static const uint8_t channels[11] = {5, 8, 17, 32, 35, 41, 44, 62, 65, 71, 74};
+	static const uint8_t channels[] = {5, 8, 17, 35, 41, 44, 62, 65, 71, 74};
 
 	CHECK_MEM(unifying_pairing_address, address, 5);
-	CHECK_MEM(diag_unifying_channels, channels, 11);
+	CHECK_EQ(UNIFYING_PAIRING_CHANNELS, sizeof(channels));
+	CHECK_MEM(diag_unifying_channels, channels, sizeof(channels));
 }
 
 static void test_idle_sweep_steps_through_the_pairing_channels(void)
@@ -2216,6 +2217,7 @@ static void test_a_move_off_the_pairing_channels_is_refused(void)
 	holding_a_key(&s);
 	at = s.channel;
 	CHECK_EQ(unifying_session_move(&s, 6, 100), CHANMOVE_NOT_A_CHANNEL);
+	CHECK_EQ(unifying_session_move(&s, 32, 100), CHANMOVE_NOT_A_CHANNEL);
 	CHECK_EQ(unifying_session_move(&s, 38, 100), CHANMOVE_NOT_A_CHANNEL);
 	CHECK_EQ(s.channel, at);
 }

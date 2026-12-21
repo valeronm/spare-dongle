@@ -405,7 +405,7 @@ pub fn moved(from: u8, to: u8) -> String {
 pub fn move_refused(s: &Status) -> String {
     let channels: Vec<String> = s.keyboard_channels().iter().map(u8::to_string).collect();
     format!(
-        "the keyboard does not use that channel: give one of {}",
+        "the dongle does not move to that channel: give one of {}",
         channels.join(" ")
     )
 }

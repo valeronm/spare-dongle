@@ -1963,7 +1963,9 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            err.ends_with("give one of 5 8 17 32 35 41 44 62 65 71 74"),
+            err.ends_with(
+                "the dongle does not move to that channel: give one of 5 8 17 35 41 44 62 65 71 74"
+            ),
             "{err}"
         );
         let nuphy = status_of(Protocol::Nuphy);
