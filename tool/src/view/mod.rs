@@ -22,8 +22,8 @@ use modal::*;
 
 use crate::device::{self, Device, Lost, Transport};
 use crate::format::{
-    DEVICE_PAIRING, LinkHealth, Tone, closes_in, device_at, heard_lines, pairing_how,
-    pairing_picked, passkey_prompt, sentence, slot_health, sole_pairs_in,
+    DEVICE_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, closes_in, device_at, heard_lines,
+    pairing_how, pairing_picked, passkey_prompt, sentence, slot_health, sole_pairs_in,
 };
 use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, PasskeyEntry, Protocol,
@@ -1453,16 +1453,38 @@ impl<T: Transport> App<T> {
         next_board(&self.live_serials(), self.shown.as_deref()).is_some()
     }
 
-    /// `None` while no other board is found.
-    fn among(&self) -> Option<Among> {
+    /// `None` while the only dongle is gone.
+    fn board_shown(&self) -> Option<String> {
+        let serial = self.shown.as_deref()?;
+        let name = match &self.connection {
+            Connection::Connected(session) => {
+                let board = &session.running.board;
+                let name = board::display_name(board);
+                if self.another_on(board, serial) {
+                    format!("{name} {serial}")
+                } else {
+                    name.to_string()
+                }
+            }
+            Connection::Disconnected(_) if self.can_tab() => serial.to_string(),
+            Connection::Disconnected(_) => return None,
+        };
         let found = self.live_serials();
-        next_board(&found, self.shown.as_deref())?;
-        let serial = self.shown.clone()?;
-        let place = found
-            .iter()
-            .position(|s| *s == serial)
-            .map(|i| (i + 1, found.len()));
-        Some(Among { place, serial })
+        Some(match found.iter().position(|s| s == serial) {
+            Some(i) if found.len() > 1 => {
+                format!("board {} of {}{TITLE_SEPARATOR}{name}", i + 1, found.len())
+            }
+            _ => name,
+        })
+    }
+
+    /// Whether `tab` steps to a dongle on `named` other than the one with `serial`.
+    fn another_on(&self, named: &ZephyrBoard, serial: &str) -> bool {
+        self.rows.iter().any(|r| {
+            r.opens()
+                && r.found.serial.as_deref() != Some(serial)
+                && matches!(&r.seen, Seen::Dongle { board, .. } if board == named)
+        })
     }
 
     fn poll_every(&self) -> Duration {
@@ -1687,7 +1709,7 @@ impl<T: Transport> App<T> {
         let block = Block::bordered().title(padded(dongle_title(
             session.map(|s| (&s.history.status, &s.running)),
             offer.as_ref(),
-            self.among().as_ref(),
+            self.board_shown().as_deref(),
         )));
         draw_dongle_columns(f, block.inner(dongle), dongle_box);
         f.render_widget(block, dongle);

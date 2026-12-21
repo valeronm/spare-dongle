@@ -368,12 +368,6 @@ pub(super) fn terminal_title(status: Option<&Status>) -> String {
     }
 }
 
-/// `place` is `None` while the shown dongle is not among those found.
-pub(super) struct Among {
-    pub(super) place: Option<(usize, usize)>,
-    pub(super) serial: String,
-}
-
 fn offer_spans(offer: &Offer) -> Vec<Span<'static>> {
     let (joint, installs) = match offer {
         Offer::Update(seen::Behind::Firmware(to) | seen::Behind::Both(to)) => (" → ", version(*to)),
@@ -390,7 +384,7 @@ fn offer_spans(offer: &Offer) -> Vec<Span<'static>> {
 pub(super) fn dongle_title(
     shown: Option<(&Status, &Running)>,
     offer: Option<&Offer>,
-    among: Option<&Among>,
+    board: Option<&str>,
 ) -> Line<'static> {
     let mut title = Line::from(crate::PRODUCT);
     if let Some((s, running)) = shown {
@@ -408,13 +402,8 @@ pub(super) fn dongle_title(
             BOLD.fg(protocol_color(s.protocol())),
         ));
     }
-    if let Some(a) = among {
-        let place = a.place.map(|(at, of)| format!("board {at} of {of} · "));
-        title.push_span(Span::raw(format!(
-            " · {}{}",
-            place.unwrap_or_default(),
-            a.serial
-        )));
+    if let Some(board) = board {
+        title.push_span(Span::raw(format!("{TITLE_SEPARATOR}{board}")));
     }
     title
 }

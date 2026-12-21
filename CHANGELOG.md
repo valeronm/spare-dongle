@@ -19,6 +19,8 @@
   them.
 - In the live view `tab` steps only through the dongles it opens, and the place in the title counts
   only those; any other board opens from the board list.
+- The live view's title shows the board's name, as `HOLYIOT`, also with one dongle plugged in, and
+  its serial only beside another dongle on the same board.
 - The board list colors a dongle's version green when it is up to date and yellow when it is older
   than the firmware the tool carries.
 - Flashing a dongle that already runs this release or later no longer opens its bootloader's drive on

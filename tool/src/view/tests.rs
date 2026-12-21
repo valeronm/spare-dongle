@@ -1019,7 +1019,7 @@ fn the_keyboard_and_the_mouse_sit_side_by_side_when_the_width_fits_them() {
     let width = 2 * PANEL_MIN_WIDTH;
     let rows = drawn_at(&mut app, width, 30);
     assert!(
-        rows[0].starts_with("┌ SpareDongle 0.12.0 · p Bluetooth ─"),
+        rows[0].starts_with("┌ SpareDongle 0.12.0 · p Bluetooth · Pro Micro ─"),
         "{rows:#?}"
     );
     assert_eq!(rows.iter().filter(|r| r.contains("│dongle ")).count(), 1);
@@ -2885,7 +2885,7 @@ fn a_view_of_80_columns_puts_the_protocols_rows_beside_the_dongles() {
     let s = opened(status_of(Protocol::Nuphy));
     let rows = screen(&status_box(&s));
     assert!(
-        rows[0].starts_with("┌ SpareDongle 0.12.0 · p NuPhy ─"),
+        rows[0].starts_with("┌ SpareDongle 0.12.0 · p NuPhy · Pro Micro ─"),
         "{}",
         rows[0]
     );
@@ -3079,7 +3079,7 @@ fn a_unifying_device_box_names_the_keyboard_in_its_title() {
     let terminal = status_box(&status_of(Protocol::Unifying));
     let rows = screen(&terminal);
     assert!(
-        rows[0].starts_with("┌ SpareDongle 0.12.0 · p Unifying ─"),
+        rows[0].starts_with("┌ SpareDongle 0.12.0 · p Unifying · Pro Micro ─"),
         "{}",
         rows[0]
     );
@@ -3289,15 +3289,25 @@ fn the_list_opens_the_first_board_by_serial_and_tab_steps_through_them() {
     );
     first_board_opened(&mut app);
     let (title, footer) = dongle_shown(&mut app);
-    assert!(title.contains("NuPhy · board 1 of 2 · AA"), "{title}");
+    assert!(
+        title.contains("NuPhy · board 1 of 2 · Pro Micro AA"),
+        "{title}"
+    );
     assert!(footer.contains("tab board"), "{footer}");
     assert!(matches!(app.handle(KeyCode::Tab), Some(Outcome::Poll)));
     app.poll();
     let (title, _) = dongle_shown(&mut app);
-    assert!(title.contains("Bluetooth · board 2 of 2 · BB"), "{title}");
+    assert!(
+        title.contains("Bluetooth · board 2 of 2 · Pro Micro BB"),
+        "{title}"
+    );
     app.handle(KeyCode::Tab);
     app.poll();
-    assert!(dongle_shown(&mut app).0.contains("board 1 of 2 · AA"));
+    assert!(
+        dongle_shown(&mut app)
+            .0
+            .contains("board 1 of 2 · Pro Micro AA")
+    );
 }
 
 #[test]
@@ -3314,7 +3324,11 @@ fn the_info_box_stays_open_while_tab_steps_through_the_dongles() {
     );
     app.handle(KeyCode::Tab);
     app.poll();
-    assert!(dongle_shown(&mut app).0.contains("board 2 of 2 · BB"));
+    assert!(
+        dongle_shown(&mut app)
+            .0
+            .contains("board 2 of 2 · Pro Micro BB")
+    );
     assert_eq!(boxed(&mut app).first().unwrap(), "Info");
     press(&mut app, 'x');
     assert!(boxed(&mut app).is_empty());
@@ -3337,7 +3351,11 @@ fn an_info_box_open_at_tab_opens_once_the_next_dongle_does() {
     assert!(app.session_mut().is_none());
     plugged.borrow_mut()[1].1 = opened;
     app.poll();
-    assert!(dongle_shown(&mut app).0.contains("board 2 of 2 · BB"));
+    assert!(
+        dongle_shown(&mut app)
+            .0
+            .contains("board 2 of 2 · Pro Micro BB")
+    );
     assert_eq!(boxed(&mut app).first().unwrap(), "Info");
 }
 
@@ -3348,7 +3366,44 @@ fn the_view_starts_on_the_dongle_its_serial_names() {
         &[("AA", Protocol::Nuphy), ("BB", Protocol::Bluetooth)],
     );
     app.poll();
-    assert!(dongle_shown(&mut app).0.contains("board 2 of 2 · BB"));
+    assert!(
+        dongle_shown(&mut app)
+            .0
+            .contains("board 2 of 2 · Pro Micro BB")
+    );
+}
+
+#[test]
+fn the_title_shows_the_serial_only_beside_another_dongle_on_the_same_board() {
+    let plugged: Plugged = std::rc::Rc::new(std::cell::RefCell::new(
+        ["AA", "BB", "CC"]
+            .map(|serial| (serial.to_string(), Some(status_of(Protocol::Nuphy))))
+            .into(),
+    ));
+    let (mut app, plugged, _, flashes) = boards_flashing(Some("BB"), plugged, Others::default());
+    let mut supermini = running();
+    supermini.board = crate::protocol::SUPERMINI.clone();
+    flashes.borrow_mut().running.insert("BB".into(), supermini);
+    app.poll();
+    let (title, _) = dongle_shown(&mut app);
+    assert!(
+        title.contains("NuPhy · board 2 of 3 · SuperMini ─"),
+        "{title}"
+    );
+    app.handle(KeyCode::Tab);
+    app.poll();
+    let (title, _) = dongle_shown(&mut app);
+    assert!(
+        title.contains("NuPhy · board 3 of 3 · Pro Micro CC ─"),
+        "{title}"
+    );
+    plugged.borrow_mut().remove(0);
+    app.poll();
+    let (title, _) = dongle_shown(&mut app);
+    assert!(
+        title.contains("NuPhy · board 2 of 2 · Pro Micro ─"),
+        "{title}"
+    );
 }
 
 #[test]
@@ -3356,7 +3411,10 @@ fn one_dongle_shows_no_place_and_takes_no_tab() {
     let (mut app, _) = plugged_in(None, &[("AA", Protocol::Nuphy)]);
     app.poll();
     let (title, footer) = dongle_shown(&mut app);
-    assert!(title.contains("SpareDongle 0.12.0 · p NuPhy ─"), "{title}");
+    assert!(
+        title.contains("SpareDongle 0.12.0 · p NuPhy · Pro Micro ─"),
+        "{title}"
+    );
     assert!(!footer.contains("tab"), "{footer}");
     assert!(app.handle(KeyCode::Tab).is_none());
 }
@@ -3379,10 +3437,15 @@ fn a_gone_dongle_is_waited_for_until_tab_steps_to_another() {
     app.poll();
     let (title, footer) = dongle_shown(&mut app);
     assert!(
-        title.contains("SpareDongle 0.12.0 · p Bluetooth ─"),
+        title.contains("SpareDongle 0.12.0 · p Bluetooth · Pro Micro ─"),
         "{title}"
     );
     assert!(!footer.contains("tab"), "{footer}");
+    plugged.borrow_mut().clear();
+    app.disconnect(&anyhow::anyhow!("reading from the dongle"));
+    app.poll();
+    let (title, _) = dongle_shown(&mut app);
+    assert!(title.starts_with("┌ SpareDongle ─"), "{title}");
 }
 
 #[test]
@@ -3624,13 +3687,25 @@ fn tab_steps_only_through_the_dongles_the_live_view_opens() {
         vec![in_stock_bootloader("BB"), older_dongle("DD")],
     );
     app.poll();
-    assert!(dongle_shown(&mut app).0.contains("board 1 of 2 · AA"));
+    assert!(
+        dongle_shown(&mut app)
+            .0
+            .contains("board 1 of 2 · Pro Micro AA")
+    );
     app.handle(KeyCode::Tab);
     app.poll();
-    assert!(dongle_shown(&mut app).0.contains("board 2 of 2 · CC"));
+    assert!(
+        dongle_shown(&mut app)
+            .0
+            .contains("board 2 of 2 · Pro Micro CC")
+    );
     app.handle(KeyCode::Tab);
     app.poll();
-    assert!(dongle_shown(&mut app).0.contains("board 1 of 2 · AA"));
+    assert!(
+        dongle_shown(&mut app)
+            .0
+            .contains("board 1 of 2 · Pro Micro AA")
+    );
     plugged.borrow_mut().pop();
     app.poll();
     let (title, footer) = dongle_shown(&mut app);
@@ -4135,7 +4210,7 @@ fn a_dongle_behind_shows_its_update_in_the_dongle_box_title() {
     let (mut app, _) = live_dongle(None);
     let text = drawn_text(&mut app);
     assert!(
-        text.contains("┌ SpareDongle 0.12.0 → u 0.15.0 · p NuPhy ─"),
+        text.contains("┌ SpareDongle 0.12.0 → u 0.15.0 · p NuPhy · Pro Micro ─"),
         "{text}"
     );
     app.carried = None;
@@ -4191,7 +4266,7 @@ fn firmware_alone_flashes_without_the_bootloader() {
     app.poll();
     let text = drawn_text(&mut app);
     assert!(
-        text.contains("┌ SpareDongle 0.15.0, u new bootloader · p NuPhy ─"),
+        text.contains("┌ SpareDongle 0.15.0, u new bootloader · p NuPhy · Pro Micro ─"),
         "{text}"
     );
 }
@@ -4642,7 +4717,7 @@ fn a_live_holyiot_on_nordics_layout_converts_on_u() {
     let (mut app, flashes) = old_layout_live();
     let text = drawn_text(&mut app);
     assert!(
-        text.contains("┌ SpareDongle 0.12.0, u new bootloader · p NuPhy ─"),
+        text.contains("┌ SpareDongle 0.12.0, u new bootloader · p NuPhy · HOLYIOT ─"),
         "{text}"
     );
     assert!(app.handle(KeyCode::Char('u')).is_none());

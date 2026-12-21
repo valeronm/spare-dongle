@@ -25,9 +25,10 @@ each channel that decides the next channel move, each in place of the chart unti
 can also restart the dongle into its firmware or its bootloader, and clear the history.
 
 With several boards plugged in, the view opens on the board list, or on the board `--serial` names,
-and `tab` steps through the dongles it can open. The dongle box's title then gives its place among
-those and its serial, as `board 1 of 2 · DE29F0FCD32C`. A dongle that restarts or is unplugged is
-waited for by its serial until `tab` moves on.
+and `tab` steps through the dongles it can open. The dongle box's title ends in the board's name,
+after its place among those, as `board 1 of 2 · HOLYIOT`, and with its serial where another of them
+is the same board. A dongle that restarts or is unplugged is waited for by its serial until `tab`
+moves on.
 
 ## Reading the dongle
 
