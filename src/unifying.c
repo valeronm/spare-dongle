@@ -661,8 +661,7 @@ void unifying_session_tick_place(struct unifying_session *s, uint8_t place, uint
 				out->release = UNIFYING_RELEASE_ALL;
 			}
 		}
-		if (out->release == UNIFYING_RELEASE_NONE &&
-		    (found_after_move(s, k) || now_ms >= s->search_until_ms) &&
+		if ((found_after_move(s, k) || now_ms >= s->search_until_ms) &&
 		    unifying_link_silent(&k->link, now_ms)) {
 			out->release = UNIFYING_RELEASE_KEYS;
 		}

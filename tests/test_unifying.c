@@ -42,6 +42,13 @@ static void request_1(uint8_t *f, uint8_t id, uint8_t caps)
 	seal(f, UNIFYING_FRAME_MAX);
 }
 
+static void request_1_of_type(uint8_t *f, uint8_t type)
+{
+	request_1(f, 0xe1, 0x05);
+	f[13] = type;
+	seal(f, UNIFYING_FRAME_MAX);
+}
+
 static void request_2(uint8_t *f, uint8_t id)
 {
 	static const uint8_t head[] = {0x00, 0x5f, 0x02, 0xd1, 0xd2, 0xd3, 0xd4,
@@ -215,9 +222,7 @@ static void test_request_1_from_a_pointing_device_is_answered(void)
 		uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
 		enum unifying_rx_event ev;
 
-		request_1(f, 0xe1, 0x05);
-		f[13] = pointing[i];
-		seal(f, UNIFYING_FRAME_MAX);
+		request_1_of_type(f, pointing[i]);
 		CHECK_EQ(feed_ev(&p, f, sizeof(f), 0, reply, &ev), UNIFYING_FRAME_MAX);
 		CHECK_EQ(ev, UNIFYING_RX_ANSWERED_1);
 		CHECK_EQ(reply[13], pointing[i]);
@@ -255,9 +260,7 @@ static void test_request_1_from_a_numpad_is_refused(void)
 	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
 	enum unifying_rx_event ev;
 
-	request_1(f, 0xe1, 0x05);
-	f[13] = 0x03;
-	seal(f, UNIFYING_FRAME_MAX);
+	request_1_of_type(f, 0x03);
 	CHECK_EQ(feed_ev(&p, f, sizeof(f), 0, reply, &ev), 0);
 	CHECK_EQ(ev, UNIFYING_RX_REFUSED);
 	CHECK_EQ(p.attempt.state, UNIFYING_IDLE);
@@ -2373,15 +2376,20 @@ static void session_diverted(struct unifying_session *s)
 	session_feed(s, f, sizeof(f), 70, &out);
 }
 
+/* want is the request as place 0 is sent it. */
 static void check_hidpp_to(const struct tick_result *out, uint8_t place, const uint8_t *want,
 			   size_t len)
 {
 	const struct unifying_send *send = sent_to(out, place, UNIFYING_QUEUED_HIDPP);
+	uint8_t request[UNIFYING_FRAME_MAX];
 
+	memcpy(request, want, len);
+	request[2] = unifying_place_octet(place);
+	seal(request, len);
 	CHECK(send != NULL);
 	if (send) {
 		CHECK_EQ(send->len, len);
-		CHECK(memcmp(send->bytes, want, len) == 0);
+		CHECK(memcmp(send->bytes, request, len) == 0);
 	}
 }
 
@@ -3044,9 +3052,7 @@ static void pair_into_place(struct unifying_session *s, uint8_t place, uint8_t t
 	uint8_t f[UNIFYING_FRAME_MAX];
 
 	unifying_session_open_pairing(s, 200);
-	request_1(f, 0xe1, 0x05);
-	f[13] = type;
-	seal(f, UNIFYING_FRAME_MAX);
+	request_1_of_type(f, type);
 	unifying_session_frame(s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 210, nonce, fake_aes,
 			       &out);
 	request_2(f, 0xe1);
@@ -3064,7 +3070,6 @@ static void test_a_keyboard_paired_into_a_place_gets_its_own_battery_run_and_led
 {
 	struct unifying_session s;
 	struct tick_result tick;
-	uint8_t request[sizeof(find_request)];
 	uint32_t frames[UNIFYING_PLACES] = {0};
 
 	session_battery_read(&s);
@@ -3080,10 +3085,7 @@ static void test_a_keyboard_paired_into_a_place_gets_its_own_battery_run_and_led
 	CHECK_EQ(tick.send[0].leds, 0x02);
 	two_packets(frames, 1);
 	tick_queue(&s, 250, frames, &tick);
-	memcpy(request, find_request, sizeof(request));
-	request[2] = unifying_place_octet(1);
-	seal(request, sizeof(request));
-	check_hidpp_to(&tick, 1, request, sizeof(request));
+	check_hidpp_to(&tick, 1, find_request, sizeof(find_request));
 }
 
 static void test_a_keyboard_paired_after_the_last_is_forgotten_gets_the_pcs_lock_state(void)
@@ -4105,14 +4107,19 @@ static void test_the_keyboard_pressed_last_is_used_last(void)
 	CHECK(!unifying_session_used_last(&s, 0, silent));
 }
 
-static const uint8_t keyboard_and_mouse[] = {0x01, 0x02};
+static void session_with_a_keyboard_and_a_mouse(struct unifying_session *s)
+{
+	static const uint8_t types[] = {0x01, 0x02};
+
+	session_with_kinds(s, types, sizeof(types));
+}
 
 static void test_a_mouse_place_reports_its_pointer_frames(void)
 {
 	struct unifying_session s;
 	struct unifying_frame_out out;
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	send(&s, 1, left_press, sizeof(left_press), 1000, &out);
 	CHECK_EQ(out.place, 1);
 	CHECK(!out.invalid);
@@ -4127,7 +4134,7 @@ static void test_a_keyboard_place_ignores_a_pointer_frame(void)
 	struct unifying_session s;
 	struct unifying_frame_out out;
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	send(&s, 0, left_press, sizeof(left_press), 1000, &out);
 	CHECK_EQ(out.place, 0);
 	CHECK(!out.invalid);
@@ -4141,7 +4148,7 @@ static void test_a_mouse_place_refuses_a_pointer_frame_with_a_bad_checksum(void)
 	struct unifying_frame_out out;
 	uint8_t bad[sizeof(left_press)];
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	memcpy(bad, left_press, sizeof(bad));
 	bad[sizeof(bad) - 1] ^= 0x10;
 	send(&s, 1, bad, sizeof(bad), 1000, &out);
@@ -4155,7 +4162,7 @@ static void test_a_mouse_place_types_between_its_pointer_frames(void)
 	struct unifying_session s;
 	struct unifying_frame_out out;
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	send_key(&s, 1, 100, release, 1000, &out);
 	send(&s, 1, move_up_left, sizeof(move_up_left), 1010, &out);
 	CHECK_EQ(out.reports, 1);
@@ -4164,24 +4171,26 @@ static void test_a_mouse_place_types_between_its_pointer_frames(void)
 	CHECK(reports_key_held(&out.report[0], 0x04));
 }
 
-static void test_moving_a_mouse_makes_it_used(void)
-{
-	struct unifying_session s;
-	struct unifying_frame_out out;
-
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
-	send(&s, 1, move_up_left, sizeof(move_up_left), 1000, &out);
-	CHECK(s.places[1].pressed != 0);
-}
-
 static const uint8_t keep_alive_8[] = {0x00, 0x40, 0x00, 0x08, 0xb8};
 
 static void session_with_a_mouse_holding_left(struct unifying_session *s)
 {
 	struct unifying_frame_out out;
 
-	session_with_kinds(s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(s);
 	send(s, 1, keep_alive_8, sizeof(keep_alive_8), 990, &out);
+	send(s, 1, left_press, sizeof(left_press), 1000, &out);
+}
+
+static void session_with_a_mouse_holding_a_and_left(struct unifying_session *s,
+						    const uint8_t keep_alive[5])
+{
+	struct unifying_frame_out out;
+
+	session_with_a_keyboard_and_a_mouse(s);
+	send(s, 1, keep_alive, 5, 980, &out);
+	send_key(s, 1, 100, release, 985, &out);
+	send_key(s, 1, 101, press_a, 990, &out);
 	send(s, 1, left_press, sizeof(left_press), 1000, &out);
 }
 
@@ -4217,14 +4226,9 @@ static void test_a_held_button_is_released_when_the_mouse_goes_silent(void)
 static void test_a_key_release_leaves_the_same_places_button_down(void)
 {
 	struct unifying_session s;
-	struct unifying_frame_out out;
 	struct tick_result tick;
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
-	send(&s, 1, keep_alive_8, sizeof(keep_alive_8), 980, &out);
-	send_key(&s, 1, 100, release, 985, &out);
-	send_key(&s, 1, 101, press_a, 990, &out);
-	send(&s, 1, left_press, sizeof(left_press), 1000, &out);
+	session_with_a_mouse_holding_a_and_left(&s, keep_alive_8);
 	tick_unqueued(&s, 1000 + 2 * 8 + 1, &tick);
 	CHECK_EQ(tick.release, 1u << 1);
 	CHECK_EQ(tick.release_all, 0);
@@ -4236,14 +4240,9 @@ static void test_a_silent_mouse_holding_a_key_and_a_button_is_released_whole(voi
 {
 	static const uint8_t keep_alive_2000[] = {0x00, 0x40, 0x07, 0xd0, 0xe9};
 	struct unifying_session s;
-	struct unifying_frame_out out;
 	struct tick_result tick;
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
-	send(&s, 1, keep_alive_2000, sizeof(keep_alive_2000), 980, &out);
-	send_key(&s, 1, 100, release, 985, &out);
-	send_key(&s, 1, 101, press_a, 990, &out);
-	send(&s, 1, left_press, sizeof(left_press), 1000, &out);
+	session_with_a_mouse_holding_a_and_left(&s, keep_alive_2000);
 	tick_unqueued(&s, 1000 + 2 * 2000 + 1, &tick);
 	CHECK_EQ(tick.went_silent, 1u << 1);
 	CHECK_EQ(tick.release_all, 1u << 1);
@@ -4278,7 +4277,7 @@ static void test_a_silent_mouse_holding_nothing_releases_nothing(void)
 	struct unifying_frame_out out;
 	struct tick_result tick;
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	send(&s, 1, keep_alive_8, sizeof(keep_alive_8), 1000, &out);
 	tick_unqueued(&s, 1000 + 2 * UNIFYING_KEEPALIVE_DEFAULT_MS, &tick);
 	CHECK_EQ(tick.went_silent, 1u << 1);
@@ -4289,7 +4288,7 @@ static void test_a_place_has_its_devices_kind(void)
 {
 	struct unifying_session s;
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	CHECK_EQ(unifying_session_kind(&s, 0), DEVICE_KIND_KEYBOARD);
 	CHECK_EQ(unifying_session_kind(&s, 1), DEVICE_KIND_MOUSE);
 	CHECK_EQ(unifying_session_kind(&s, 2), DEVICE_KIND_KEYBOARD);
@@ -4303,7 +4302,7 @@ static void test_a_mouse_place_is_sent_no_leds(void)
 	struct tick_result tick;
 	uint32_t frames[UNIFYING_PLACES] = {0};
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	hear_place(&s, 0, 10, &out);
 	hear_place(&s, 1, 10, &out);
 	tick_queue_leds(&s, 20, true, 0x02, frames, &tick);
@@ -4321,15 +4320,11 @@ static void test_a_mouse_place_gets_the_mouse_run(void)
 	struct unifying_session s;
 	struct unifying_frame_out out;
 	struct tick_result tick;
-	uint8_t request[sizeof(find_battery_request)];
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	hear_place(&s, 1, 10, &out);
 	tick_unqueued(&s, 20, &tick);
-	memcpy(request, find_battery_request, sizeof(request));
-	request[2] = unifying_place_octet(1);
-	seal(request, sizeof(request));
-	check_hidpp_to(&tick, 1, request, sizeof(request));
+	check_hidpp_to(&tick, 1, find_battery_request, sizeof(find_battery_request));
 }
 
 static void test_a_keyboard_and_a_mouse_are_each_used_last(void)
@@ -4337,7 +4332,7 @@ static void test_a_keyboard_and_a_mouse_are_each_used_last(void)
 	struct unifying_session s;
 	struct unifying_frame_out out;
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	send_key(&s, 0, 100, release, 1000, &out);
 	send_key(&s, 0, 101, press_a, 1010, &out);
 	send(&s, 1, move_up_left, sizeof(move_up_left), 1020, &out);
@@ -4354,8 +4349,9 @@ static void test_of_two_mice_the_one_moved_last_is_used_last(void)
 	session_with_kinds(&s, mice, sizeof(mice));
 	send(&s, 0, move_up_left, sizeof(move_up_left), 1000, &out);
 	send(&s, 1, move_up_left, sizeof(move_up_left), 1010, &out);
-	CHECK(unifying_session_used_last(&s, 1, 1010));
-	CHECK(!unifying_session_used_last(&s, 0, 1010));
+	hear_place(&s, 0, 1020, &out);
+	CHECK(unifying_session_used_last(&s, 1, 1020));
+	CHECK(!unifying_session_used_last(&s, 0, 1020));
 }
 
 static void test_the_receiver_view_gives_each_place_its_kind(void)
@@ -4363,7 +4359,7 @@ static void test_the_receiver_view_gives_each_place_its_kind(void)
 	struct unifying_session s;
 	struct receiver_view v;
 
-	session_with_kinds(&s, keyboard_and_mouse, sizeof(keyboard_and_mouse));
+	session_with_a_keyboard_and_a_mouse(&s);
 	unifying_session_view(&s, 0, &v);
 	CHECK_EQ(v.devices[0].kind, DEVICE_KIND_KEYBOARD);
 	CHECK_EQ(v.devices[1].kind, DEVICE_KIND_MOUSE);
@@ -4535,7 +4531,6 @@ static void test_a_frame_left_on_the_old_places_pipe_does_not_hold_back_the_new_
 	struct unifying_frame_out out;
 	struct tick_result tick;
 	uint32_t frames[UNIFYING_PLACES] = {0};
-	uint8_t request[sizeof(find_request)];
 
 	session_with_places(&s, 2);
 	hear_place(&s, 0, 1000, &out);
@@ -4548,10 +4543,7 @@ static void test_a_frame_left_on_the_old_places_pipe_does_not_hold_back_the_new_
 	two_packets(frames, 1);
 	tick_queue(&s, 1120, frames, &tick);
 	CHECK_EQ(tick.sends, 1);
-	memcpy(request, find_request, sizeof(request));
-	request[2] = unifying_place_octet(1);
-	seal(request, sizeof(request));
-	check_hidpp_to(&tick, 1, request, sizeof(request));
+	check_hidpp_to(&tick, 1, find_request, sizeof(find_request));
 }
 
 static void test_a_keyboard_heard_for_the_first_time_gets_the_led_state(void)
@@ -5016,7 +5008,6 @@ int main(void)
 	RUN(test_a_keyboard_place_ignores_a_pointer_frame);
 	RUN(test_a_mouse_place_refuses_a_pointer_frame_with_a_bad_checksum);
 	RUN(test_a_mouse_place_types_between_its_pointer_frames);
-	RUN(test_moving_a_mouse_makes_it_used);
 	RUN(test_a_held_button_outlasts_twice_the_keep_alive);
 	RUN(test_a_held_button_is_released_when_the_mouse_goes_silent);
 	RUN(test_a_key_release_leaves_the_same_places_button_down);

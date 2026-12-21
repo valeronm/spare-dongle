@@ -1169,12 +1169,12 @@ fn forgotten_why(cause: u8, kind: Option<DeviceKind>) -> String {
 /// An event before its place's last pairing may be about the device that pairing replaced.
 fn before_last_pairing(events: &[(u32, Event)], at: usize) -> bool {
     let e = &events[at].1;
-    let last = events.iter().rposition(|(_, p)| {
-        p.slot == e.slot && matches!(p.detail, Ok(Detail::UnifyingPaired { .. }))
-    });
     // The dongle logs a new device's link up just before its pairing.
     let own = matches!(e.detail, Ok(Detail::LinkUp { .. }));
-    last.is_some_and(|last| at + usize::from(own) < last)
+    events
+        .iter()
+        .skip(at + 1 + usize::from(own))
+        .any(|(_, p)| p.slot == e.slot && matches!(p.detail, Ok(Detail::UnifyingPaired { .. })))
 }
 
 /// The event at `at` of `events`, which run up to the newest, oldest first; `stored` is as of then.
@@ -1197,11 +1197,9 @@ fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
         .iter()
         .find(|d| events_named_by_slot(protocol) && d.slot.is_some() && d.slot == e.slot);
     let named = in_slot.and_then(|d| d.name.as_deref());
-    // Firmware that sends no kind sends events for keyboards only.
-    let unit_kind = e.kind.unwrap_or(DeviceKind::Keyboard);
-    let unit = unit_kind.name();
-    let subject = named.map_or(unit.into(), |name| format!("{unit} {name}"));
-    let link = named.map_or("link".into(), |name| format!("link to {unit} {name}"));
+    let input = e.kind.map_or("input", input_word);
+    let subject = named.map_or(kind.into(), |name| format!("{kind} {name}"));
+    let link = named.map_or("link".into(), |name| format!("link to {kind} {name}"));
     match e.detail {
         Ok(Detail::Boot { reset_cause }) => {
             format!("booted, {}", reset_by(reset_cause))
@@ -1222,7 +1220,7 @@ fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
                 Protocol::Bluetooth => "keyboard disconnected".into(),
             },
             duration(gap_ms),
-            since_input(e.time_ms, since_input_s, input_word(unit_kind)),
+            since_input(e.time_ms, since_input_s, input),
             noise(e.noise)
         ),
         Ok(Detail::Survey { picked: [a, b, c] }) => format!("pairing survey picked {a} {b} {c}"),
@@ -1303,9 +1301,9 @@ fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
         },
         Ok(Detail::Reconnect { release_all: true }) => format!(
             "{subject} reconnected, held {} released",
-            match unit_kind {
-                DeviceKind::Keyboard => "keys",
-                DeviceKind::Mouse => "input",
+            match e.kind {
+                Some(DeviceKind::Keyboard) => "keys",
+                _ => "input",
             }
         ),
         Ok(Detail::Reconnect { release_all: false }) => format!("{subject} reconnected"),
@@ -1317,12 +1315,12 @@ fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
         },
         Ok(Detail::KeyboardForgotten { addr, cause }) if events_name_devices(protocol) => {
             format!(
-                "{unit} forgotten, {}{}",
+                "{kind} forgotten, {}{}",
                 device(&addr),
                 forgotten_why(cause, e.kind)
             )
         }
-        Ok(Detail::KeyboardForgotten { .. }) => format!("{unit} forgotten"),
+        Ok(Detail::KeyboardForgotten { .. }) => format!("{kind} forgotten"),
         Ok(Detail::BtConnected { addr }) => format!("{kind} {} connected", device(&addr)),
         Ok(Detail::BtDisconnected {
             reason,
@@ -1335,7 +1333,7 @@ fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
                 0x16 => "the dongle closed the link".into(),
                 reason => format!("reason {reason:#04x}"),
             },
-            since_input(e.time_ms, since_input_s, e.kind.map_or("input", input_word))
+            since_input(e.time_ms, since_input_s, input)
         ),
         Ok(Detail::BtPaired { addr, passkey }) => format!(
             "paired {kind} {} {} a passkey",
@@ -1376,7 +1374,7 @@ fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
             }
             _ => format!(
                 "{}{diverted} of {} keys diverted over HID++",
-                named.map_or(String::new(), |name| format!("keyboard {name} has ")),
+                named.map_or(String::new(), |_| format!("{subject} has ")),
                 u16::from(diverted) + u16::from(refused),
             ),
         },
@@ -2716,21 +2714,6 @@ mod tests {
                 event(EventType::KeyboardForgotten, 0x08, 0x10, 2, 0xee34_3b5e)
             ),
             "mouse forgotten, M720, address 08: it paired again"
-        );
-    }
-
-    #[test]
-    fn a_unifying_event_with_no_kind_reads_as_a_keyboards() {
-        let s = crate::protocol::tests::six_unifying_keyboards();
-        let stored = [mx_keys_in_slot_0()];
-        let unkinded = |e: Event| describe_event(&Event { kind: None, ..e }, &s, &stored);
-        assert_eq!(
-            unkinded(event(EventType::LinkLost, 0xc4, 0xff, 0xff, 2300)),
-            "keyboard MX Keys silent after 2 s, last signal -60 dBm, no key since boot, noise -"
-        );
-        assert_eq!(
-            unkinded(event(EventType::Reconnect, 1, 0, 0, 0)),
-            "keyboard MX Keys reconnected, held keys released"
         );
     }
 
