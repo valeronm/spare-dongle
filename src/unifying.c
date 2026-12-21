@@ -445,19 +445,19 @@ static void mark_heard(struct unifying_session *s, uint8_t place, int8_t rssi, u
 		out->heard = UNIFYING_HEARD_FIRST;
 		out->down_ms = (uint32_t)now_ms;
 	} else if (k->silent) {
-		out->heard = k->connect_in_silence ? UNIFYING_HEARD_WOKE : UNIFYING_HEARD_AGAIN;
+		out->heard = k->reconnecting ? UNIFYING_HEARD_WOKE : UNIFYING_HEARD_AGAIN;
 		out->down_ms = (uint32_t)(now_ms - k->silent_since_ms);
 	}
 	/* The keyboard forgets a divert whenever it reconnects, which a silence can hide. */
 	if (out->heard != UNIFYING_HEARD_NONE) {
 		hidpp_start(&k->chan.run);
 	}
-	/* A connect frame during the silence already asked for a resend. */
-	if (k->silent && !k->connect_in_silence) {
+	/* A connect frame already asked for a resend. */
+	if (out->heard == UNIFYING_HEARD_AGAIN) {
 		unifying_led_resend(&k->led);
 	}
 	k->silent = false;
-	k->connect_in_silence = false;
+	k->reconnecting = false;
 	k->heard = true;
 	k->rssi = rssi;
 }
@@ -525,14 +525,14 @@ static bool receiver_frame(struct unifying_session *s, const struct unifying_fra
 
 		out->place = place;
 		out->release = unifying_link_reconnect(&k->link, unifying_place_octet(place), f);
-		out->reconnected = true;
+		out->reconnected = out->release || (k->heard && !k->silent && !k->reconnecting);
+		k->reconnecting = true;
 		/* Until then the pairing's last reply may still be queued, and closing a pipe drops
 		 * every queued reply. */
 		if (k->newly_paired) {
 			k->newly_paired = false;
 			out->earlier = unifying_earlier_pairings(&s->pairing, place);
 		}
-		k->connect_in_silence |= k->silent;
 		hidpp_start(&k->chan.run);
 		unifying_led_resend(&k->led);
 	}

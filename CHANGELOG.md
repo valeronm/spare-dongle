@@ -29,6 +29,8 @@
   of a key.
 - The events show how a mouse's wheel was set only when it changed, where they repeated it at every
   connect.
+- In Unifying mode the events no longer show two "reconnected" lines before each line for a device
+  that woke or connected.
 - The live view's board screens highlight Enter as a key where they say what it does.
 
 ### Fixed

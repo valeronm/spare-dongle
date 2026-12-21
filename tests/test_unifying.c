@@ -3229,7 +3229,7 @@ static void test_a_connect_frame_during_the_silence_makes_it_a_wake(void)
 	tick_unqueued(&s, silent, &tick);
 	unifying_session_frame(&s, UNIFYING_PIPE_RECEIVER, connect_10, sizeof(connect_10), 0,
 			       silent + 100, nonce, fake_aes, &out);
-	CHECK(out.reconnected);
+	CHECK(!out.reconnected);
 	hear(&s, silent + 120, &out);
 	CHECK_EQ(out.heard, UNIFYING_HEARD_WOKE);
 	tick_all(&s, silence_after(&s, silent + 120), false, 0, no_frames, &tick);
@@ -3553,6 +3553,34 @@ static void connect_frame_from(struct unifying_session *s, uint8_t place, uint64
 	seal(connect, sizeof(connect));
 	unifying_session_frame(s, UNIFYING_PIPE_RECEIVER, connect, sizeof(connect), 0, now, nonce,
 			       fake_aes, out);
+}
+
+static void test_a_first_connect_after_the_dongle_starts_is_no_reconnect(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_places(&s, 1);
+	connect_frame_from(&s, 0, 1000, &out);
+	CHECK(!out.reconnected);
+	hear_place(&s, 0, 1010, &out);
+	CHECK_EQ(out.heard, UNIFYING_HEARD_FIRST);
+}
+
+static void test_a_repeated_connect_frame_is_one_reconnect(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_places(&s, 1);
+	hear_place(&s, 0, 1000, &out);
+	connect_frame_from(&s, 0, 1010, &out);
+	CHECK(out.reconnected);
+	connect_frame_from(&s, 0, 1012, &out);
+	CHECK(!out.reconnected);
+	hear_place(&s, 0, 1020, &out);
+	connect_frame_from(&s, 0, 1030, &out);
+	CHECK(out.reconnected);
 }
 
 /* Places 0 to n - 1 hold the device pair_into_place pairs. */
@@ -4282,6 +4310,40 @@ static void test_a_silent_mouse_holding_a_key_and_a_button_is_released_whole(voi
 	CHECK_EQ(tick.release_all, 1u << 1);
 	CHECK(!s.places[1].link.keyboard_down);
 	CHECK(!s.places[1].link.buttons_down);
+}
+
+static void test_a_connect_frame_just_before_the_silence_makes_it_a_wake(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct tick_result tick;
+	uint64_t silent;
+
+	session_with_places(&s, 1);
+	hear_place(&s, 0, 1000, &out);
+	silent = silence_after(&s, 1000);
+	connect_frame_from(&s, 0, silent - 1, &out);
+	CHECK(out.reconnected);
+	tick_unqueued(&s, silent, &tick);
+	CHECK_EQ(tick.went_silent, 1u << 0);
+	hear_place(&s, 0, silent + 10, &out);
+	CHECK_EQ(out.heard, UNIFYING_HEARD_WOKE);
+}
+
+static void test_a_connect_frame_in_the_silence_that_releases_a_key_is_a_reconnect(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct tick_result tick;
+	uint64_t silent;
+
+	session_holding_a_key(&s);
+	silent = silence_after(&s, 20);
+	tick_unqueued(&s, silent, &tick);
+	CHECK_EQ(tick.went_silent, 1u << 0);
+	connect_frame_from(&s, 0, silent, &out);
+	CHECK(out.release);
+	CHECK(out.reconnected);
 }
 
 static void test_a_connect_frame_releases_a_held_button(void)
@@ -5090,6 +5152,8 @@ int main(void)
 	RUN(test_a_gap_an_idle_keyboard_could_leave_is_no_silence_after_a_short_keep_alive);
 	RUN(test_a_connect_frame_during_the_silence_makes_it_a_wake);
 	RUN(test_a_connect_frame_while_connected_is_a_reconnect_not_a_wake);
+	RUN(test_a_first_connect_after_the_dongle_starts_is_no_reconnect);
+	RUN(test_a_repeated_connect_frame_is_one_reconnect);
 	RUN(test_an_unpaired_session_never_goes_silent);
 	RUN(test_a_keyboard_going_quiet_while_pairing_is_open_is_reported_silent);
 	RUN(test_silence_after_a_pairing_counts_from_its_last_frame);
@@ -5148,6 +5212,8 @@ int main(void)
 	RUN(test_a_mouse_never_found_after_a_move_has_its_button_released);
 	RUN(test_a_key_release_leaves_the_same_places_button_down);
 	RUN(test_a_silent_mouse_holding_a_key_and_a_button_is_released_whole);
+	RUN(test_a_connect_frame_just_before_the_silence_makes_it_a_wake);
+	RUN(test_a_connect_frame_in_the_silence_that_releases_a_key_is_a_reconnect);
 	RUN(test_a_connect_frame_releases_a_held_button);
 	RUN(test_forgetting_a_mouse_releases_its_button);
 	RUN(test_a_silent_mouse_holding_nothing_releases_nothing);

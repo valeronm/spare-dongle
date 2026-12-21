@@ -138,7 +138,8 @@ struct unifying_place {
 	int8_t rssi;
 	bool silent;
 	uint64_t silent_since_ms;
-	bool connect_in_silence;
+	/* A connect frame came and no other frame since; a device sends it twice. */
+	bool reconnecting;
 	/* Its pairing was saved since boot, with no connect frame since. */
 	bool newly_paired;
 	/* The session's press order at its last press; 0 before any. */
@@ -170,7 +171,7 @@ enum unifying_heard {
 	UNIFYING_HEARD_NONE,
 	UNIFYING_HEARD_FIRST,
 	UNIFYING_HEARD_AGAIN,
-	/* Heard again after a connect frame arrived during the silence. */
+	/* Heard again after the silence, a connect frame first. */
 	UNIFYING_HEARD_WOKE,
 };
 
@@ -198,6 +199,8 @@ struct unifying_frame_out {
 	/* The clock reading at the frame for UNIFYING_HEARD_FIRST; otherwise the time since the
 	 * silence was noticed. */
 	uint32_t down_ms;
+	/* Set at the first connect frame of a device heard since boot and not silent, or at any
+	 * that released what the place held. */
 	bool reconnected;
 	/* One bit per place that holds the device from an earlier pairing, set only at its first
 	 * connect frame after a new one. */
