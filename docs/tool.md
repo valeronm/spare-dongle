@@ -67,7 +67,7 @@ was set, by the dongle or by another program such as Solaar, whenever that chang
 
 `channels <a> <b> <c>` makes every NuPhy pairing offer those three channels instead of the ones the
 noise survey picks, and `channels auto` returns to the survey. The dongle keeps them in flash. A
-Unifying keyboard's channels are fixed by its firmware, so the command exists only in NuPhy mode.
+Unifying device's channels are fixed by its firmware, so the command exists only in NuPhy mode.
 
 ## Devices
 
