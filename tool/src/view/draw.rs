@@ -20,12 +20,11 @@ use super::{HISTORY_KEYS, Offer, PAIR_KEY, PROTOCOL_KEY, UPDATE_KEY};
 use crate::board::{Runs, Shown};
 use crate::flashing;
 use crate::format::{
-    ChannelRole, DEVICE_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
-    channel_role, closes_in, counted_share, describe_listed_event, device_lines, firmware_version,
-    latency, link_health, minute_latency_scale, name_parts, noise_level, noise_ruler, pairing,
-    protocol_security, sentence, share, shown_name, slot_health, slot_state, state_name,
-    status_label, uptime, usb_state, version, waiting_device, waits_for_passkey, watch_role,
-    watch_summary,
+    ChannelRole, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label, channel_role,
+    counted_share, describe_listed_event, device_lines, firmware_version, latency, link_health,
+    minute_latency_scale, name_parts, noise_level, noise_ruler, pairing, protocol_security,
+    sentence, share, shown_name, slot_health, slot_state, state_name, status_label, uptime,
+    usb_state, version, waiting_device, waits_for_passkey, watch_role, watch_summary,
 };
 use crate::platform::udev_command;
 use crate::protocol::{
@@ -520,31 +519,33 @@ fn dongle_lines(s: &Status, pairing_hidden: bool) -> Vec<Line<'static>> {
         usb_state(s.usb_live, s.usb_suspended),
         uptime(s.uptime_ms)
     );
-    let pairing = match &s.pairing_window {
+    let open = match &s.pairing_window {
         PairingWindow::Closed => None,
         PairingWindow::Open { .. } | PairingWindow::Picking { .. } => Some("open".to_string()),
-        PairingWindow::Pairing => Some(DEVICE_PAIRING.to_string()),
+        PairingWindow::Pairing => Some("device pairing".to_string()),
         PairingWindow::Picked { name, .. } => Some(shown_name(name.as_deref()).to_string()),
         PairingWindow::PasskeyAwaited(a) => Some(waits_for_passkey(waiting_device(a))),
     }
     .map(|label| match s.pairing_window.closes_in() {
-        Some(left) => format!("{label}, {}", closes_in(left)),
-        None => label,
-    })
-    .map(|label| {
-        Line::from(Span::styled(
-            format!("◉ {label}"),
-            Style::new().fg(Color::Cyan),
-        ))
+        Some(left) => format!("◉ {label}, {} s left", left.as_secs()),
+        None => format!("◉ {label}"),
     });
-    let pairing = match pairing {
-        None => keyed(PAIR_KEY, Line::from("closed")),
-        Some(open) if pairing_hidden => keyed(PAIR_KEY, open),
-        Some(open) => open,
+    let (state, key_does) = match open {
+        None => (Span::raw("closed"), Some("open pairing")),
+        Some(open) => (
+            Span::styled(open, Style::new().fg(Color::Cyan)),
+            pairing_hidden.then_some("show"),
+        ),
     };
+    let mut pairing = vec![state];
+    if let Some(does) = key_does {
+        pairing.push(Span::raw(" ("));
+        pairing.extend(key_hint(PAIR_KEY, does).spans);
+        pairing.push(Span::raw(")"));
+    }
     vec![
         status_row("dongle", [Span::raw(dongle)]),
-        status_row("pairing", pairing.spans),
+        status_row("pairing", pairing),
     ]
 }
 

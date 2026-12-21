@@ -39,7 +39,7 @@
 - Where only one device's box fits, the live view shows at the end of its title the keyboard or mouse
   it leaves out, whether that is connected, and the key that brings it up.
 - The live view shows a key beside what it acts on, in place of the bottom row: `k` and `m` in the
-  title of the box each steps, `p` before the protocol it switches, `a` before a closed pairing it
+  title of the box each steps, `p` before the protocol it switches, `a` after a closed pairing it
   opens, `[` and `]` around the channels they step, and the arrows that scroll the events and the
   chart in the title of the events and, where it has room, in the chart's legend.
 - The live view shows an update, or the conversion to SpareDongle's bootloader, beside the version in
@@ -55,6 +55,8 @@
   stopped with "Failed to initialize input reader".
 - On Linux, resizing the terminal no longer makes the live view show the dongle as disconnected with
   "Interrupted system call".
+- In the live view, `a` brings back a pairing box hidden with `esc` and leaves the running pairing as
+  it is, where it started pairing over, in Bluetooth mode with a new passkey.
 - For a dongle whose firmware is too old or too new, the tool says so and what to update, where it
   compared diagnostic protocol numbers.
 - In Unifying mode the events no longer give an earlier device's events the name of the device paired

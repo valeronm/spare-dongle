@@ -16,7 +16,7 @@ types, and flashes its firmware. `spare-dongle --help` lists the commands and ea
 
 `spare-dongle` with no arguments shows the link state, signal and counter totals, a chart of the
 per-minute history and the latest events, refreshed as they change. Some keys stand beside what they
-act on: `p` before the protocol it switches, `a` before a closed pairing it opens or an open one
+act on: `p` before the protocol it switches, `a` after a closed pairing it opens or an open one
 whose box it brings back, `[` and `]` around the channels, which step the link to its previous or
 next one, and up and down in the title of the events, which they scroll, once there are more than
 fit. Left and right, which scroll the chart, stand in its legend, or in the footer where a box is

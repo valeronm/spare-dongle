@@ -1084,11 +1084,12 @@ impl<T: Transport> Session<T> {
     }
 
     fn pair(&mut self) -> Option<Outcome> {
+        if self.pairing_hidden {
+            self.pairing_hidden = false;
+            return None;
+        }
         match self.device.pair() {
-            Ok(()) => {
-                self.pairing_hidden = false;
-                Some(Outcome::Poll)
-            }
+            Ok(()) => Some(Outcome::Poll),
             Err(e) => {
                 self.fail(&e);
                 None

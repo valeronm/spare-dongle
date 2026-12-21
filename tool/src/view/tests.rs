@@ -1747,9 +1747,9 @@ fn pairing_row(s: &Status) -> String {
 fn the_dongle_box_shows_the_pairing_window_open_or_closed_in_every_protocol() {
     for protocol in Protocol::ALL {
         let mut s = opened(status_of(protocol));
-        assert_eq!(pairing_row(&s), "pairing   ◉ open, closes in 30 s");
+        assert_eq!(pairing_row(&s), "pairing   ◉ open, 30 s left");
         s.pairing_window = PairingWindow::Closed;
-        assert_eq!(pairing_row(&s), "pairing   a closed");
+        assert_eq!(pairing_row(&s), "pairing   closed (a open pairing)");
     }
 }
 
@@ -1760,16 +1760,42 @@ fn the_pairing_row_shows_the_picked_device() {
         name: Some("MX Keys".into()),
         closes_in: Duration::from_secs(12),
     };
-    assert_eq!(pairing_row(&s), "pairing   ◉ MX Keys, closes in 12 s");
+    assert_eq!(pairing_row(&s), "pairing   ◉ MX Keys, 12 s left");
 }
 
 #[test]
 fn a_keyboard_pairing_shows_in_the_pairing_row_and_a_box() {
     let mut s = status_of(Protocol::Nuphy);
     s.pairing_window = PairingWindow::Pairing;
-    assert_eq!(pairing_row(&s), "pairing   ◉ a device is pairing");
+    assert_eq!(pairing_row(&s), "pairing   ◉ device pairing");
     let mut app = app_with(s);
     assert_eq!(boxed(&mut app)[..2], ["Pairing", "A device is pairing"]);
+    app.handle(KeyCode::Esc);
+    assert_eq!(
+        dongle_halves(&drawn_at(&mut app, 80, 24)[2]).0,
+        "pairing   ◉ device pairing (a show)"
+    );
+}
+
+#[test]
+fn the_pair_key_brings_a_hidden_pairing_box_back_and_leaves_the_window_as_it_is() {
+    let sent = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = sent.clone();
+    let mut app = app_on(
+        Device::new(
+            Fake::new(move |req| {
+                seen.set(Some(req[0]));
+                parts(req[0], req[1], &[])
+            }),
+            0,
+        ),
+        opened(status_of(Protocol::Bluetooth)),
+    );
+    app.handle(KeyCode::Esc);
+    assert!(boxed(&mut app).is_empty());
+    press(&mut app, 'a');
+    assert_eq!(boxed(&mut app)[0], "Pairing open");
+    assert_eq!(sent.get(), None);
 }
 
 #[test]
@@ -1922,12 +1948,11 @@ fn esc_hides_the_pairing_box_until_the_next_window() {
     app.handle(KeyCode::Esc);
     assert!(boxed(&mut app).is_empty());
     let terminal = drawn(&mut app);
-    let hidden = &screen(&terminal)[2];
-    assert!(
-        hidden.starts_with("│pairing   a ◉ open, closes in "),
-        "{hidden}"
+    assert_eq!(
+        dongle_halves(&screen(&terminal)[2]).0,
+        "pairing   ◉ open, 30 s left (a show)"
     );
-    assert_key(&terminal, 2, "a ◉");
+    assert_key(&terminal, 2, "a show");
     assert!(matches!(session(&mut app).pane, Pane::Devices(_)));
     refreshed_with_pairing(&mut app, Protocol::Nuphy, true);
     assert!(boxed(&mut app).is_empty());
@@ -2123,7 +2148,7 @@ fn a_tick_while_pairing_is_open_reads_only_the_status_for_its_window() {
     app.tick_window();
     assert_eq!(*sent.borrow(), [Command::Status as u8]);
     let row = pairing_row(app.connection.status().unwrap());
-    assert_eq!(row, "pairing   ◉ open, closes in 29 s");
+    assert_eq!(row, "pairing   ◉ open, 29 s left");
 }
 
 #[test]
@@ -2874,7 +2899,7 @@ fn a_view_of_80_columns_puts_the_protocols_rows_beside_the_dongles() {
     assert_eq!(
         dongle_halves(&rows[2]),
         (
-            "pairing   ◉ open, closes in 30 s".into(),
+            "pairing   ◉ open, 30 s left".into(),
             "security  no protection".into()
         )
     );
@@ -2904,8 +2929,10 @@ fn a_closed_pairing_row_highlights_the_key_that_opens_it() {
     let mut s = status_of(Protocol::Unifying);
     s.pairing_window = PairingWindow::Closed;
     let terminal = status_box(&s);
-    assert_key(&terminal, 2, "a closed");
-    assert_eq!(cell_at(&terminal, 2, "closed").fg, Color::Reset);
+    assert_key(&terminal, 2, "a open pairing");
+    for plain in ["closed", "(", "open pairing"] {
+        assert_eq!(cell_at(&terminal, 2, plain).fg, Color::Reset, "{plain}");
+    }
 }
 
 #[test]
@@ -2926,7 +2953,7 @@ fn a_view_under_80_columns_stacks_the_protocols_rows_under_the_dongles() {
         stacked,
         [
             format!("dongle    usb live   up {}", uptime(s.uptime_ms)).as_str(),
-            "pairing   a closed",
+            "pairing   closed (a open pairing)",
             "channels  [16 22 26 30 34 44 48 58 72 78]",
             "security  no protection",
         ]
@@ -3176,10 +3203,7 @@ fn the_link_state_and_signal_are_colored_by_how_good_they_are() {
     let mut weak = status_of(Protocol::Nuphy);
     held(&mut weak.device).signal = Some(-80);
     assert_eq!(cell_at(&status_box(&weak), LINK, "-80 dBm").fg, Color::Red);
-    assert_eq!(
-        cell_at(&terminal, 2, "◉ open, closes in 30 s").fg,
-        Color::Cyan
-    );
+    assert_eq!(cell_at(&terminal, 2, "◉ open, 30 s left").fg, Color::Cyan);
     let terminal = status_box(&unpaired(Protocol::Unifying));
     assert_eq!(cell_at(&terminal, LINK, "· not paired").fg, Color::Red);
 }
