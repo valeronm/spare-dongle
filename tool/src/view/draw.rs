@@ -964,6 +964,11 @@ fn version_style(seen: &Seen, carried: Option<&Carried>) -> Style {
     }
 }
 
+fn protocol_style(seen: &Seen) -> Style {
+    seen.protocol()
+        .map_or(Style::new(), |p| tone_style(Tone::Protocol(p)))
+}
+
 /// A blank line parts the dongles that open from the boards below them.
 ///
 /// An offer wider than what its row leaves at `width` continues on lines of its own, under its
@@ -1009,8 +1014,9 @@ pub(super) fn list_lines(
                 w1 = widths[1],
             );
             let runs = format!("{runs:<w2$}", w2 = widths[2]);
-            let after = format!("  {protocol:<w3$}  ", w3 = widths[3]);
-            let indent = [&lead, &runs, &after]
+            let protocol = format!("{protocol:<w3$}", w3 = widths[3]);
+            let gap = "  ";
+            let indent = [&lead, &runs, gap, &protocol, gap]
                 .map(|t| t.chars().count())
                 .iter()
                 .sum();
@@ -1022,7 +1028,10 @@ pub(super) fn list_lines(
             let row_line = Line::from(vec![
                 Span::raw(lead),
                 Span::styled(runs, version_style(&row.seen, carried)),
-                Span::raw(format!("{after}{first}").trim_end().to_string()),
+                Span::raw(gap),
+                Span::styled(protocol, protocol_style(&row.seen)),
+                Span::raw(gap),
+                Span::raw(first),
             ]);
             let parts_groups = i > 0 && rows[i - 1].opens() && !row.opens();
             parts_groups

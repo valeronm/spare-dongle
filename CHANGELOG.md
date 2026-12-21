@@ -23,6 +23,7 @@
   its serial only beside another dongle on the same board.
 - The board list colors a dongle's version green when it is up to date and yellow when it is older
   than the firmware the tool carries.
+- The board list shows each dongle's protocol in the color the live view's title gives it.
 - Flashing a dongle that already runs this release or later no longer opens its bootloader's drive on
   the PC, unless the bootloader is updated too, and starts writing sooner; `spare-dongle bootloader`
   still opens the drive.

@@ -4440,6 +4440,30 @@ fn the_list_colors_the_version_by_whether_it_is_up_to_date() {
 }
 
 #[test]
+fn the_list_shows_each_protocol_in_its_color_and_only_the_cursors_row_in_bold() {
+    let protocols = [Protocol::Nuphy, Protocol::Unifying, Protocol::Bluetooth];
+    let (mut app, _) = plugged_in(
+        None,
+        &[
+            ("AA", protocols[0]),
+            ("BB", protocols[1]),
+            ("CC", protocols[2]),
+        ],
+    );
+    app.poll();
+    let terminal = drawn(&mut app);
+    for (row, protocol) in (1..).zip(protocols) {
+        let cell = cell_at(&terminal, row, protocol.name());
+        assert_eq!(
+            cell.fg,
+            crate::style::protocol_color(protocol),
+            "{protocol:?}"
+        );
+        assert_eq!(cell.modifier.contains(Modifier::BOLD), row == 1, "{row}");
+    }
+}
+
+#[test]
 fn enter_on_a_board_without_access_installs_the_rule() {
     let (mut app, _, _) = setting_up(in_port(board::Kind::Dongle), Seen::NoAccess);
     assert!(footer(&mut app).contains("enter"), "{}", footer(&mut app));
