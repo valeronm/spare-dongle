@@ -71,7 +71,7 @@ impl std::error::Error for Lost {
 
 pub trait Transport {
     fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost>;
-    /// Returns false when nothing arrived within the timeout.
+    /// Returns false when nothing arrived, which can be before the timeout has passed.
     fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost>;
     fn reopen(&mut self) -> Result<(), Lost>;
 }
@@ -315,6 +315,18 @@ pub struct HidTransport {
     device: Option<hidapi::HidDevice>,
 }
 
+/// hidapi on Linux fails a read that a signal interrupts, and resizing the terminal sends many.
+fn unless_interrupted(read: hidapi::HidResult<usize>) -> hidapi::HidResult<usize> {
+    match read {
+        Err(hidapi::HidError::IoError { error })
+            if error.kind() == std::io::ErrorKind::Interrupted =>
+        {
+            Ok(0)
+        }
+        other => other,
+    }
+}
+
 impl HidTransport {
     fn device(&self, doing: &'static str) -> Result<&hidapi::HidDevice, Lost> {
         self.device.as_ref().ok_or_else(|| Lost {
@@ -340,9 +352,7 @@ impl Transport for HidTransport {
     fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost> {
         let doing = "reading from the dongle";
         let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-        let n = self
-            .device(doing)?
-            .read_timeout(buf, ms)
+        let n = unless_interrupted(self.device(doing)?.read_timeout(buf, ms))
             .map_err(|cause| Lost { doing, cause })?;
         Ok(n == REPORT_LEN)
     }
@@ -493,6 +503,16 @@ pub(crate) mod tests {
         let mut r = [0; REPORT_LEN];
         diagwire::error_report(&mut r, &request_of(command, seq), code, 0);
         r
+    }
+
+    #[test]
+    fn a_signal_during_a_read_reads_nothing_and_any_other_failure_stays() {
+        let failed = |kind: std::io::ErrorKind| {
+            unless_interrupted(Err(hidapi::HidError::IoError { error: kind.into() }))
+        };
+        assert_eq!(failed(std::io::ErrorKind::Interrupted).unwrap(), 0);
+        assert!(failed(std::io::ErrorKind::NotConnected).is_err());
+        assert_eq!(unless_interrupted(Ok(REPORT_LEN)).unwrap(), REPORT_LEN);
     }
 
     #[test]

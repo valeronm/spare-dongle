@@ -44,6 +44,8 @@
 
 - On macOS the tool runs with its input from `/dev/tty`, as the installer opens it, where it
   stopped with "Failed to initialize input reader".
+- On Linux, resizing the terminal no longer makes the live view show the dongle as disconnected with
+  "Interrupted system call".
 - For a dongle whose firmware is too old or too new, the tool says so and what to update, where it
   compared diagnostic protocol numbers.
 - In Unifying mode the events no longer give an earlier device's events the name of the device paired
