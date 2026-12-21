@@ -1599,7 +1599,7 @@ fn the_bracket_keys_move_to_the_neighbouring_channel() {
     assert_eq!(sent.get(), Some(65));
     assert_eq!(
         footer(&mut app),
-        "moved from channel 62 to channel 65; the keyboard follows on its next send"
+        "moved from channel 62 to channel 65; the device follows on its next send"
     );
     assert_eq!(history(&mut app).status.channel, 65);
     let mut status = status_of(Protocol::Nuphy);
@@ -1622,7 +1622,9 @@ fn a_refused_move_shows_why() {
     let shown = boxed(&mut app);
     assert_eq!(shown[0], "Failed");
     assert!(
-        shown[1].starts_with("the dongle refused Move: it moves the link only"),
+        shown[1..3]
+            .join(" ")
+            .starts_with("the dongle refused Move: it moves the link only with a device paired"),
         "{shown:?}"
     );
 }
@@ -1709,10 +1711,10 @@ fn a_keyboard_pairing_shows_in_the_dongle_row_and_a_box() {
     assert!(
         dongle_lines(Some(&s))[0]
             .to_string()
-            .ends_with("   ◉ a keyboard is pairing")
+            .ends_with("   ◉ a device is pairing")
     );
     let mut app = app_with(s);
-    assert_eq!(boxed(&mut app)[..2], ["Pairing", "A keyboard is pairing"]);
+    assert_eq!(boxed(&mut app)[..2], ["Pairing", "A device is pairing"]);
 }
 
 #[test]
@@ -2873,6 +2875,14 @@ fn the_device_title_ends_at_the_kind_before_the_keyboard_sent_its_name() {
     let rows = screen(&status_box(&unnamed));
     let title = &rows[CHANNELS_DEVICE_TITLE_ROW];
     assert!(title.starts_with("┌ ⌨ keyboard ─"), "{title}");
+}
+
+#[test]
+fn an_empty_unifying_dongles_box_is_titled_for_any_device() {
+    let s = unpaired(Protocol::Unifying);
+    assert_eq!(device_title(&s, &s.device, None).to_string(), "device");
+    let s = unpaired(Protocol::Nuphy);
+    assert_eq!(device_title(&s, &s.device, None).to_string(), "⌨ keyboard");
 }
 
 #[test]

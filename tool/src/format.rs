@@ -398,7 +398,7 @@ pub fn moved(from: u8, to: u8) -> String {
     if from == to {
         format!("the link is already on channel {to}")
     } else {
-        format!("moved from channel {from} to channel {to}; the keyboard follows on its next send")
+        format!("moved from channel {from} to channel {to}; the device follows on its next send")
     }
 }
 
@@ -715,7 +715,7 @@ pub fn link_health(s: &Status) -> LinkHealth {
         .unwrap_or(LinkHealth::NotPaired)
 }
 
-pub const KEYBOARD_PAIRING: &str = "a keyboard is pairing";
+pub const DEVICE_PAIRING: &str = "a device is pairing";
 
 fn health_name(health: LinkHealth) -> &'static str {
     match health {
@@ -1055,8 +1055,8 @@ pub fn bucket_label(bucket: u8) -> String {
 
 pub fn watch_summary(w: &Watch) -> String {
     let counted = match (w.home, w.threshold) {
-        (None, _) => return "no keyboard link, so the dongle makes no moves".into(),
-        (Some(_), None) => "no recent keyboard packet, so no noise counts".into(),
+        (None, _) => return "no device link, so the dongle makes no moves".into(),
+        (Some(_), None) => "no recent packet, so no noise counts".into(),
         (Some(_), Some(t)) => format!("noise at {} dBm or louder counts", bucket_label(t)),
     };
     if w.paused {

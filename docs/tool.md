@@ -18,7 +18,7 @@ types, and flashes its firmware. `spare-dongle --help` lists the commands and ea
 per-minute history and the latest events, refreshed as they change. Its footer lists the keys: the
 arrow keys scroll the chart and the events, `n` takes a noise map and `c` shows the noise on each
 channel that decides the next channel move, each in place of the chart until `esc`. The view can
-also open pairing, step the link to the keyboard's next or previous channel, switch the protocol,
+also open pairing, step the link to its next or previous channel, switch the protocol,
 restart the dongle into its firmware or its bootloader, and clear the history.
 
 With several boards plugged in, the view opens on the board list, or on the board `--serial` names,
@@ -39,7 +39,7 @@ waited for by its serial until `tab` moves on.
 - `events`: the latest events, oldest first, among them every channel move with the noise on both
   channels.
 - `noise`: a noise map of every channel.
-- `moves`: the noise on each of the keyboard's channels, which decides the dongle's next move.
+- `moves`: the noise on each of the link's channels, which decides the dongle's next move.
 
 The history lives in the dongle's RAM, so it covers only the time since the dongle was last plugged
 in, reset or switched to the other protocol. A noise map takes the same noise survey as NuPhy
@@ -57,7 +57,7 @@ records how many keys the dongle diverted over HID++, or what stopped it.
 - `pair` opens pairing for 30 seconds. A Unifying dongle that stores six devices refuses it, for a
   device paired again too, until one is forgotten. A device paired again replaces its old entry once
   it connects.
-- `move <channel>` moves the link to one of the keyboard's channels, until the dongle moves it again
+- `move <channel>` moves the link to one of its channels, until the dongle moves it again
   or restarts.
 - `protocol` shows the protocol the dongle runs; `protocol nuphy`, `unifying` or `bluetooth`
   switches it, and the tool waits for the dongle to come back in the new one.

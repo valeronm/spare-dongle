@@ -82,7 +82,7 @@ enum Cmd {
         #[arg(long = "yes", hide = true)]
         _yes: bool,
     },
-    /// The noise on the keyboard's channels that the dongle decides its moves from
+    /// The noise on the link's channels that the dongle decides its moves from
     Moves,
     /// Set the three channels every pairing offers, or `auto` to pick them by survey
     Channels {
@@ -105,9 +105,9 @@ enum Cmd {
         #[command(flatten)]
         confirm: Confirm,
     },
-    /// Move the link to one of the keyboard's channels until the dongle moves it again or reboots
+    /// Move the link to one of its channels until the dongle moves it again or reboots
     Move {
-        /// One of the keyboard's channels
+        /// One of the link's channels
         channel: u8,
     },
     /// Restart the dongle firmware

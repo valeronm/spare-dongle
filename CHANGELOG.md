@@ -24,6 +24,9 @@
 - Flashing a dongle that already runs this release or later no longer opens its bootloader's drive on
   the PC, unless the bootloader is updated too, and starts writing sooner; `spare-dongle bootloader`
   still opens the drive.
+- The tool's messages and help about a channel move, a running pairing, a reboot and a Unifying
+  dongle with nothing paired speak of a device instead of a keyboard, and of a key or button instead
+  of a key.
 - The live view's board screens highlight Enter as a key where they say what it does.
 
 ### Fixed

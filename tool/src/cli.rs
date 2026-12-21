@@ -18,9 +18,9 @@ use crate::format::{
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
-    Action, Counter, Detail, DeviceKind, ErrorCode, Link, Minute, NOISE_BUCKETS, NoiseChannel,
-    PairingWindow, Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown, Status,
-    StoredDevice, Watch, ZephyrBoard, shown_slots,
+    Action, Counter, Detail, ErrorCode, Link, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow,
+    Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown, Status, StoredDevice, Watch,
+    ZephyrBoard, shown_slots,
 };
 use crate::{convert, flashing};
 use crate::{format, images, style, uf2};
@@ -100,7 +100,7 @@ fn labeled(rows: Vec<(&str, String)>) -> Vec<String> {
 
 fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, String)> {
     let Some(dev) = &d.held else {
-        return vec![(slot.kind.name(), "not paired".into())];
+        return vec![(s.kind_name(d.slot), "not paired".into())];
     };
     let (label, details) = match (&s.link, &dev.unifying) {
         (_, Some(k)) => {
@@ -181,7 +181,7 @@ pub fn open_nuphy(
 fn window_state(window: &PairingWindow) -> String {
     let detail = match window {
         PairingWindow::Closed => return "closed".into(),
-        PairingWindow::Pairing => return format::KEYBOARD_PAIRING.into(),
+        PairingWindow::Pairing => return format::DEVICE_PAIRING.into(),
         PairingWindow::Open { .. } => None,
         PairingWindow::Picking { sole: None, .. } => {
             Some("waiting for a device to be picked".into())
@@ -514,10 +514,10 @@ fn counter_columns(protocol: Protocol, get: impl Fn(Counter) -> Option<u16>) -> 
 }
 
 /// The noise, of variable width, goes last.
-fn minute_line(protocol: Protocol, m: &Minute, device: Option<DeviceKind>) -> String {
+fn minute_line(protocol: Protocol, m: &Minute, device: Option<&str>) -> String {
     counter_columns(protocol, |counter| m.get(counter))
         .into_iter()
-        .chain(device.map(|kind| format!("{}: {}", kind.name(), device_line(protocol, &m.device))))
+        .chain(device.map(|kind| format!("{kind}: {}", device_line(protocol, &m.device))))
         .chain([format::noise(m.noise)])
         .collect::<Vec<_>>()
         .join("  ")
@@ -604,10 +604,7 @@ fn shared_rows<T: Transport>(
     let protocol = s.protocol();
     // Every slot's reply carries the link-wide fields.
     let slot = shown_slots(&s.slots)[0];
-    let device = s
-        .slot(slot)
-        .map(|slot| slot.kind)
-        .filter(|_| protocol != Protocol::Bluetooth);
+    let device = (protocol != Protocol::Bluetooth).then(|| s.kind_name(slot));
     minute_rows(dev, s, slot, minutes, |m| minute_line(protocol, m, device))
 }
 
@@ -803,7 +800,7 @@ pub fn action<T: Transport>(dev: &mut Device<T>, action: Action, yes: bool) -> R
     if confirm(&action_question(action), yes)? {
         dev.action(action)?;
         let done = match action {
-            Action::Reboot => "rebooting; the keyboard reconnects by itself",
+            Action::Reboot => "rebooting; its devices reconnect by themselves",
             Action::Bootloader => "in the bootloader; flash it or replug it",
             Action::Clear => "cleared",
             Action::Reset => "erased; the dongle reboots as new",
@@ -1536,7 +1533,7 @@ mod tests {
         };
         assert_eq!(
             moves_lines(&w, &s)[0],
-            "no keyboard link, so the dongle makes no moves"
+            "no device link, so the dongle makes no moves"
         );
         let w = Watch {
             home: Some(41),
@@ -1544,7 +1541,7 @@ mod tests {
         };
         assert_eq!(
             moves_lines(&w, &s)[0],
-            "no recent keyboard packet, so no noise counts"
+            "no recent packet, so no noise counts"
         );
     }
 
@@ -1999,7 +1996,7 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(err.contains("release every key"), "{err}");
+        assert!(err.contains("release every key and button"), "{err}");
     }
 
     #[test]
@@ -2061,7 +2058,7 @@ mod tests {
         s.pairing_window = PairingWindow::Pairing;
         assert_eq!(
             lines(&s)[4],
-            "pairing   a keyboard is pairing, offers channels 62 52 44, set by hand"
+            "pairing   a device is pairing, offers channels 62 52 44, set by hand"
         );
     }
 
@@ -2128,10 +2125,10 @@ mod tests {
     }
 
     #[test]
-    fn a_unifying_status_with_no_keyboard_paired_says_its_slot_is_not_paired() {
+    fn a_unifying_status_with_nothing_paired_says_no_device_is_paired() {
         let lines = lines(&unpaired(Protocol::Unifying));
         assert!(
-            lines.contains(&"keyboard  not paired".to_string()),
+            lines.contains(&"device    not paired".to_string()),
             "{lines:#?}"
         );
         assert_eq!(lines[3], "link      not paired");
@@ -2222,7 +2219,7 @@ mod tests {
 
     #[test]
     fn a_history_line_lists_the_link_wide_counters_then_the_one_keyboards() {
-        let keyboard = Some(DeviceKind::Keyboard);
+        let keyboard = Some("keyboard");
         assert_eq!(
             minute_line(Protocol::Nuphy, &minute(), keyboard),
             "invalid   1  dropped   0  usb-retries   5  keyboard: packets   120  losses   3  gaps   4  signal -  latency -  noise -"
@@ -2295,6 +2292,16 @@ mod tests {
             shared_rows(&mut history_dev(), &history_status(), 2).unwrap(),
             [(1440, row.to_string()), (1441, row.to_string())]
         );
+    }
+
+    #[test]
+    fn an_empty_unifying_dongles_history_names_no_keyboard() {
+        let s = Status {
+            minute_next: history_status().minute_next,
+            ..unpaired(Protocol::Unifying)
+        };
+        let rows = shared_rows(&mut history_dev(), &s, 1).unwrap();
+        assert!(rows[0].1.contains("  device: packets "), "{rows:?}");
     }
 
     #[test]

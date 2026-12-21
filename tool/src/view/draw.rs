@@ -19,7 +19,7 @@ use super::modal::{HINT_COLOR, flow, key_span, words};
 use crate::board::{Runs, Shown};
 use crate::flashing;
 use crate::format::{
-    ChannelRole, KEYBOARD_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
+    ChannelRole, DEVICE_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
     channel_role, closes_in, counted_share, describe_listed_event, device_lines, device_security,
     firmware_version, latency, link_health, minute_latency_scale, name_parts, noise_level,
     noise_ruler, pairing_picked, sentence, share, slot_health, slot_state, state_name,
@@ -409,7 +409,7 @@ pub(super) fn device_title(
     place: Option<(usize, usize)>,
 ) -> Line<'static> {
     let kind = s.kind_name(d.slot);
-    let mut kind = match s.slot(d.slot).and_then(|slot| kind_icon(slot.kind)) {
+    let mut kind = match s.kind(d.slot).and_then(kind_icon) {
         Some(icon) => format!("{icon} {kind}"),
         None => kind.to_string(),
     };
@@ -447,7 +447,7 @@ pub(super) fn dongle_lines(status: Option<&Status>) -> Vec<Line<'static>> {
         PairingWindow::Open { .. } | PairingWindow::Picking { .. } => {
             Some("pairing open".to_string())
         }
-        PairingWindow::Pairing => Some(KEYBOARD_PAIRING.to_string()),
+        PairingWindow::Pairing => Some(DEVICE_PAIRING.to_string()),
         PairingWindow::Picked { name, .. } => Some(pairing_picked(name.as_deref())),
         PairingWindow::PasskeyAwaited(a) => Some(waits_for_passkey(waiting_device(a))),
     }

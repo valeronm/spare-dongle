@@ -61,10 +61,10 @@ impl ErrorText for ErrorCode {
             Self::Store => "saving to flash failed",
             Self::WrongProtocol => "not available in the protocol the dongle runs",
             Self::NotMovable => {
-                "it moves the link only with a keyboard paired, pairing closed and the host awake"
+                "it moves the link only with a device paired, pairing closed and the host awake"
             }
             Self::KeyHeld => {
-                "a key stayed down for a second, and a move then would lose its release: release every key and move again"
+                "a key or button stayed down for a second, and a move then would lose its release: release every key and button and move again"
             }
             Self::ListFull => {
                 concat!(
@@ -677,9 +677,15 @@ impl Status {
         self.slots.get(usize::from(slot))
     }
 
-    /// The kind of device the slot holds, "device" for a slot the status does not list.
+    /// None for an empty Unifying slot, which takes any kind, and for a slot the status does not list.
+    pub fn kind(&self, slot: u8) -> Option<DeviceKind> {
+        self.slot(slot)
+            .filter(|s| s.holds_device() || self.protocol() != Protocol::Unifying)
+            .map(|s| s.kind)
+    }
+
     pub fn kind_name(&self, slot: u8) -> &'static str {
-        self.slot(slot).map_or("device", |s| s.kind.name())
+        self.kind(slot).map_or("device", DeviceKind::name)
     }
 
     pub fn connected(&self, slot: u8) -> bool {

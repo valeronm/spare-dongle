@@ -22,7 +22,7 @@ use modal::*;
 
 use crate::device::{self, Device, Lost, Transport};
 use crate::format::{
-    KEYBOARD_PAIRING, LinkHealth, Tone, closes_in, device_at, heard_lines, pairing_how,
+    DEVICE_PAIRING, LinkHealth, Tone, closes_in, device_at, heard_lines, pairing_how,
     pairing_picked, passkey_prompt, sentence, slot_health, sole_pairs_in,
 };
 use crate::protocol::{
@@ -1256,7 +1256,7 @@ impl<T: Transport> Session<T> {
         let closing = |left: Duration| vec![paragraph(&sentence(&closes_in(left)))];
         let (title, body) = match window {
             PairingWindow::Closed => return None,
-            PairingWindow::Pairing => ("Pairing", vec![paragraph(&sentence(KEYBOARD_PAIRING))]),
+            PairingWindow::Pairing => ("Pairing", vec![paragraph(&sentence(DEVICE_PAIRING))]),
             PairingWindow::Open { closes_in: left }
             | PairingWindow::Picking {
                 closes_in: left, ..
