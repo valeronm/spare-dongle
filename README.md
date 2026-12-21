@@ -97,7 +97,7 @@ from the command line, and a source checkout has it in `tools/udev`.
 
 `spare-dongle` with no arguments lists every board plugged in, with what each runs and what it
 needs. To set up a board waiting in its bootloader, or a new board still running its factory
-program, open it and press Enter: the tool installs SpareDongle's bootloader and firmware, then
+program, open it and press `enter`: the tool installs SpareDongle's bootloader and firmware, then
 asks which protocol the dongle receives. In a stock Adafruit bootloader a Pro Micro and a SuperMini
 look alike, so the tool asks which one the board is first. For a dongle running an older version,
 the live view shows the update; press `u` to install it.
@@ -156,7 +156,7 @@ input of each. Run `spare-dongle pair` and put the keyboard or mouse in Bluetoot
 tool lists the devices it hears in pairing mode, each keeping its number; type the number of yours,
 or wait 5 seconds while it is the only one listed, as for a keyboard paired again.
 If the device asks for a passkey, the tool prints six digits to type on the keyboard and press
-Enter, or for a Logi Bolt mouse ten clicks. A keyboard with no passkey step, such as the Air75 V2,
+`enter`, or for a Logi Bolt mouse ten clicks. A keyboard with no passkey step, such as the Air75 V2,
 and most mice pair without one. Running `pair` again after a failed attempt gives a new passkey.
 Opening pairing keeps the connected devices, and a device that pairs with four connected takes the
 place of the one used longest ago, never the keyboard or mouse used last.

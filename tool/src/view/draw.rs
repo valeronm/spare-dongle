@@ -14,9 +14,9 @@ use ratatui::{
     },
 };
 
-use super::Offer;
 use super::history::{History, SlotHistory, events_window};
-use super::modal::{HINT_COLOR, flow, key_span, words};
+use super::modal::{flow, key_hint, key_span, words};
+use super::{HISTORY_KEYS, Offer, PAIR_KEY, PROTOCOL_KEY, UPDATE_KEY};
 use crate::board::{Runs, Shown};
 use crate::flashing;
 use crate::format::{
@@ -43,7 +43,7 @@ pub(super) const TIME_AXIS_ROWS: u16 = 1;
 pub(super) const PANEL_MIN_WIDTH: u16 = 49;
 /// The longest dongle row over a live USB link, up for less than 100 days.
 const DONGLE_COLUMN: u16 = 36;
-/// The channels row at its longest: a moved NuPhy keyboard's channels and the one in use.
+/// The longest channels row while the link is on one of the device's own channels.
 const PROTOCOL_COLUMN: u16 = 41;
 const COLUMN_GAP: u16 = 1;
 pub(super) const SEPARATOR: &str = "   ";
@@ -376,17 +376,16 @@ pub(super) struct Among {
 }
 
 fn offer_spans(offer: &Offer) -> Vec<Span<'static>> {
-    let change = match offer {
-        Offer::Update(seen::Behind::Firmware(to) | seen::Behind::Both(to)) => {
-            format!(" → {} ", version(*to))
+    let (joint, installs) = match offer {
+        Offer::Update(seen::Behind::Firmware(to) | seen::Behind::Both(to)) => (" → ", version(*to)),
+        Offer::Update(seen::Behind::Bootloader) | Offer::Convert => {
+            (", ", "new bootloader".to_string())
         }
-        Offer::Update(seen::Behind::Bootloader) | Offer::Convert => ", new bootloader ".into(),
         Offer::SetUp | Offer::Udev => return Vec::new(),
     };
-    vec![
-        Span::raw(change),
-        Span::styled("u", Style::new().fg(HINT_COLOR)),
-    ]
+    let mut spans = vec![Span::raw(joint)];
+    spans.extend(key_hint(UPDATE_KEY, &installs).spans);
+    spans
 }
 
 pub(super) fn dongle_title(
@@ -404,6 +403,7 @@ pub(super) fn dongle_title(
             .spans
             .extend(offer.map(offer_spans).unwrap_or_default());
         title.push_span(Span::raw(TITLE_SEPARATOR));
+        title.push_span(key_span(format!("{PROTOCOL_KEY} ")));
         title.push_span(Span::styled(
             s.protocol().name(),
             BOLD.fg(protocol_color(s.protocol())),
@@ -425,7 +425,10 @@ pub(super) fn toned_line(parts: Vec<(String, Tone)>) -> Line<'static> {
 }
 
 pub(super) fn toned(text: String, tone: Tone) -> Span<'static> {
-    Span::styled(text, tone_style(tone))
+    match tone {
+        Tone::Number => key_span(text),
+        _ => Span::styled(text, tone_style(tone)),
+    }
 }
 
 /// `place` is the panel's place among the devices of its kind and their count.
@@ -434,6 +437,19 @@ pub(super) fn device_title(
     d: &SlotStatus,
     place: Option<(usize, usize)>,
 ) -> Line<'static> {
+    let mut title = device_name(s, d, place);
+    if let Some(b) = d.held.as_ref().and_then(|dev| dev.battery) {
+        title.push_span(Span::raw(format!("{TITLE_SEPARATOR}{}", battery(b))));
+    }
+    title
+}
+
+pub(super) fn keyed(key: impl std::fmt::Display, mut title: Line<'static>) -> Line<'static> {
+    title.spans.insert(0, key_span(format!("{key} ")));
+    title
+}
+
+fn device_name(s: &Status, d: &SlotStatus, place: Option<(usize, usize)>) -> Line<'static> {
     let kind = s.kind_name(d.slot);
     let mut kind = match s.kind(d.slot).and_then(kind_icon) {
         Some(icon) => format!("{icon} {kind}"),
@@ -443,24 +459,62 @@ pub(super) fn device_title(
         kind.push_str(&format!(" {at} of {of}"));
     }
     let mut parts = vec![(kind, Tone::Plain)];
-    if let Some(dev) = &d.held {
-        if let Some(name) = &dev.name {
-            parts.push((TITLE_SEPARATOR.into(), Tone::Plain));
-            parts.extend(name_parts(name, dev.pairing.is_some_and(|p| p.bolt)));
-        }
-        if let Some(b) = dev.battery {
-            parts.push((format!("{TITLE_SEPARATOR}{}", battery(b)), Tone::Plain));
-        }
+    if let Some(dev) = &d.held
+        && let Some(name) = &dev.name
+    {
+        parts.push((TITLE_SEPARATOR.into(), Tone::Plain));
+        parts.extend(name_parts(name, dev.pairing.is_some_and(|p| p.bolt)));
     }
     toned_line(parts)
+}
+
+/// The device a lone card hides, after the `key` that shows it: its kind alone where the whole
+/// title takes more than `room` columns.
+pub(super) fn hidden_title(
+    s: &Status,
+    d: &SlotStatus,
+    place: Option<(usize, usize)>,
+    key: char,
+    room: usize,
+) -> Line<'static> {
+    let health = s
+        .slot(d.slot)
+        .map_or(LinkHealth::NotPaired, |slot| slot_health(s, slot));
+    let title = |name: Line<'static>| {
+        let mut title = keyed(key, name);
+        title.push_span(Span::styled(
+            format!(" {}", link_icon(health)),
+            Style::new().fg(link_color(health)),
+        ));
+        padded(title)
+    };
+    let whole = title(device_name(s, d, place));
+    if whole.width() <= room {
+        whole
+    } else {
+        title(s.kind_name(d.slot).into())
+    }
+}
+
+/// Draws `hidden` at the end of a card's top border, over the end of a title that reaches it.
+pub(super) fn draw_hidden_title(f: &mut Frame, card: Rect, hidden: Line<'static>) {
+    let width = u16::try_from(hidden.width()).unwrap_or(u16::MAX);
+    let [_, end, _] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(width),
+        Constraint::Length(1),
+    ])
+    .areas(Rect { height: 1, ..card });
+    f.render_widget(hidden, end);
 }
 
 pub(super) fn panels_fitting(width: u16) -> usize {
     usize::from(width / PANEL_MIN_WIDTH).max(1)
 }
 
-/// The rows about the dongle itself, the same in every protocol.
-fn dongle_lines(s: &Status) -> Vec<Line<'static>> {
+/// The rows about the dongle itself, the same in every protocol. `pairing_hidden` is set while the
+/// pairing box is hidden, which the pairing key brings back.
+fn dongle_lines(s: &Status, pairing_hidden: bool) -> Vec<Line<'static>> {
     let dongle = format!(
         "usb {}{SEPARATOR}up {}",
         usb_state(s.usb_live, s.usb_suspended),
@@ -477,12 +531,20 @@ fn dongle_lines(s: &Status) -> Vec<Line<'static>> {
         Some(left) => format!("{label}, {}", closes_in(left)),
         None => label,
     })
-    .map_or(Span::raw("closed"), |label| {
-        Span::styled(format!("◉ {label}"), Style::new().fg(Color::Cyan))
+    .map(|label| {
+        Line::from(Span::styled(
+            format!("◉ {label}"),
+            Style::new().fg(Color::Cyan),
+        ))
     });
+    let pairing = match pairing {
+        None => keyed(PAIR_KEY, Line::from("closed")),
+        Some(open) if pairing_hidden => keyed(PAIR_KEY, open),
+        Some(open) => open,
+    };
     vec![
         status_row("dongle", [Span::raw(dongle)]),
-        status_row("pairing", [pairing]),
+        status_row("pairing", pairing.spans),
     ]
 }
 
@@ -490,7 +552,10 @@ fn dongle_lines(s: &Status) -> Vec<Line<'static>> {
 fn protocol_lines(s: &Status) -> Vec<Line<'static>> {
     let mut rows = Vec::new();
     if s.protocol().has_esb() {
-        rows.push(status_row("channels", channel_spans(s)));
+        let mut channels = channel_spans(s);
+        channels.insert(0, key_span("["));
+        channels.push(key_span("]"));
+        rows.push(status_row("channels", channels));
     }
     if let Some(rating) = protocol_security(s.protocol()) {
         rows.push(status_row("security", [toned(rating.into(), Tone::Weak)]));
@@ -500,11 +565,15 @@ fn protocol_lines(s: &Status) -> Vec<Line<'static>> {
 
 /// The dongle box's columns in a box `width` wide inside its borders: the protocol's rows beside
 /// the dongle's where both fit, under them elsewhere.
-pub(super) fn dongle_columns(status: Option<&Status>, width: u16) -> Vec<Vec<Line<'static>>> {
+pub(super) fn dongle_columns(
+    status: Option<&Status>,
+    pairing_hidden: bool,
+    width: u16,
+) -> Vec<Vec<Line<'static>>> {
     let Some(s) = status else {
         return vec![vec![Line::from("disconnected")]];
     };
-    let mut dongle = dongle_lines(s);
+    let mut dongle = dongle_lines(s, pairing_hidden);
     let protocol = protocol_lines(s);
     if width >= DONGLE_COLUMN + COLUMN_GAP + PROTOCOL_COLUMN && !protocol.is_empty() {
         return vec![dongle, protocol];
@@ -513,11 +582,14 @@ pub(super) fn dongle_columns(status: Option<&Status>, width: u16) -> Vec<Vec<Lin
     vec![dongle]
 }
 
-/// Draws `dongle_columns`, the second in line with the second panel where that leaves it room.
+/// Draws `dongle_columns`, the second whole, and in line with the second panel where that leaves it
+/// room.
 pub(super) fn draw_dongle_columns(f: &mut Frame, area: Rect, columns: Vec<Vec<Line<'static>>>) {
     // Two borders stand between the texts of adjacent panels.
     let panel = area.width.saturating_sub(2) / 2;
-    let second = Constraint::Length(panel.max(PROTOCOL_COLUMN));
+    let longest = columns.last().into_iter().flatten().map(Line::width).max();
+    let longest = u16::try_from(longest.unwrap_or(0)).unwrap_or(u16::MAX);
+    let second = Constraint::Length(panel.max(PROTOCOL_COLUMN).max(longest));
     let widths = [Constraint::Fill(1), second];
     let areas = Layout::horizontal(&widths[..columns.len()])
         .spacing(COLUMN_GAP)
@@ -609,15 +681,9 @@ fn divider(caption: Line<'static>, width: u16) -> Line<'static> {
     line
 }
 
-/// Draws the part of a device's card under its rows, whose borders the rows' box continues.
-pub(super) fn draw_history(
-    f: &mut Frame,
-    area: Rect,
-    history: Option<&History>,
-    slot: Option<&SlotHistory>,
-) -> usize {
-    let protocol = history.map(|h| h.status.protocol());
-    let title = legend(
+/// The chart's legend, after the keys that scroll it where `keys` is set.
+pub(super) fn signal_legend(keys: bool) -> Line<'static> {
+    let line = legend(
         "signal dBm",
         "━ ",
         SIGNAL_LINES
@@ -625,6 +691,29 @@ pub(super) fn draw_history(
             .rev()
             .map(|&(name, color, _)| (name, color)),
     );
+    if keys {
+        keyed(HISTORY_KEYS, line)
+    } else {
+        line
+    }
+}
+
+/// Whether a card `width` wide has room for the chart's keys beside its whole legend.
+pub(super) fn history_keys_fit(width: u16) -> bool {
+    // The borders, and the rule and the blank before the legend.
+    signal_legend(true).width() + 4 <= usize::from(width)
+}
+
+/// Draws the part of a device's card under its rows, whose borders the rows' box continues, with
+/// the keys that scroll it where `keys` is set.
+pub(super) fn draw_history(
+    f: &mut Frame,
+    area: Rect,
+    history: Option<&History>,
+    slot: Option<&SlotHistory>,
+    keys: bool,
+) -> usize {
+    let protocol = history.map(|h| h.status.protocol());
     let rf: Vec<&Strip> = strips(protocol, Group::Rf).collect();
     let delivery: Vec<&Strip> = strips(protocol, Group::Delivery).collect();
     let block = Block::new().borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM);
@@ -632,7 +721,7 @@ pub(super) fn draw_history(
         Layout::vertical([Constraint::Length(DIVIDER_ROWS), Constraint::Fill(1)])
             .areas(block.inner(area));
     f.render_widget(block, area);
-    f.render_widget(divider(title, legend_row.width), legend_row);
+    f.render_widget(divider(signal_legend(keys), legend_row.width), legend_row);
     let [gutter, axis_line, plot] = Layout::horizontal([
         Constraint::Length(GUTTER),
         Constraint::Length(1),
@@ -841,16 +930,20 @@ pub(super) fn draw_events(f: &mut Frame, area: Rect, history: Option<&History>) 
     };
     let events = &history.events;
     let shown = events_window(events, history.events_top, rows);
-    let title = if shown.end == events.len() {
-        "events".to_string()
-    } else {
-        format!(
-            "events, {}–{} of {} (Home for newest)",
+    let mut title = Line::from("events");
+    if !shown.is_empty() && shown.len() < events.len() {
+        title = keyed("↑/↓", title);
+    }
+    if shown.end != events.len() {
+        title.push_span(Span::raw(format!(
+            ", {}–{} of {} (",
             events.len() - shown.end + 1,
             events.len() - shown.start,
             events.len()
-        )
-    };
+        )));
+        title.push_span(key_span("home"));
+        title.push_span(Span::raw(" for newest)"));
+    }
     let items: Vec<ListItem> = shown
         .rev()
         .map(|i| {
@@ -983,12 +1076,14 @@ pub(super) fn draw_list(
 /// A part of a board screen: prose wraps, a command keeps its line.
 pub(super) enum Said {
     Prose(String),
-    /// Prose ending in what the Enter key does, after `before`.
+    /// Prose ending in what the enter key does, after `before`.
     Enter {
         before: Option<String>,
         does: &'static str,
     },
     Command(String),
+    /// One of the things to pick, with the number that picks it.
+    Pick(usize, String),
 }
 
 /// Why the last thing done to the board failed.
@@ -1208,12 +1303,18 @@ pub(super) fn draw_board(
             Said::Prose(text) => words(&text),
             Said::Enter { before, does } => {
                 let mut pieces = before.as_deref().map(words).unwrap_or_default();
-                pieces.push(key_span("Enter".into(), HINT_COLOR));
+                pieces.push(key_span("enter"));
                 pieces.extend(words(does));
                 pieces
             }
             Said::Command(command) => {
                 lines.push(indented(Line::from(command)));
+                continue;
+            }
+            Said::Pick(number, what) => {
+                let mut pick = key_hint(number.to_string(), &format!(" {what}"));
+                pick.spans.insert(0, Span::raw("  "));
+                lines.push(indented(pick));
                 continue;
             }
         };

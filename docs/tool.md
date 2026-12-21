@@ -15,11 +15,14 @@ types, and flashes its firmware. `spare-dongle --help` lists the commands and ea
 ## Live view
 
 `spare-dongle` with no arguments shows the link state, signal and counter totals, a chart of the
-per-minute history and the latest events, refreshed as they change. Its footer lists the keys: the
-arrow keys scroll the chart and the events, `n` takes a noise map and `c` shows the noise on each
-channel that decides the next channel move, each in place of the chart until `esc`. The view can
-also open pairing, step the link to its next or previous channel, switch the protocol,
-restart the dongle into its firmware or its bootloader, and clear the history.
+per-minute history and the latest events, refreshed as they change. Some keys stand beside what they
+act on: `p` before the protocol it switches, `a` before a closed pairing it opens or an open one
+whose box it brings back, `[` and `]` around the channels, which step the link to its previous or
+next one, and up and down in the title of the events, which they scroll, once there are more than
+fit. Left and right, which scroll the chart, stand in its legend, or in the footer where a box is
+too narrow for them. The footer lists the rest: `n` takes a noise map and `c` shows the noise on
+each channel that decides the next channel move, each in place of the chart until `esc`. The view
+can also restart the dongle into its firmware or its bootloader, and clear the history.
 
 With several boards plugged in, the view opens on the board list, or on the board `--serial` names,
 and `tab` steps through the dongles it can open. The dongle box's title then gives its place among
@@ -79,9 +82,10 @@ The live view shows the shared state in one dongle box, and below it a keyboard'
 beside a mouse's, each showing the device of its kind used last. `k` steps the keyboard's box to
 the next keyboard, connected ones first, then those not connected, and `m` does the same for mice; a
 box stepped away from the device used last stays on its device until its key wraps back. With more
-than one device of a kind, its box's title gives its place among them, as `keyboard 1 of 2`, the
-first being the one used last. A terminal too narrow for both shows one, and `k` or `m` brings up
-its kind's box before stepping it. Event lines name the device they are about.
+than one device of a kind, its box's title gives the key and the device's place among them, as
+`k keyboard 1 of 2`, the first being the one used last. A terminal too narrow for both shows one,
+with the other's key and device at the end of its title, and `k` or `m` brings up its kind's box
+before stepping it. Event lines name the device they are about.
 
 Each connected device's latency is the delay from a report's arrival at the dongle to the PC
 fetching it over USB, as its average and maximum since the last `clear`, or "no report yet" before

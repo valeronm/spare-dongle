@@ -36,9 +36,18 @@
 - The live view shows whether pairing is open or closed on a row of its own and, except in a narrow
   terminal, the protocol's channels and security beside the dongle's state.
 - The live view draws each device's state and its signal chart in one box.
+- Where only one device's box fits, the live view shows at the end of its title the keyboard or mouse
+  it leaves out, whether that is connected, and the key that brings it up.
+- The live view shows a key beside what it acts on, in place of the bottom row: `k` and `m` in the
+  title of the box each steps, `p` before the protocol it switches, `a` before a closed pairing it
+  opens, `[` and `]` around the channels they step, and the arrows that scroll the events and the
+  chart in the title of the events and, where it has room, in the chart's legend.
 - The live view shows an update, or the conversion to SpareDongle's bootloader, beside the version in
   its title, where each had a row of its own; `u` opens the details as before.
-- The live view's board screens highlight Enter as a key where they say what it does.
+- The live view highlights every key it takes in one color, also `enter` on a board's screen, `esc`
+  and the numbers in the pairing box, and the numbers of the stored devices and of the boards to pick
+  from.
+- The tool writes every key in lowercase, as `enter` and `home`.
 
 ### Fixed
 

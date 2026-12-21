@@ -39,8 +39,6 @@ const POLL_EVERY: Duration = Duration::from_secs(1);
 enum Key {
     Ask(Prompt),
     Noise,
-    ChooseProtocol,
-    Pair,
     Moves,
     Devices,
     Info,
@@ -49,11 +47,16 @@ enum Key {
 pub(super) const TAB_HINT: (&str, &str) = ("tab", "board");
 
 /// The key that steps each kind's panel, in the panels' order from left to right.
-const PANEL_KEYS: [(char, DeviceKind, &str); 2] = [
-    ('k', DeviceKind::Keyboard, "keyboard"),
-    ('m', DeviceKind::Mouse, "mouse"),
-];
+const PANEL_KEYS: [(char, DeviceKind); 2] = [('k', DeviceKind::Keyboard), ('m', DeviceKind::Mouse)];
 
+/// Shown before the protocol in the dongle box's title.
+const PROTOCOL_KEY: char = 'p';
+/// Shown on the dongle box's pairing row while pairing is closed or its box is hidden.
+const PAIR_KEY: char = 'a';
+/// Shown in the chart's legend, or in the bottom row where a card has no room for them there.
+const HISTORY_KEYS: &str = "←/→";
+
+/// The keys the bottom row shows.
 fn action_keys(protocol: Protocol) -> Vec<(char, &'static str, Key)> {
     const NOISE: (char, &str, Key) = ('n', "noise", Key::Noise);
     const MOVES: (char, &str, Key) = ('c', "channels", Key::Moves);
@@ -67,14 +70,10 @@ fn action_keys(protocol: Protocol) -> Vec<(char, &'static str, Key)> {
     const DEVICES: (char, &str, Key) = ('d', "devices", Key::Devices);
     const INFO: (char, &str, Key) = ('i', "info", Key::Info);
     let channels = protocol.has_esb();
-    const PAIR: (char, &str, Key) = ('a', "pair", Key::Pair);
-    const SWITCH: (char, &str, Key) = ('p', "protocol", Key::ChooseProtocol);
     [
         channels.then_some(NOISE),
         channels.then_some(MOVES),
-        Some(PAIR),
         Some(DEVICES),
-        Some(SWITCH),
         Some(REBOOT),
         Some(BOOTLOADER),
         Some(CLEAR),
@@ -287,7 +286,7 @@ fn board_hints(enter: Option<&'static str>, tab: bool, width: usize) -> Vec<Line
     ]
     .into_iter()
     .flatten()
-    .map(|(key, does)| key_hint(key.into(), does, HINT_COLOR));
+    .map(|(key, does)| key_hint(key, does));
     flow(hints, "  ", width)
 }
 
@@ -300,7 +299,7 @@ enum Offer {
     Convert,
 }
 
-const UPDATE_KEY: KeyCode = KeyCode::Char('u');
+const UPDATE_KEY: char = 'u';
 
 const BOARDS_PAGE: &str = "https://github.com/valeronm/spare-dongle/blob/main/docs/boards.md";
 
@@ -411,7 +410,7 @@ impl<T: Transport> App<T> {
                     if let Err(e) = &installed {
                         println!("{e:#}");
                     }
-                    println!("Press Enter to return to {}.", crate::TOOL);
+                    println!("Press enter to return to {}.", crate::TOOL);
                     let _ = std::io::stdin().read_line(&mut String::new());
                     *terminal = ratatui::init();
                     ratatui::crossterm::execute!(
@@ -577,13 +576,13 @@ impl<T: Transport> App<T> {
         }
     }
 
-    /// Starts what the followed board offers: on its screen with Enter, in its live view with u.
+    /// Starts what the followed board offers: on its screen with enter, in its live view with u.
     /// `None` when the key starts nothing.
     fn start_offer(&mut self, key: KeyCode) -> Option<Option<Outcome>> {
         let (row, offer) = self.offer()?;
         let wanted = match self.screen() {
             Screen::Board => KeyCode::Enter,
-            _ => UPDATE_KEY,
+            _ => KeyCode::Char(UPDATE_KEY),
         };
         if key != wanted {
             return None;
@@ -676,17 +675,18 @@ impl<T: Transport> App<T> {
         match &self.asking {
             // An update is asked about over the live view.
             None | Some(Asking::Update(_)) => Vec::new(),
-            Some(Asking::Which(boards)) => {
-                [
-                    Said::Prose("Which board is it? The boards page shows each one:".into()),
-                    Said::Command(format!("  {BOARDS_PAGE}")),
-                ]
-                .into_iter()
-                .chain(boards.iter().enumerate().map(|(i, b)| {
-                    Said::Command(format!("  {}  {}", i + 1, board::display_name(b)))
-                }))
-                .collect()
-            }
+            Some(Asking::Which(boards)) => [
+                Said::Prose("Which board is it? The boards page shows each one:".into()),
+                Said::Command(format!("  {BOARDS_PAGE}")),
+            ]
+            .into_iter()
+            .chain(
+                boards
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| Said::Pick(i + 1, board::display_name(b).to_string())),
+            )
+            .collect(),
             Some(Asking::Confirm(plan)) => {
                 let flashing = plan.files().flashing();
                 let firmware = flashing.release.map_or(flashing.file.to_string(), |r| {
@@ -865,10 +865,11 @@ impl<T: Transport> App<T> {
     }
 }
 
-/// One kind's panel: the slot it shows and, while its kind has more than one device, its place
-/// among them counted from 1 and their count.
+/// One kind's panel: the key that steps it, the slot it shows and, while its kind has more than
+/// one device, its place among them counted from 1 and their count.
 #[derive(Clone, Copy)]
 struct Panel<'a> {
+    key: char,
     history: &'a SlotHistory,
     place: Option<(usize, usize)>,
 }
@@ -909,7 +910,9 @@ impl<T: Transport> Session<T> {
 
     fn panel(&self, kind: DeviceKind) -> Option<Panel<'_>> {
         let (slots, at) = self.place(kind);
+        let (key, _) = PANEL_KEYS.iter().find(|(_, k)| *k == kind)?;
         Some(Panel {
+            key: *key,
             history: slots.get(at)?,
             place: (slots.len() > 1).then_some((at + 1, slots.len())),
         })
@@ -919,7 +922,7 @@ impl<T: Transport> Session<T> {
     fn kind_panels(&self) -> Vec<Panel<'_>> {
         PANEL_KEYS
             .iter()
-            .filter_map(|(_, kind, _)| self.panel(*kind))
+            .filter_map(|(_, kind)| self.panel(*kind))
             .collect()
     }
 
@@ -935,15 +938,20 @@ impl<T: Transport> Session<T> {
             .collect()
     }
 
+    /// The panel a lone one at `width` hides.
+    fn hidden(&self, width: u16) -> Option<Panel<'_>> {
+        if !self.one_panel(width) {
+            return None;
+        }
+        let shown = self.panels(width).first()?.history.device.slot;
+        self.kind_panels()
+            .into_iter()
+            .find(|p| p.history.device.slot != shown)
+    }
+
     /// Whether `width` leaves out some kind's panel.
     fn one_panel(&self, width: u16) -> bool {
         self.kind_panels().len() > panels_fitting(width)
-    }
-
-    /// Whether `kind`'s key has anything to do at `width`.
-    fn steps(&self, kind: DeviceKind, width: u16) -> bool {
-        let count = self.of_kind(kind).len();
-        count > 1 || (count == 1 && self.one_panel(width))
     }
 
     /// Brings `kind`'s panel into view while only one panel fits, and otherwise steps it to the
@@ -1019,9 +1027,11 @@ impl<T: Transport> Session<T> {
             KeyCode::Char('q') => return Some(Outcome::Quit),
             KeyCode::Char('[') => self.step(Step::Down),
             KeyCode::Char(']') => self.step(Step::Up),
-            KeyCode::Char(c) if let Some((_, kind, _)) = PANEL_KEYS.iter().find(|p| p.0 == c) => {
+            KeyCode::Char(c) if let Some((_, kind)) = PANEL_KEYS.iter().find(|p| p.0 == c) => {
                 self.step_panel(*kind, drawn.one_panel);
             }
+            KeyCode::Char(PAIR_KEY) => return self.pair(),
+            KeyCode::Char(PROTOCOL_KEY) => self.overlay = Some(Overlay::ChoosingProtocol),
             KeyCode::Char(c)
                 if let Pane::Devices(devices) = &self.pane
                     && let Some(place) = c.to_digit(10)
@@ -1032,8 +1042,6 @@ impl<T: Transport> Session<T> {
             KeyCode::Char(c) => match self.key(c) {
                 Some(Key::Ask(prompt)) => self.overlay = Some(Overlay::Confirming(prompt)),
                 Some(Key::Noise) => self.measure_noise(),
-                Some(Key::ChooseProtocol) => self.overlay = Some(Overlay::ChoosingProtocol),
-                Some(Key::Pair) => return self.pair(),
                 Some(Key::Moves) => self.show_moves(),
                 Some(Key::Devices) => self.show_devices(),
                 Some(Key::Info) => self.overlay = Some(Overlay::Info),
@@ -1311,11 +1319,12 @@ impl<T: Transport> Session<T> {
                 ("Passkey", vec![body])
             }
         };
+        keys.push(("esc".into(), "hides".into()));
         Some(Modal {
             title,
             body,
             keys,
-            note: Some("esc hides"),
+            note: None,
             color: Color::Yellow,
         })
     }
@@ -1334,6 +1343,12 @@ impl<T: Transport> Session<T> {
         })
     }
 
+    /// Whether every card's legend has room for the chart's keys in a view `width` wide.
+    fn legend_holds_keys(&self, width: u16) -> bool {
+        let cards = u16::try_from(self.panels(width).len().max(1)).unwrap_or(u16::MAX);
+        history_keys_fit(width / cards)
+    }
+
     fn help(&self, width: usize, tab: bool) -> Vec<Line<'static>> {
         if !self.message.is_empty() {
             return flow(words(&self.message), " ", width);
@@ -1342,30 +1357,16 @@ impl<T: Transport> Session<T> {
             .into_iter()
             .map(|(key, label, _)| (key.to_string(), label))
             .collect();
-        let width_cells = u16::try_from(width).unwrap_or(u16::MAX);
-        for (key, kind, does) in PANEL_KEYS {
-            if self.steps(kind, width_cells) {
-                hints.push((key.into(), does));
-            }
-        }
         if tab {
             hints.push((TAB_HINT.0.into(), TAB_HINT.1));
         }
-        if self.protocol().has_esb() {
-            hints.push(("[/]".into(), "channel"));
+        if matches!(self.pane, Pane::History)
+            && !self.legend_holds_keys(u16::try_from(width).unwrap_or(u16::MAX))
+        {
+            hints.push((HISTORY_KEYS.into(), "history"));
         }
-        hints.extend(
-            [
-                ("←/→", "history"),
-                ("↑/↓", "events"),
-                ("esc", "back"),
-                ("q", "quit"),
-            ]
-            .map(|(key, does)| (key.to_string(), does)),
-        );
-        let hints = hints
-            .into_iter()
-            .map(|(key, does)| key_hint(key, does, HINT_COLOR));
+        hints.extend([("esc", "back"), ("q", "quit")].map(|(key, does)| (key.to_string(), does)));
+        let hints = hints.into_iter().map(|(key, does)| key_hint(key, does));
         flow(hints, "  ", width)
     }
 }
@@ -1393,9 +1394,7 @@ impl<T: Transport> App<T> {
     /// screen.
     fn view(&self, width: usize) -> (Option<&Session<T>>, Vec<Line<'static>>) {
         let hints = |hints: Vec<(String, &str)>| {
-            let hints = hints
-                .into_iter()
-                .map(|(key, does)| key_hint(key, does, HINT_COLOR));
+            let hints = hints.into_iter().map(|(key, does)| key_hint(key, does));
             flow(hints, "  ", width)
         };
         let (session, help) = match (self.screen(), &self.asking) {
@@ -1655,7 +1654,11 @@ impl<T: Transport> App<T> {
         let status = self.connection.status();
         let protocol = status.map(Status::protocol);
         let offer = self.offer().map(|(_, offer)| offer);
-        let dongle_box = dongle_columns(status, width.saturating_sub(2));
+        let dongle_box = dongle_columns(
+            status,
+            session.is_some_and(|s| s.pairing_hidden),
+            width.saturating_sub(2),
+        );
         let dongle_rows = dongle_box.iter().map(Vec::len).max().unwrap_or(0);
         // Only the history pane continues a card below its rows; any other pane closes it.
         let card_borders = match session.map(|s| &s.pane) {
@@ -1691,14 +1694,27 @@ impl<T: Transport> App<T> {
         for (area, panel) in columns.split(top).iter().zip(&panels) {
             let device = panel.map(|p| &p.history.device);
             let mut block = Block::new().borders(card_borders);
+            let mut hidden = None;
             if let Some((s, d)) = status.zip(device) {
-                let place = panel.and_then(|p| p.place);
-                block = block.title(padded(device_title(s, d, place)));
+                let title = device_title(s, d, panel.and_then(|p| p.place));
+                let title = padded(match panel {
+                    Some(p) if p.place.is_some() => keyed(p.key, title),
+                    _ => title,
+                });
+                // The two corners, and a column of border between the titles.
+                let room = usize::from(area.width).saturating_sub(title.width() + 3);
+                hidden = session
+                    .and_then(|s| s.hidden(width))
+                    .map(|p| hidden_title(s, &p.history.device, p.place, p.key, room));
+                block = block.title(title);
             }
             f.render_widget(
                 Paragraph::new(slot_lines(status, device)).block(block),
                 *area,
             );
+            if let Some(hidden) = hidden {
+                draw_hidden_title(f, *area, hidden);
+            }
         }
         let plot_width = match session.map(|s| (&s.pane, &s.history)) {
             Some((Pane::Noise(noise), history)) => {
@@ -1713,12 +1729,17 @@ impl<T: Transport> App<T> {
                 draw_devices(f, middle, devices, &history.status);
                 None
             }
-            Some((Pane::History, _)) | None => columns
-                .split(middle)
-                .iter()
-                .zip(&panels)
-                .map(|(area, panel)| draw_history(f, *area, history, panel.map(|p| p.history)))
-                .min(),
+            Some((Pane::History, _)) | None => {
+                let keys = session.is_some_and(|s| s.legend_holds_keys(width));
+                columns
+                    .split(middle)
+                    .iter()
+                    .zip(&panels)
+                    .map(|(area, panel)| {
+                        draw_history(f, *area, history, panel.map(|p| p.history), keys)
+                    })
+                    .min()
+            }
         };
         let event_rows = draw_events(f, bottom, history);
         f.render_widget(Paragraph::new(help), footer);

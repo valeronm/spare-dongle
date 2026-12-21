@@ -63,6 +63,14 @@
   its own in the same shape. Its On air holds only what differs from the host mode, and the host
   page mentions it only where its own comparison needs to, with a link to that page.
 
+## Keys in the tool
+
+- A key is written in lowercase wherever the tool or the docs show it, `enter`, `esc` and `home` as
+  much as `k`, also where it starts a sentence.
+- Every key the live view takes is drawn by `key_span` or `key_hint`, whatever box it stands in, so
+  all of them look alike. A key pressed elsewhere, as `enter` on a keyboard being paired, is plain
+  text.
+
 ## CHANGELOG.md
 
 - An entry is a change a user can observe: in what the dongle does, in what the tool shows or

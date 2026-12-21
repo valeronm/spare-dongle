@@ -1721,7 +1721,7 @@ mod tests {
         let out = String::from_utf8(out).unwrap();
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 2, "{out}");
-        assert_eq!(lines[0], "type 000042 on the keyboard and press Enter");
+        assert_eq!(lines[0], "type 000042 on the keyboard and press enter");
         assert!(lines[1].starts_with("paired keyboard"), "{out}");
         assert!(lines[1].ends_with("with a passkey"), "{out}");
     }
@@ -1901,7 +1901,7 @@ mod tests {
         assert!(first.starts_with("type \x1b["), "{first:?}");
         assert!(first.contains("123456"), "{first:?}");
         assert!(
-            first.ends_with(" on the keyboard and press Enter"),
+            first.ends_with(" on the keyboard and press enter"),
             "{first:?}"
         );
     }

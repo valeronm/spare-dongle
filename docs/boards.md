@@ -34,7 +34,7 @@ The HOLYIOT dongle ships with Nordic's USB DFU bootloader from the nRF5 SDK, and
 under SpareDongle's fork of the Adafruit UF2 bootloader. The tool carries the fork's
 [installer](https://github.com/valeronm/Adafruit_nRF52_Bootloader/blob/spare-dongle/installer/README.md),
 from the [fork's release](https://github.com/valeronm/Adafruit_nRF52_Bootloader/releases/tag/0.11.0-spare.1),
-and runs it once: open the dongle in the board list and press Enter, or run `spare-dongle flash`.
+and runs it once: open the dongle in the board list and press `enter`, or run `spare-dongle flash`.
 Keep the dongle plugged in while it converts. After about 20 seconds it comes back in the fork's
 bootloader, ready to set up like the other boards.
 

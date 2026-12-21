@@ -31,7 +31,7 @@ pub fn pairing_color(p: Pairing) -> Color {
 pub fn tone_style(tone: Tone) -> Style {
     let fg = |color| Style::new().fg(color);
     match tone {
-        Tone::Plain => Style::new(),
+        Tone::Plain | Tone::Number => Style::new(),
         Tone::Pairing(p) => fg(pairing_color(p)),
         Tone::Weak => fg(Color::Red),
         Tone::Bolt => fg(BOLT_COLOR),

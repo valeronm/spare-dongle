@@ -105,6 +105,8 @@ pub enum Tone {
     Address,
     Protocol(Protocol),
     Passkey,
+    /// A device's number in a list, which picks the device.
+    Number,
 }
 
 #[derive(Debug)]
@@ -160,7 +162,10 @@ fn numbered_lines<'a>(
     rows.into_iter()
         .enumerate()
         .map(|(i, (kind, name, w, last))| {
-            let mut line = vec![(format!("{}  {:kinds$}  ", i + 1, kind.name()), Tone::Plain)];
+            let mut line = vec![
+                ((i + 1).to_string(), Tone::Number),
+                (format!("  {:kinds$}  ", kind.name()), Tone::Plain),
+            ];
             line.extend(name);
             line.push((format!("{:pad$}  ", "", pad = widest - w), Tone::Plain));
             line.push(last);
@@ -360,7 +365,7 @@ const BOTH_BUTTONS: &str = "both buttons together";
 pub fn passkey_prompt(a: &AwaitedPasskey) -> PasskeyPrompt {
     let device = waiting_device(a);
     let (verb, after, close) = match a.entry {
-        PasskeyEntry::Typed => ("type", format!("on the {device} and press Enter"), None),
+        PasskeyEntry::Typed => ("type", format!("on the {device} and press enter"), None),
         PasskeyEntry::Clicked { .. } => (
             "click",
             format!("on the {device}, then"),
@@ -2352,7 +2357,7 @@ mod tests {
         };
         assert_eq!(
             joined(&passkey_prompt(&a).parts()),
-            "type 001234 on the keyboard and press Enter"
+            "type 001234 on the keyboard and press enter"
         );
         assert_eq!(passkey_entry(&a), "001234");
     }
@@ -2366,7 +2371,7 @@ mod tests {
         };
         assert_eq!(
             joined(&passkey_prompt(&a).parts()),
-            "type 001234 on the MX Keys and press Enter"
+            "type 001234 on the MX Keys and press enter"
         );
     }
 

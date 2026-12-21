@@ -131,12 +131,12 @@ pub(super) const MODAL_WIDTH: usize = 64;
 
 pub(super) const HINT_COLOR: Color = Color::Cyan;
 
-pub(super) fn key_span(key: String, color: Color) -> Span<'static> {
-    Span::styled(key, BOLD.fg(color))
+pub(super) fn key_span(key: impl Into<String>) -> Span<'static> {
+    Span::styled(key.into(), BOLD.fg(HINT_COLOR))
 }
 
-pub(super) fn key_hint(key: String, does: &str, color: Color) -> Line<'static> {
-    Line::from(vec![key_span(key, color), Span::raw(format!(" {does}"))])
+pub(super) fn key_hint(key: impl Into<String>, does: &str) -> Line<'static> {
+    Line::from(vec![key_span(key), Span::raw(format!(" {does}"))])
 }
 
 pub(super) fn draw_modal(f: &mut Frame, m: Modal) {
@@ -144,7 +144,7 @@ pub(super) fn draw_modal(f: &mut Frame, m: Modal) {
     let keys: Vec<Line<'static>> = m
         .keys
         .into_iter()
-        .map(|(key, does)| key_hint(key, &does, m.color))
+        .map(|(key, does)| key_hint(key, &does))
         .chain(
             m.note
                 .map(|n| Line::from(Span::styled(n, Style::new().add_modifier(Modifier::DIM)))),
