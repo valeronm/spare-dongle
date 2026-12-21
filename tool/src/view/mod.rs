@@ -53,6 +53,9 @@ const PANEL_KEYS: [(char, DeviceKind); 2] = [('k', DeviceKind::Keyboard), ('m', 
 const PROTOCOL_KEY: char = 'p';
 /// Shown on the dongle box's pairing row while pairing is closed or its box is hidden.
 const PAIR_KEY: char = 'a';
+/// Shown before and after the channels.
+const CHANNEL_DOWN_KEY: char = '[';
+const CHANNEL_UP_KEY: char = ']';
 /// Shown in the chart's legend, or in the bottom row where a card has no room for them there.
 const HISTORY_KEYS: &str = "←/→";
 
@@ -285,9 +288,8 @@ fn board_hints(enter: Option<&'static str>, tab: bool, width: usize) -> Vec<Line
         Some(("q", "quit")),
     ]
     .into_iter()
-    .flatten()
-    .map(|(key, does)| key_hint(key, does));
-    flow(hints, "  ", width)
+    .flatten();
+    key_hints(hints, width)
 }
 
 /// What a board's screen or live view offers to flash.
@@ -908,50 +910,26 @@ impl<T: Transport> Session<T> {
         (slots, at)
     }
 
-    fn panel(&self, kind: DeviceKind) -> Option<Panel<'_>> {
-        let (slots, at) = self.place(kind);
-        let (key, _) = PANEL_KEYS.iter().find(|(_, k)| *k == kind)?;
-        Some(Panel {
-            key: *key,
-            history: slots.get(at)?,
-            place: (slots.len() > 1).then_some((at + 1, slots.len())),
-        })
-    }
-
-    /// One panel per kind that has a device, in `PANEL_KEYS` order.
-    fn kind_panels(&self) -> Vec<Panel<'_>> {
-        PANEL_KEYS
+    /// The panels the view draws at `width`, left to right, and the one it leaves out where only one
+    /// fits.
+    fn panels(&self, width: u16) -> (Vec<Panel<'_>>, Option<Panel<'_>>) {
+        let mut panels: Vec<(DeviceKind, Panel)> = PANEL_KEYS
             .iter()
-            .filter_map(|(_, kind)| self.panel(*kind))
-            .collect()
-    }
-
-    /// The panels the view draws at `width`, left to right.
-    fn panels(&self, width: u16) -> Vec<Panel<'_>> {
-        let all = self.kind_panels();
-        if all.len() <= panels_fitting(width) {
-            return all;
-        }
-        self.panel(self.one_kind)
-            .or_else(|| all.into_iter().next())
-            .into_iter()
-            .collect()
-    }
-
-    /// The panel a lone one at `width` hides.
-    fn hidden(&self, width: u16) -> Option<Panel<'_>> {
-        if !self.one_panel(width) {
-            return None;
-        }
-        let shown = self.panels(width).first()?.history.device.slot;
-        self.kind_panels()
-            .into_iter()
-            .find(|p| p.history.device.slot != shown)
-    }
-
-    /// Whether `width` leaves out some kind's panel.
-    fn one_panel(&self, width: u16) -> bool {
-        self.kind_panels().len() > panels_fitting(width)
+            .filter_map(|&(key, kind)| {
+                let (slots, at) = self.place(kind);
+                let panel = Panel {
+                    key,
+                    history: slots.get(at)?,
+                    place: (slots.len() > 1).then_some((at + 1, slots.len())),
+                };
+                Some((kind, panel))
+            })
+            .collect();
+        let hidden = (panels.len() > panels_fitting(width))
+            .then(|| panels.iter().position(|(kind, _)| *kind != self.one_kind))
+            .flatten()
+            .map(|at| panels.remove(at).1);
+        (panels.into_iter().map(|(_, panel)| panel).collect(), hidden)
     }
 
     /// Brings `kind`'s panel into view while only one panel fits, and otherwise steps it to the
@@ -1025,8 +1003,8 @@ impl<T: Transport> Session<T> {
         let history = &mut self.history;
         match key {
             KeyCode::Char('q') => return Some(Outcome::Quit),
-            KeyCode::Char('[') => self.step(Step::Down),
-            KeyCode::Char(']') => self.step(Step::Up),
+            KeyCode::Char(CHANNEL_DOWN_KEY) => self.step(Step::Down),
+            KeyCode::Char(CHANNEL_UP_KEY) => self.step(Step::Up),
             KeyCode::Char(c) if let Some((_, kind)) = PANEL_KEYS.iter().find(|p| p.0 == c) => {
                 self.step_panel(*kind, drawn.one_panel);
             }
@@ -1346,7 +1324,7 @@ impl<T: Transport> Session<T> {
 
     /// Whether every card's legend has room for the chart's keys in a view `width` wide.
     fn legend_holds_keys(&self, width: u16) -> bool {
-        let cards = u16::try_from(self.panels(width).len().max(1)).unwrap_or(u16::MAX);
+        let cards = u16::try_from(self.panels(width).0.len().max(1)).unwrap_or(u16::MAX);
         history_keys_fit(width / cards)
     }
 
@@ -1354,7 +1332,7 @@ impl<T: Transport> Session<T> {
         if !self.message.is_empty() {
             return flow(words(&self.message), " ", width);
         }
-        let mut hints: Vec<(String, &str)> = action_keys(self.protocol())
+        let mut hints: Vec<(String, &'static str)> = action_keys(self.protocol())
             .into_iter()
             .map(|(key, label, _)| (key.to_string(), label))
             .collect();
@@ -1367,8 +1345,7 @@ impl<T: Transport> Session<T> {
             hints.push((HISTORY_KEYS.into(), "history"));
         }
         hints.extend([("esc", "back"), ("q", "quit")].map(|(key, does)| (key.to_string(), does)));
-        let hints = hints.into_iter().map(|(key, does)| key_hint(key, does));
-        flow(hints, "  ", width)
+        key_hints(hints, width)
     }
 }
 
@@ -1394,10 +1371,7 @@ impl<T: Transport> App<T> {
     /// The list and tab keep the boards of the last listing, so a listing error shows on every
     /// screen.
     fn view(&self, width: usize) -> (Option<&Session<T>>, Vec<Line<'static>>) {
-        let hints = |hints: Vec<(String, &str)>| {
-            let hints = hints.into_iter().map(|(key, does)| key_hint(key, does));
-            flow(hints, "  ", width)
-        };
+        let hints = |hints: Vec<(String, &'static str)>| key_hints(hints, width);
         let (session, help) = match (self.screen(), &self.asking) {
             (Screen::List | Screen::Misfit, _) => (
                 None,
@@ -1697,15 +1671,11 @@ impl<T: Transport> App<T> {
             Constraint::Length(help.len() as u16),
         ])
         .areas(f.area());
-        let mut panels: Vec<Option<Panel>> = session
-            .map_or(Vec::new(), |s| s.panels(width))
-            .into_iter()
-            .map(Some)
-            .collect();
+        let (shown, hidden) = session.map_or((Vec::new(), None), |s| s.panels(width));
+        let mut panels: Vec<Option<Panel>> = shown.into_iter().map(Some).collect();
         if panels.is_empty() {
             panels.push(None);
         }
-        let one_panel = session.is_some_and(|s| s.one_panel(width));
         let block = Block::bordered().title(padded(dongle_title(
             session.map(|s| (&s.history.status, &s.running)),
             offer.as_ref(),
@@ -1717,27 +1687,24 @@ impl<T: Transport> App<T> {
         for (area, panel) in columns.split(top).iter().zip(&panels) {
             let device = panel.map(|p| &p.history.device);
             let mut block = Block::new().borders(card_borders);
-            let mut hidden = None;
-            if let Some((s, d)) = status.zip(device) {
-                let title = device_title(s, d, panel.and_then(|p| p.place));
-                let title = padded(match panel {
-                    Some(p) if p.place.is_some() => keyed(p.key, title),
-                    _ => title,
-                });
+            if let Some((s, p)) = status.zip(*panel) {
+                let mut title = device_title(s, &p.history.device, p.place);
+                if p.place.is_some() {
+                    title = keyed(p.key, title);
+                }
+                let title = padded(title);
                 // The two corners, and a column of border between the titles.
                 let room = usize::from(area.width).saturating_sub(title.width() + 3);
-                hidden = session
-                    .and_then(|s| s.hidden(width))
-                    .map(|p| hidden_title(s, &p.history.device, p.place, p.key, room));
                 block = block.title(title);
+                if let Some(p) = &hidden {
+                    let hidden = hidden_title(s, &p.history.device, p.place, p.key, room);
+                    block = block.title(hidden.right_aligned());
+                }
             }
             f.render_widget(
                 Paragraph::new(slot_lines(status, device)).block(block),
                 *area,
             );
-            if let Some(hidden) = hidden {
-                draw_hidden_title(f, *area, hidden);
-            }
         }
         let plot_width = match session.map(|s| (&s.pane, &s.history)) {
             Some((Pane::Noise(noise), history)) => {
@@ -1775,7 +1742,7 @@ impl<T: Transport> App<T> {
         self.drawn = Drawn {
             event_rows,
             plot_width,
-            one_panel,
+            one_panel: hidden.is_some(),
         };
     }
 }

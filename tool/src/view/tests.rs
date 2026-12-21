@@ -502,9 +502,19 @@ fn screen(terminal: &Terminal<TestBackend>) -> Vec<String> {
 }
 
 fn drawn<T: Transport>(app: &mut App<T>) -> Terminal<TestBackend> {
-    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    drawn_on(app, 80, 24)
+}
+
+fn drawn_on<T: Transport>(app: &mut App<T>, width: u16, height: u16) -> Terminal<TestBackend> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| app.draw(f)).unwrap();
     terminal
+}
+
+fn row_of(terminal: &Terminal<TestBackend>, text: &str) -> u16 {
+    let rows = screen(terminal);
+    let row = rows.iter().position(|r| r.contains(text));
+    row.unwrap_or_else(|| panic!("{text} not in {rows:#?}")) as u16
 }
 
 fn channel_fg(terminal: &Terminal<TestBackend>, channel: u8, x: u16) -> Color {
@@ -675,9 +685,7 @@ fn the_footer_highlights_each_key() {
     let mut app = app_with(status_of(Protocol::Unifying));
     let terminal = drawn(&mut app);
     for (row, key, label) in [(22, "n noise", "noise"), (23, "esc back", "back")] {
-        let cell = cell_at(&terminal, row, key);
-        assert_eq!(cell.fg, Color::Cyan, "{key}");
-        assert!(cell.modifier.contains(Modifier::BOLD), "{key}");
+        assert_key(&terminal, row, key);
         assert!(
             !cell_at(&terminal, row, label)
                 .modifier
@@ -720,8 +728,7 @@ fn a_unifying_dongle_fetches_its_history() {
 #[test]
 fn a_unifying_dongle_draws_the_full_layout_and_its_keys() {
     let mut app = app_with(status_of(Protocol::Unifying));
-    let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-    terminal.draw(|f| app.draw(f)).unwrap();
+    let terminal = drawn_on(&mut app, 100, 24);
     let rows = screen(&terminal);
     let text = rows.join("\n");
     assert!(text.contains("events"), "{text}");
@@ -738,8 +745,7 @@ fn a_unifying_dongle_draws_the_full_layout_and_its_keys() {
 #[test]
 fn a_terminal_too_short_for_the_unifying_layout_still_draws() {
     let mut app = app_with(status_of(Protocol::Unifying));
-    let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
-    terminal.draw(|f| app.draw(f)).unwrap();
+    let terminal = drawn_on(&mut app, 80, 10);
     assert_eq!(screen(&terminal).len(), 10);
 }
 
@@ -907,9 +913,7 @@ fn an_esb_dongle_reads_its_devices_only_while_the_pane_is_open() {
 }
 
 fn drawn_at<T: Transport>(app: &mut App<T>, width: u16, height: u16) -> Vec<String> {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| app.draw(f)).unwrap();
-    screen(&terminal)
+    screen(&drawn_on(app, width, height))
 }
 
 fn footer_at<T: Transport>(app: &App<T>, width: u16) -> String {
@@ -1516,13 +1520,8 @@ fn a_box_highlights_its_keys() {
     let mut app = app_with(status_of(Protocol::Unifying));
     press(&mut app, 'p');
     let terminal = drawn(&mut app);
-    let row = screen(&terminal)
-        .iter()
-        .position(|r| r.contains("n NuPhy"))
-        .unwrap() as u16;
-    let key = cell_at(&terminal, row, "n NuPhy");
-    assert_eq!(key.fg, Color::Cyan);
-    assert!(key.modifier.contains(Modifier::BOLD));
+    let row = row_of(&terminal, "n NuPhy");
+    assert_key(&terminal, row, "n NuPhy");
     let label = cell_at(&terminal, row, "NuPhy");
     assert!(!label.modifier.contains(Modifier::BOLD));
     assert!(
@@ -2040,11 +2039,7 @@ fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
     );
     let terminal = drawn(&mut app);
     for key in ["1  mouse", "2  keyboard", "1-2 pick", "esc hides"] {
-        let row = screen(&terminal)
-            .iter()
-            .position(|r| r.contains(key))
-            .unwrap();
-        assert_key(&terminal, row as u16, key);
+        assert_key(&terminal, row_of(&terminal, key), key);
     }
     press(&mut app, '1');
     let mouse = [1, 0x5a, 0x3c, 0x11, 0xe0, 0xf2, 0xc8].to_vec();
@@ -2526,8 +2521,7 @@ fn dongle_with_events(total: u32) -> Device<Fake> {
 }
 
 fn events_title(app: &mut App<Fake>) -> (Terminal<TestBackend>, u16) {
-    let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
-    terminal.draw(|f| app.draw(f)).unwrap();
+    let terminal = drawn_on(app, 80, 40);
     let row = screen(&terminal)
         .iter()
         .position(|r| r.contains("events") && r.starts_with('┌'))
@@ -2759,8 +2753,7 @@ fn the_charts_keys_stand_in_its_legend_where_every_card_has_room_and_in_the_foot
         (keyboard_and_mouse(), 2),
     ] {
         let width = usize::from(cards * ROOM);
-        let mut terminal = Terminal::new(TestBackend::new(cards * ROOM, 30)).unwrap();
-        terminal.draw(|f| app.draw(f)).unwrap();
+        let terminal = drawn_on(&mut app, cards * ROOM, 30);
         let rows = screen(&terminal);
         let row = rows.iter().position(|r| r.contains("signal dBm")).unwrap();
         assert_eq!(
@@ -4054,11 +4047,7 @@ fn setting_up_a_family_board_asks_which_board_first() {
     assert!(text.contains("2  SuperMini"), "{text}");
     let terminal = drawn(&mut app);
     for board in ["1  Pro Micro", "2  SuperMini"] {
-        let row = screen(&terminal)
-            .iter()
-            .position(|r| r.contains(board))
-            .unwrap();
-        assert_key(&terminal, row as u16, board);
+        assert_key(&terminal, row_of(&terminal, board), board);
     }
     assert!(
         text.contains("https://github.com/valeronm/spare-dongle/blob/main/docs/boards.md"),
@@ -4641,17 +4630,12 @@ fn a_board_screen_highlights_enter_as_a_key() {
         (refused, "enter tries"),
     ] {
         let terminal = drawn(&mut app);
-        let row = screen(&terminal)
-            .iter()
-            .position(|r| r.contains(said))
-            .unwrap_or_else(|| panic!("{said}")) as u16;
+        let row = row_of(&terminal, said);
         assert!(
             !screen(&terminal)[row as usize].contains("  enter"),
             "{said}"
         );
-        let key = cell_at(&terminal, row, said);
-        assert_eq!(key.fg, Color::Cyan, "{said}");
-        assert!(key.modifier.contains(Modifier::BOLD), "{said}");
+        assert_key(&terminal, row, said);
         let does = cell_at(&terminal, row, said.strip_prefix("enter ").unwrap());
         assert_eq!(does.fg, Color::Reset, "{said}");
         assert!(!does.modifier.contains(Modifier::BOLD), "{said}");

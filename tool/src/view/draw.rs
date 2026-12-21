@@ -16,7 +16,9 @@ use ratatui::{
 
 use super::history::{History, SlotHistory, events_window};
 use super::modal::{flow, key_hint, key_span, words};
-use super::{HISTORY_KEYS, Offer, PAIR_KEY, PROTOCOL_KEY, UPDATE_KEY};
+use super::{
+    CHANNEL_DOWN_KEY, CHANNEL_UP_KEY, HISTORY_KEYS, Offer, PAIR_KEY, PROTOCOL_KEY, UPDATE_KEY,
+};
 use crate::board::{Runs, Shown};
 use crate::flashing;
 use crate::format::{
@@ -396,11 +398,10 @@ pub(super) fn dongle_title(
             .spans
             .extend(offer.map(offer_spans).unwrap_or_default());
         title.push_span(Span::raw(TITLE_SEPARATOR));
-        title.push_span(key_span(format!("{PROTOCOL_KEY} ")));
-        title.push_span(Span::styled(
-            s.protocol().name(),
-            BOLD.fg(protocol_color(s.protocol())),
-        ));
+        let protocol = Span::styled(s.protocol().name(), BOLD.fg(protocol_color(s.protocol())));
+        title
+            .spans
+            .extend(keyed(PROTOCOL_KEY, protocol.into()).spans);
     }
     if let Some(board) = board {
         title.push_span(Span::raw(format!("{TITLE_SEPARATOR}{board}")));
@@ -484,18 +485,6 @@ pub(super) fn hidden_title(
     }
 }
 
-/// Draws `hidden` at the end of a card's top border, over the end of a title that reaches it.
-pub(super) fn draw_hidden_title(f: &mut Frame, card: Rect, hidden: Line<'static>) {
-    let width = u16::try_from(hidden.width()).unwrap_or(u16::MAX);
-    let [_, end, _] = Layout::horizontal([
-        Constraint::Fill(1),
-        Constraint::Length(width),
-        Constraint::Length(1),
-    ])
-    .areas(Rect { height: 1, ..card });
-    f.render_widget(hidden, end);
-}
-
 pub(super) fn panels_fitting(width: u16) -> usize {
     usize::from(width / PANEL_MIN_WIDTH).max(1)
 }
@@ -543,8 +532,8 @@ fn protocol_lines(s: &Status) -> Vec<Line<'static>> {
     let mut rows = Vec::new();
     if s.protocol().has_esb() {
         let mut channels = channel_spans(s);
-        channels.insert(0, key_span("["));
-        channels.push(key_span("]"));
+        channels.insert(0, key_span(CHANNEL_DOWN_KEY));
+        channels.push(key_span(CHANNEL_UP_KEY));
         rows.push(status_row("channels", channels));
     }
     if let Some(rating) = protocol_security(s.protocol()) {
@@ -559,34 +548,39 @@ pub(super) fn dongle_columns(
     status: Option<&Status>,
     pairing_hidden: bool,
     width: u16,
-) -> Vec<Vec<Line<'static>>> {
+) -> [Vec<Line<'static>>; 2] {
     let Some(s) = status else {
-        return vec![vec![Line::from("disconnected")]];
+        return [vec![Line::from("disconnected")], Vec::new()];
     };
     let mut dongle = dongle_lines(s, pairing_hidden);
     let protocol = protocol_lines(s);
-    if width >= DONGLE_COLUMN + COLUMN_GAP + PROTOCOL_COLUMN && !protocol.is_empty() {
-        return vec![dongle, protocol];
+    if width >= DONGLE_COLUMN + COLUMN_GAP + PROTOCOL_COLUMN {
+        return [dongle, protocol];
     }
     dongle.extend(protocol);
-    vec![dongle]
+    [dongle, Vec::new()]
 }
 
 /// Draws `dongle_columns`, the second whole, and in line with the second panel where that leaves it
 /// room.
-pub(super) fn draw_dongle_columns(f: &mut Frame, area: Rect, columns: Vec<Vec<Line<'static>>>) {
+pub(super) fn draw_dongle_columns(
+    f: &mut Frame,
+    area: Rect,
+    [dongle, protocol]: [Vec<Line<'static>>; 2],
+) {
+    let Some(longest) = protocol.iter().map(Line::width).max() else {
+        f.render_widget(Paragraph::new(dongle), area);
+        return;
+    };
+    let longest = u16::try_from(longest).unwrap_or(u16::MAX);
     // Two borders stand between the texts of adjacent panels.
     let panel = area.width.saturating_sub(2) / 2;
-    let longest = columns.last().into_iter().flatten().map(Line::width).max();
-    let longest = u16::try_from(longest.unwrap_or(0)).unwrap_or(u16::MAX);
     let second = Constraint::Length(panel.max(PROTOCOL_COLUMN).max(longest));
-    let widths = [Constraint::Fill(1), second];
-    let areas = Layout::horizontal(&widths[..columns.len()])
+    let [left, right] = Layout::horizontal([Constraint::Fill(1), second])
         .spacing(COLUMN_GAP)
-        .split(area);
-    for (area, rows) in areas.iter().zip(columns) {
-        f.render_widget(Paragraph::new(rows), *area);
-    }
+        .areas(area);
+    f.render_widget(Paragraph::new(dongle), left);
+    f.render_widget(Paragraph::new(protocol), right);
 }
 
 pub(super) fn device_rows(protocol: Option<Protocol>) -> u16 {
@@ -1302,9 +1296,11 @@ pub(super) fn draw_board(
                 continue;
             }
             Said::Pick(number, what) => {
-                let mut pick = key_hint(number.to_string(), &format!(" {what}"));
-                pick.spans.insert(0, Span::raw("  "));
-                lines.push(indented(pick));
+                lines.push(indented(Line::from(vec![
+                    Span::raw("  "),
+                    key_span(number.to_string()),
+                    Span::raw(format!("  {what}")),
+                ])));
                 continue;
             }
         };

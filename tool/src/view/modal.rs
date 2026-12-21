@@ -8,13 +8,12 @@ use ratatui::{
 };
 
 use super::TAB_HINT;
-use super::draw::{BOLD, padded};
+use super::draw::{BOLD, padded, toned};
 use crate::format::{
     Tone, action_question, board_facts, firmware_facts, forget_question, reset_causes,
     switch_question, version,
 };
 use crate::protocol::{Action, Protocol, ProtocolInfo as _, Running, Status, StoredDevice};
-use crate::style::tone_style;
 
 #[derive(Clone)]
 pub(super) enum Prompt {
@@ -139,6 +138,15 @@ pub(super) fn key_hint(key: impl Into<String>, does: &str) -> Line<'static> {
     Line::from(vec![key_span(key), Span::raw(format!(" {does}"))])
 }
 
+/// Each key with what it does, on lines at most `width` wide.
+pub(super) fn key_hints<K: Into<String>>(
+    hints: impl IntoIterator<Item = (K, &'static str)>,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let hints = hints.into_iter().map(|(key, does)| key_hint(key, does));
+    flow(hints, "  ", width)
+}
+
 pub(super) fn draw_modal(f: &mut Frame, m: Modal) {
     const FRAME: usize = 4;
     let keys: Vec<Line<'static>> = m
@@ -235,7 +243,7 @@ pub(super) fn toned_paragraph(parts: Vec<(String, Tone)>) -> Vec<Line<'static>> 
             if !word.is_empty()
                 && let Some(piece) = pieces.last_mut()
             {
-                piece.push_span(Span::styled(word.to_string(), tone_style(tone)));
+                piece.push_span(toned(word.to_string(), tone));
             }
         }
     }
