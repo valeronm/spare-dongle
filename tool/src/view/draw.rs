@@ -41,6 +41,11 @@ pub(super) const DIVIDER_ROWS: u16 = 1;
 pub(super) const TIME_AXIS_ROWS: u16 = 1;
 /// The narrowest a slot's status box and chart draw uncut.
 pub(super) const PANEL_MIN_WIDTH: u16 = 49;
+/// The longest dongle row over a live USB link, up for less than 100 days.
+const DONGLE_COLUMN: u16 = 36;
+/// The channels row at its longest: a moved NuPhy keyboard's channels and the one in use.
+const PROTOCOL_COLUMN: u16 = 41;
+const COLUMN_GAP: u16 = 1;
 pub(super) const SEPARATOR: &str = "   ";
 /// A link that averaged -70 dBm had no gaps, and gaps followed packets at -78 dBm or weaker.
 pub(super) const SIGNAL_GOOD_DBM: i8 = -70;
@@ -493,19 +498,33 @@ fn protocol_lines(s: &Status) -> Vec<Line<'static>> {
     rows
 }
 
-/// The dongle box's columns: the protocol's rows beside the dongle's where two panels fit, under
-/// them elsewhere.
+/// The dongle box's columns in a box `width` wide inside its borders: the protocol's rows beside
+/// the dongle's where both fit, under them elsewhere.
 pub(super) fn dongle_columns(status: Option<&Status>, width: u16) -> Vec<Vec<Line<'static>>> {
     let Some(s) = status else {
         return vec![vec![Line::from("disconnected")]];
     };
     let mut dongle = dongle_lines(s);
     let protocol = protocol_lines(s);
-    if panels_fitting(width) > 1 && !protocol.is_empty() {
+    if width >= DONGLE_COLUMN + COLUMN_GAP + PROTOCOL_COLUMN && !protocol.is_empty() {
         return vec![dongle, protocol];
     }
     dongle.extend(protocol);
     vec![dongle]
+}
+
+/// Draws `dongle_columns`, the second in line with the second panel where that leaves it room.
+pub(super) fn draw_dongle_columns(f: &mut Frame, area: Rect, columns: Vec<Vec<Line<'static>>>) {
+    // Two borders stand between the texts of adjacent panels.
+    let panel = area.width.saturating_sub(2) / 2;
+    let second = Constraint::Length(panel.max(PROTOCOL_COLUMN));
+    let widths = [Constraint::Fill(1), second];
+    let areas = Layout::horizontal(&widths[..columns.len()])
+        .spacing(COLUMN_GAP)
+        .split(area);
+    for (area, rows) in areas.iter().zip(columns) {
+        f.render_widget(Paragraph::new(rows), *area);
+    }
 }
 
 pub(super) fn device_rows(protocol: Option<Protocol>) -> u16 {

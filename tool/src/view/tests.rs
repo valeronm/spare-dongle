@@ -656,8 +656,8 @@ fn the_dongle_box_rates_an_esb_protocols_security_in_red_whether_or_not_a_device
         for s in [status_of(protocol), unpaired(protocol)] {
             let terminal = status_box(&s);
             let rows = screen(&terminal);
-            assert_eq!(inside_box(&rows[4]), format!("security  {label}"));
-            assert_eq!(cell_at(&terminal, 4, label).fg, Color::Red, "{protocol:?}");
+            assert_eq!(dongle_halves(&rows[2]).1, format!("security  {label}"));
+            assert_eq!(cell_at(&terminal, 2, label).fg, Color::Red, "{protocol:?}");
             assert_eq!(
                 rows.iter().filter(|r| r.contains("security")).count(),
                 1,
@@ -956,9 +956,7 @@ const KEYBOARD_TITLE: &str = "┌ ⌨ keyboard · MX Keys ─";
 const MOUSE_TITLE: &str = "┌ mouse · MX Master 3S ─";
 /// Under the dongle box's dongle and pairing rows.
 const DEVICE_TITLE_ROW: usize = 4;
-/// Where a narrow dongle box stacks the channels and security rows under those.
-const CHANNELS_DEVICE_TITLE_ROW: usize = DEVICE_TITLE_ROW + 2;
-const CHANNELS_LINK_ROW: usize = CHANNELS_DEVICE_TITLE_ROW + 1;
+const LINK_ROW: usize = DEVICE_TITLE_ROW + 1;
 /// The divider under a Bluetooth device's rows.
 const CHART_ROW: usize = DEVICE_TITLE_ROW + 4;
 
@@ -1152,7 +1150,7 @@ fn the_panels_show_the_keyboard_and_the_mouse_used_last() {
     );
 }
 
-fn titles_with_unifying_slot_4(kind: DeviceKind, name: &str) -> String {
+fn with_unifying_slot_4(kind: DeviceKind, name: &str) -> App<Fake> {
     let mut s = six_unifying_keyboards();
     s.slots[4].kind = kind;
     let mut app = app_with(s);
@@ -1164,7 +1162,11 @@ fn titles_with_unifying_slot_4(kind: DeviceKind, name: &str) -> String {
         device,
         minutes: Vec::new(),
     });
-    drawn_at(&mut app, 4 * PANEL_MIN_WIDTH, 30)[DEVICE_TITLE_ROW].clone()
+    app
+}
+
+fn titles_with_unifying_slot_4(kind: DeviceKind, name: &str) -> String {
+    wide(&mut with_unifying_slot_4(kind, name))
 }
 
 #[test]
@@ -1704,7 +1706,7 @@ fn i_shows_the_board_the_firmware_and_the_reset_cause_until_any_key() {
 }
 
 fn pairing_row(s: &Status) -> String {
-    inside_box(&screen(&status_box(s))[2]).to_string()
+    dongle_halves(&screen(&status_box(s))[2]).0
 }
 
 #[test]
@@ -2717,9 +2719,18 @@ fn status_box(status: &Status) -> Terminal<TestBackend> {
     drawn(&mut app_with(status.clone()))
 }
 
+fn dongle_halves(row: &str) -> (String, String) {
+    let row = inside_box(row);
+    let at = ["channels", "security"].iter().find_map(|l| row.find(l));
+    let (left, right) = row.split_at(at.unwrap_or(row.len()));
+    (left.trim_end().into(), right.into())
+}
+
 #[test]
-fn a_narrow_dongle_box_stacks_the_dongles_rows_over_the_protocols() {
-    let s = status_of(Protocol::Nuphy);
+fn a_view_of_80_columns_puts_the_protocols_rows_beside_the_dongles() {
+    // The most channels a NuPhy dongle lists.
+    let mut s = opened(status_of(Protocol::Nuphy));
+    s.channel = 2;
     let rows = screen(&status_box(&s));
     assert!(
         rows[0].starts_with("┌ SpareDongle 0.12.0 · NuPhy ─"),
@@ -2727,24 +2738,45 @@ fn a_narrow_dongle_box_stacks_the_dongles_rows_over_the_protocols() {
         rows[0]
     );
     assert_eq!(
-        inside_box(&rows[1]),
-        format!("dongle    usb live   up {}", uptime(s.uptime_ms))
+        dongle_halves(&rows[1]),
+        (
+            format!("dongle    usb live   up {}", uptime(s.uptime_ms)),
+            "channels  2 16 22 26 30 34 44 48 58 72 78".into()
+        )
     );
-    assert_eq!(inside_box(&rows[2]), "pairing   closed");
     assert_eq!(
-        inside_box(&rows[3]),
-        "channels  16 22 26 30 34 44 48 58 72 78"
+        dongle_halves(&rows[2]),
+        (
+            "pairing   ◉ open, closes in 30 s".into(),
+            "security  no protection".into()
+        )
     );
-    assert_eq!(inside_box(&rows[4]), "security  no protection");
-    assert!(rows[5].starts_with('└'), "{}", rows[5]);
+    assert!(rows[3].starts_with('└'), "{}", rows[3]);
     assert!(
-        rows[6].starts_with("┌ ⌨ keyboard · MX Keys · 85%, charging ─"),
+        rows[4].starts_with("┌ ⌨ keyboard · MX Keys · 85%, charging ─"),
         "{}",
-        rows[6]
+        rows[4]
     );
-    assert_eq!(inside_box(&rows[7]), "link      ● connected   -71 dBm");
-    assert_eq!(inside_box(&rows[8]), "latency   0.9 ms average, 4.2 ms max");
-    assert!(rows[9].starts_with("│─ signal dBm "), "{}", rows[9]);
+    assert_eq!(inside_box(&rows[5]), "link      ● connected   -71 dBm");
+    assert_eq!(inside_box(&rows[6]), "latency   0.9 ms average, 4.2 ms max");
+    assert!(rows[7].starts_with("│─ signal dBm "), "{}", rows[7]);
+}
+
+#[test]
+fn a_view_under_80_columns_stacks_the_protocols_rows_under_the_dongles() {
+    let s = status_of(Protocol::Nuphy);
+    let rows = drawn_at(&mut app_with(s.clone()), 79, 24);
+    let stacked: Vec<&str> = rows[1..5].iter().map(|r| inside_box(r)).collect();
+    assert_eq!(
+        stacked,
+        [
+            format!("dongle    usb live   up {}", uptime(s.uptime_ms)).as_str(),
+            "pairing   closed",
+            "channels  16 22 26 30 34 44 48 58 72 78",
+            "security  no protection",
+        ]
+    );
+    assert!(rows[5].starts_with('└'), "{}", rows[5]);
 }
 
 #[test]
@@ -2764,37 +2796,15 @@ fn a_device_shares_one_card_with_its_chart_and_none_with_a_pane_over_every_devic
 }
 
 #[test]
-fn a_dongle_box_as_wide_as_two_panels_puts_the_protocol_beside_the_dongle() {
-    let mut s = opened(status_of(Protocol::Nuphy));
-    // The most channels a NuPhy dongle lists, and the longest dongle row.
-    s.channel = 2;
-    s.usb_live = false;
-    s.usb_suspended = false;
-    let mut app = app_with(s.clone());
-    let stacked = drawn_at(&mut app, 2 * PANEL_MIN_WIDTH - 1, 30);
-    assert!(stacked[3].starts_with("│channels"), "{stacked:#?}");
-    let rows = drawn_at(&mut app, 2 * PANEL_MIN_WIDTH, 30);
-    let halves = |row: &str| {
-        let chars: Vec<char> = inside_box(row).chars().collect();
-        let (left, right) = chars.split_at(PANEL_MIN_WIDTH as usize);
-        let text = |half: &[char]| half.iter().collect::<String>().trim_end().to_string();
-        (text(left), text(right))
-    };
-    assert_eq!(
-        halves(&rows[1]),
-        (
-            format!("dongle    usb not configured   up {}", uptime(s.uptime_ms)),
-            "channels  2 16 22 26 30 34 44 48 58 72 78".into()
-        )
-    );
-    assert_eq!(
-        halves(&rows[2]),
-        (
-            "pairing   ◉ open, closes in 30 s".into(),
-            "security  no protection".into()
-        )
-    );
-    assert!(rows[3].starts_with('└'), "{rows:#?}");
+fn the_protocols_rows_line_up_with_the_second_card() {
+    let mut app = with_unifying_slot_4(DeviceKind::Mouse, "M720 Triathlon");
+    for width in 2 * PANEL_MIN_WIDTH..2 * PANEL_MIN_WIDTH + 4 {
+        let rows = drawn_at(&mut app, width, 30);
+        let column = |row: &str, at: usize| row[..at].chars().count();
+        let protocol = column(&rows[1], rows[1].find("channels").unwrap());
+        let card = column(&rows[LINK_ROW], rows[LINK_ROW].rfind("link").unwrap());
+        assert_eq!(protocol, card, "{width}: {rows:#?}");
+    }
 }
 
 #[test]
@@ -2859,10 +2869,7 @@ fn a_device_not_connected_shows_no_signal() {
     s.slots[0].connected = false;
     held(&mut s.device).signal = Some(-85);
     let rows = screen(&status_box(&s));
-    assert_eq!(
-        inside_box(&rows[CHANNELS_LINK_ROW]),
-        "link      ○ not connected"
-    );
+    assert_eq!(inside_box(&rows[LINK_ROW]), "link      ○ not connected");
 }
 
 #[test]
@@ -2874,10 +2881,7 @@ fn a_slot_with_nothing_paired_shows_no_signal() {
     });
     let s = crate::protocol::read_status(&payload).unwrap().unwrap();
     let rows = screen(&status_box(&s));
-    assert_eq!(
-        inside_box(&rows[CHANNELS_LINK_ROW]),
-        "link      · not paired"
-    );
+    assert_eq!(inside_box(&rows[LINK_ROW]), "link      · not paired");
 }
 
 #[test]
@@ -2885,10 +2889,7 @@ fn a_status_box_with_no_reading_shows_only_the_state() {
     let mut s = status_of(Protocol::Nuphy);
     held(&mut s.device).signal = None;
     let rows = screen(&status_box(&s));
-    assert_eq!(
-        inside_box(&rows[CHANNELS_LINK_ROW]),
-        "link      ● connected"
-    );
+    assert_eq!(inside_box(&rows[LINK_ROW]), "link      ● connected");
 }
 
 #[test]
@@ -2901,10 +2902,10 @@ fn a_unifying_device_box_names_the_keyboard_in_its_title() {
         rows[0]
     );
     assert_eq!(
-        inside_box(&rows[3]),
+        dongle_halves(&rows[1]).1,
         "channels  5 8 17 35 41 44 62 65 71 74"
     );
-    let title = &rows[CHANNELS_DEVICE_TITLE_ROW];
+    let title = &rows[DEVICE_TITLE_ROW];
     assert!(
         title.starts_with("┌ ⌨ keyboard · MX Keys · 85%, charging ─"),
         "{title}"
@@ -2934,7 +2935,7 @@ fn the_device_title_ends_at_the_kind_before_the_keyboard_sent_its_name() {
     held(&mut unnamed.device).name = None;
     held(&mut unnamed.device).battery = None;
     let rows = screen(&status_box(&unnamed));
-    let title = &rows[CHANNELS_DEVICE_TITLE_ROW];
+    let title = &rows[DEVICE_TITLE_ROW];
     assert!(title.starts_with("┌ ⌨ keyboard ─"), "{title}");
 }
 
@@ -2953,10 +2954,10 @@ fn an_unpaired_nuphy_dongle_lists_the_pairing_channel_it_waits_on_and_the_fixed_
     s.channel = 2;
     let terminal = status_box(&s);
     assert_eq!(
-        inside_box(&screen(&terminal)[3]),
+        dongle_halves(&screen(&terminal)[1]).1,
         "channels  2 16 22 44 48 58 72 78"
     );
-    assert_eq!(cell_at(&terminal, 3, "2 ").modifier, Modifier::REVERSED);
+    assert_eq!(cell_at(&terminal, 1, "2 1").modifier, Modifier::REVERSED);
 }
 
 #[test]
@@ -2965,10 +2966,10 @@ fn the_channels_row_holds_a_current_channel_the_keyboard_does_not_listen_on() {
     s.channel = 2;
     let terminal = status_box(&s);
     assert_eq!(
-        inside_box(&screen(&terminal)[3]),
+        dongle_halves(&screen(&terminal)[1]).1,
         "channels  2 16 22 26 30 34 44 48 58 72 78"
     );
-    assert_eq!(cell_at(&terminal, 3, "2 ").modifier, Modifier::REVERSED);
+    assert_eq!(cell_at(&terminal, 1, "2 1").modifier, Modifier::REVERSED);
 }
 
 fn cell_at(terminal: &Terminal<TestBackend>, row: u16, text: &str) -> ratatui::buffer::Cell {
@@ -2983,9 +2984,9 @@ fn cell_at(terminal: &Terminal<TestBackend>, row: u16, text: &str) -> ratatui::b
 #[test]
 fn the_channels_row_marks_the_current_channel_and_the_paired_ones() {
     let terminal = status_box(&status_of(Protocol::Nuphy));
-    assert_eq!(cell_at(&terminal, 3, "26").modifier, Modifier::REVERSED);
-    assert_eq!(cell_at(&terminal, 3, "30").modifier, Modifier::BOLD);
-    assert_eq!(cell_at(&terminal, 3, "16").modifier, Modifier::empty());
+    assert_eq!(cell_at(&terminal, 1, "26").modifier, Modifier::REVERSED);
+    assert_eq!(cell_at(&terminal, 1, "30").modifier, Modifier::BOLD);
+    assert_eq!(cell_at(&terminal, 1, "16").modifier, Modifier::empty());
 }
 
 #[test]
@@ -3003,7 +3004,7 @@ fn the_terminal_title_names_the_protocol_and_the_link_state() {
 
 #[test]
 fn the_link_state_and_signal_are_colored_by_how_good_they_are() {
-    const LINK: u16 = CHANNELS_LINK_ROW as u16;
+    const LINK: u16 = LINK_ROW as u16;
     let terminal = status_box(&opened(status_of(Protocol::Nuphy)));
     assert_eq!(cell_at(&terminal, LINK, "● connected").fg, Color::Green);
     assert_eq!(cell_at(&terminal, LINK, "-71 dBm").fg, Color::Yellow);

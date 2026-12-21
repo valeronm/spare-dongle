@@ -1655,7 +1655,7 @@ impl<T: Transport> App<T> {
         let status = self.connection.status();
         let protocol = status.map(Status::protocol);
         let offer = self.offer().map(|(_, offer)| offer);
-        let dongle_box = dongle_columns(status, width);
+        let dongle_box = dongle_columns(status, width.saturating_sub(2));
         let dongle_rows = dongle_box.iter().map(Vec::len).max().unwrap_or(0);
         // Only the history pane continues a card below its rows; any other pane closes it.
         let card_borders = match session.map(|s| &s.pane) {
@@ -1685,11 +1685,7 @@ impl<T: Transport> App<T> {
             offer.as_ref(),
             self.among().as_ref(),
         )));
-        // The two borders between adjacent panels' texts.
-        let halves = Layout::horizontal(vec![Constraint::Fill(1); dongle_box.len()]).spacing(2);
-        for (area, rows) in halves.split(block.inner(dongle)).iter().zip(dongle_box) {
-            f.render_widget(Paragraph::new(rows), *area);
-        }
+        draw_dongle_columns(f, block.inner(dongle), dongle_box);
         f.render_widget(block, dongle);
         let columns = Layout::horizontal(vec![Constraint::Fill(1); panels.len()]);
         for (area, panel) in columns.split(top).iter().zip(&panels) {
