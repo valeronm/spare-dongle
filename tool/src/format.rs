@@ -2172,6 +2172,20 @@ mod tests {
     }
 
     #[test]
+    fn devices_lists_a_unifying_mouse_beside_the_keyboard_each_used_last_of_its_kind() {
+        assert_eq!(
+            texts(device_lines(
+                &[mx_keys_in_slot_0(), m720_in_slot_1()],
+                &both_used_last()
+            )),
+            [
+                "1  keyboard  MX Keys  serial b8bcd5b3, WPID 7015, address 07  used last",
+                "2  mouse     M720     serial 3b34ee10, WPID 405e, address 08  used last",
+            ]
+        );
+    }
+
+    #[test]
     fn devices_shows_a_sleeping_unifying_keyboard_as_not_connected() {
         let mut s = crate::protocol::tests::six_unifying_keyboards();
         s.slots[4].connected = false;
@@ -2520,6 +2534,13 @@ mod tests {
         stored_keyboard(4, [0x40, 0x1b, 0x11, 0x22, 0x33, 0x44, 0x0b], "K780")
     }
 
+    fn m720_in_slot_1() -> StoredDevice {
+        StoredDevice {
+            kind: DeviceKind::Mouse,
+            ..stored_keyboard(1, [0x40, 0x5e, 0x3b, 0x34, 0xee, 0x10, 0x08], "M720")
+        }
+    }
+
     fn listed(events: &[Event], stored: &[StoredDevice]) -> Vec<String> {
         let s = crate::protocol::tests::six_unifying_keyboards();
         let events: Vec<_> = (0..).zip(events.iter().copied()).collect();
@@ -2655,11 +2676,7 @@ mod tests {
     #[test]
     fn unifying_events_about_a_mouse_call_it_a_mouse() {
         let s = crate::protocol::tests::six_unifying_keyboards();
-        let m720 = StoredDevice {
-            kind: DeviceKind::Mouse,
-            ..stored_keyboard(1, [0x40, 0x5e, 0x3b, 0x34, 0xee, 0x10, 0x08], "M720")
-        };
-        let stored = [mx_keys_in_slot_0(), m720];
+        let stored = [mx_keys_in_slot_0(), m720_in_slot_1()];
         let from_mouse = |slot, e: Event| {
             let e = Event {
                 slot,

@@ -1154,19 +1154,33 @@ fn the_panels_show_the_keyboard_and_the_mouse_used_last() {
     );
 }
 
-#[test]
-fn the_keyboard_panel_opens_on_the_unifying_keyboard_used_last_in_slot_4() {
-    let mut app = app_with(six_unifying_keyboards());
+fn titles_with_unifying_slot_4(kind: DeviceKind, name: &str) -> String {
+    let mut s = six_unifying_keyboards();
+    s.slots[4].kind = kind;
+    let mut app = app_with(s);
     let h = history(&mut app);
     let mut device = h.slots[0].device.clone();
     device.slot = 4;
-    held(&mut device).name = Some("K780".into());
+    held(&mut device).name = Some(name.into());
     h.slots.push(SlotHistory {
         device,
         minutes: Vec::new(),
     });
-    let row = drawn_at(&mut app, 4 * PANEL_MIN_WIDTH, 30)[CHANNELS_DEVICE_TITLE_ROW].clone();
+    drawn_at(&mut app, 4 * PANEL_MIN_WIDTH, 30)[CHANNELS_DEVICE_TITLE_ROW].clone()
+}
+
+#[test]
+fn the_keyboard_panel_opens_on_the_unifying_keyboard_used_last_in_slot_4() {
+    let row = titles_with_unifying_slot_4(DeviceKind::Keyboard, "K780");
     assert!(row.contains("keyboard 1 of 2 · K780 "), "{row}");
+}
+
+#[test]
+fn a_unifying_mouse_gets_its_own_panel_beside_the_keyboard() {
+    let row = titles_with_unifying_slot_4(DeviceKind::Mouse, "M720 Triathlon");
+    let keyboard = row.find("⌨ keyboard · MX Keys ");
+    let mouse = row.find("mouse · M720 Triathlon ");
+    assert!(keyboard.zip(mouse).is_some_and(|(k, m)| k < m), "{row}");
 }
 
 #[test]

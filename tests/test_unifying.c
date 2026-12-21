@@ -4223,6 +4223,40 @@ static void test_a_held_button_is_released_when_the_mouse_goes_silent(void)
 	CHECK_EQ(tick.release, 0);
 }
 
+static void test_a_button_stays_held_while_the_mouse_searches_after_a_move(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct tick_result tick;
+	uint64_t silent = 1010 + UNIFYING_MOVE_SEARCH_MS + 2 * UNIFYING_KEEPALIVE_DEFAULT_MS;
+
+	session_with_a_mouse_holding_left(&s);
+	CHECK_EQ(unifying_session_move(&s, 41, 1010), CHANMOVE_DONE);
+	tick_unqueued(&s, silent - 1, &tick);
+	CHECK_EQ(tick.release, 0);
+	send(&s, 1, left_press, sizeof(left_press), silent - 1, &out);
+	CHECK_EQ(out.reports, 1);
+	CHECK_EQ(out.report[0].mouse.buttons, 0x01);
+	CHECK(!out.release);
+	tick_unqueued(&s, silent, &tick);
+	CHECK_EQ(tick.release, 0);
+	CHECK(s.places[1].link.buttons_down);
+}
+
+static void test_a_mouse_never_found_after_a_move_has_its_button_released(void)
+{
+	struct unifying_session s;
+	struct tick_result tick;
+	uint64_t silent = 1010 + UNIFYING_MOVE_SEARCH_MS + 2 * UNIFYING_KEEPALIVE_DEFAULT_MS;
+
+	session_with_a_mouse_holding_left(&s);
+	CHECK_EQ(unifying_session_move(&s, 41, 1010), CHANMOVE_DONE);
+	tick_unqueued(&s, silent, &tick);
+	CHECK_EQ(tick.went_silent, 1u << 1);
+	CHECK_EQ(tick.release_all, 1u << 1);
+	CHECK(!s.places[1].link.buttons_down);
+}
+
 static void test_a_key_release_leaves_the_same_places_button_down(void)
 {
 	struct unifying_session s;
@@ -5010,6 +5044,8 @@ int main(void)
 	RUN(test_a_mouse_place_types_between_its_pointer_frames);
 	RUN(test_a_held_button_outlasts_twice_the_keep_alive);
 	RUN(test_a_held_button_is_released_when_the_mouse_goes_silent);
+	RUN(test_a_button_stays_held_while_the_mouse_searches_after_a_move);
+	RUN(test_a_mouse_never_found_after_a_move_has_its_button_released);
 	RUN(test_a_key_release_leaves_the_same_places_button_down);
 	RUN(test_a_silent_mouse_holding_a_key_and_a_button_is_released_whole);
 	RUN(test_a_connect_frame_releases_a_held_button);
