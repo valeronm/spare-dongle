@@ -662,6 +662,15 @@ static void test_equal_resolutions_pass_the_wheel_through(void)
 	CHECK_EQ(reports_scale_wheel(&carry, -3, 1, 1), -3);
 }
 
+static void test_a_wheel_turned_past_what_a_report_holds_stops_at_its_limit(void)
+{
+	int carry = 0;
+
+	CHECK_EQ(reports_scale_wheel(&carry, 100, 1, 8), 127);
+	CHECK_EQ(reports_scale_wheel(&carry, -100, 1, 8), -127);
+	CHECK_EQ(carry, 0);
+}
+
 static const uint8_t asdfjkl[] = {0x04, 0x16, 0x07, 0x09, 0x0d, 0x0e, 0x0f};
 
 static bool nkro_has(const struct report_usb *u, uint8_t usage)
@@ -1099,6 +1108,7 @@ int main(void)
 	RUN(test_a_wheel_in_notches_is_multiplied_for_a_high_resolution_host);
 	RUN(test_a_finer_wheel_carries_what_does_not_make_a_whole_step);
 	RUN(test_equal_resolutions_pass_the_wheel_through);
+	RUN(test_a_wheel_turned_past_what_a_report_holds_stops_at_its_limit);
 	RUN(test_a_key_modifier_or_media_usage_counts_as_held);
 	RUN(test_repeated_report_is_queued_once);
 	RUN(test_quick_tap_keeps_press_and_release_in_order);

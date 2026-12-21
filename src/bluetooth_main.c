@@ -536,15 +536,14 @@ static void on_disconnected(uint8_t slot, uint8_t reason)
 static size_t mouse_report(uint8_t slot, const struct ble_event *ev, struct report *out)
 {
 	struct connected *c = &devices[slot];
-	int wheel;
 
 	if (!hidkeys_pointer(&maps[slot].pointer, ev->report.id, ev->report.data, ev->report.len,
 			     out)) {
 		return 0;
 	}
-	wheel = reports_scale_wheel(&c->wheel_carry, out->mouse.wheel,
-				    hidpp_wheel_steps(&runs[slot].chan.run), usb_mouse_wheel_steps());
-	out->mouse.wheel = (int8_t)reports_clamp(wheel, -INT8_MAX, INT8_MAX);
+	out->mouse.wheel = reports_scale_wheel(&c->wheel_carry, out->mouse.wheel,
+					       hidpp_wheel_steps(&runs[slot].chan.run),
+					       usb_mouse_wheel_steps());
 	reports_mute_buttons(&c->buttons_muted, out);
 	return 1;
 }

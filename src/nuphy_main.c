@@ -190,9 +190,10 @@ static void handle(const struct rx_item *item)
 	if (nuphy_report(&keys, &m, &next)) {
 		if (next.tag == REPORT_MOUSE) {
 			/* The keyboard counts the wheel in whole notches. */
-			int wheel = next.mouse.wheel * usb_mouse_wheel_steps();
+			int carry = 0;
 
-			next.mouse.wheel = (int8_t)reports_clamp(wheel, -INT8_MAX, INT8_MAX);
+			next.mouse.wheel = reports_scale_wheel(&carry, next.mouse.wheel, 1,
+							       usb_mouse_wheel_steps());
 		}
 		core_submit(0, &next, &item->received_us);
 	}

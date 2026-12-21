@@ -166,11 +166,9 @@ static void submit(uint8_t place, const struct report *report, const uint32_t *r
 	struct report r = *report;
 
 	if (r.tag == REPORT_MOUSE) {
-		int wheel = reports_scale_wheel(&wheel_carry[place], r.mouse.wheel,
-						hidpp_wheel_steps(&session.places[place].chan.run),
-						usb_mouse_wheel_steps());
-
-		r.mouse.wheel = (int8_t)reports_clamp(wheel, -INT8_MAX, INT8_MAX);
+		r.mouse.wheel = reports_scale_wheel(&wheel_carry[place], r.mouse.wheel,
+						    hidpp_wheel_steps(&session.places[place].chan.run),
+						    usb_mouse_wheel_steps());
 	}
 	core_submit(place, &r, received_us);
 }

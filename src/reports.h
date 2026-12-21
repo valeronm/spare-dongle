@@ -104,10 +104,10 @@ struct reports {
 };
 
 void reports_init(struct reports *r);
-int reports_clamp(int value, int min, int max);
 /* Converts wheel steps of from_steps per notch into to_steps per notch, keeping the part of a step
- * not yet sent in carry. */
-int reports_scale_wheel(int *carry, int value, int from_steps, int to_steps);
+ * not yet sent in carry; a result beyond -INT8_MAX..INT8_MAX is clamped, and the excess is not
+ * carried. */
+int8_t reports_scale_wheel(int *carry, int value, int from_steps, int to_steps);
 
 /* A boot report's modifier byte and key slots as held keys; usages below REPORT_KEY_FIRST are
  * not keys. */

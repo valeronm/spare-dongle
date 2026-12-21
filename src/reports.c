@@ -26,7 +26,7 @@ enum report_iface reports_iface(enum report_usb_kind kind)
 	}
 }
 
-int reports_clamp(int value, int min, int max)
+static int clamp(int value, int min, int max)
 {
 	return value < min ? min : value > max ? max : value;
 }
@@ -139,10 +139,10 @@ static bool merged_into_last(struct report_queue *q, const struct report_usb *ne
 	if (last->buttons != next->mouse.buttons) {
 		return false;
 	}
-	last->x = (int16_t)reports_clamp(last->x + next->mouse.x, INT16_MIN, INT16_MAX);
-	last->y = (int16_t)reports_clamp(last->y + next->mouse.y, INT16_MIN, INT16_MAX);
-	last->wheel = (int8_t)reports_clamp(last->wheel + next->mouse.wheel, INT8_MIN, INT8_MAX);
-	last->pan = (int8_t)reports_clamp(last->pan + next->mouse.pan, INT8_MIN, INT8_MAX);
+	last->x = (int16_t)clamp(last->x + next->mouse.x, INT16_MIN, INT16_MAX);
+	last->y = (int16_t)clamp(last->y + next->mouse.y, INT16_MIN, INT16_MAX);
+	last->wheel = (int8_t)clamp(last->wheel + next->mouse.wheel, INT8_MIN, INT8_MAX);
+	last->pan = (int8_t)clamp(last->pan + next->mouse.pan, INT8_MIN, INT8_MAX);
 	return true;
 }
 
@@ -503,8 +503,8 @@ static size_t encode_mouse(const struct report_mouse *m, bool boot, uint8_t out[
 {
 	out[0] = (uint8_t)m->buttons;
 	if (boot) {
-		out[1] = (uint8_t)reports_clamp(m->x, -127, 127);
-		out[2] = (uint8_t)reports_clamp(m->y, -127, 127);
+		out[1] = (uint8_t)clamp(m->x, -127, 127);
+		out[2] = (uint8_t)clamp(m->y, -127, 127);
 		return REPORT_MOUSE_BOOT_LEN;
 	}
 	out[1] = (uint8_t)(m->buttons >> 8);
@@ -544,13 +544,13 @@ size_t reports_encode(const struct report_usb *r, bool mouse_boot,
 	return 0;
 }
 
-int reports_scale_wheel(int *carry, int value, int from_steps, int to_steps)
+int8_t reports_scale_wheel(int *carry, int value, int from_steps, int to_steps)
 {
 	int total = *carry + value * to_steps;
 	int out = total / from_steps;
 
 	*carry = total - out * from_steps;
-	return out;
+	return (int8_t)clamp(out, -INT8_MAX, INT8_MAX);
 }
 
 void reports_mute_buttons(bool *muted, struct report *r)
