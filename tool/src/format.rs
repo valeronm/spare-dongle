@@ -30,19 +30,23 @@ fn address(most_significant_first: impl Iterator<Item = u8>) -> String {
     bytes.join(":")
 }
 
-fn device_address(d: &StoredDevice) -> String {
+fn device_address(d: &StoredDevice) -> Vec<(String, Tone)> {
+    let value = |text: String| (text, Tone::Address);
     match d.addr.parts() {
-        AddrParts::Bluetooth { addr } => event_address(&addr),
-        AddrParts::Nuphy { id } => format!("ID {}", hex(&id)),
+        AddrParts::Bluetooth { addr } => vec![value(event_address(&addr))],
+        AddrParts::Nuphy { id } => vec![plain("ID "), value(hex(&id))],
         AddrParts::Unifying {
             wpid,
             serial,
             octet,
-        } => format!(
-            "serial {}, WPID {}, address {octet:02x}",
-            hex(&serial),
-            hex(&wpid)
-        ),
+        } => vec![
+            plain("serial "),
+            value(hex(&serial)),
+            plain(", WPID "),
+            value(hex(&wpid)),
+            plain(", address "),
+            value(hex(&[octet])),
+        ],
     }
 }
 
@@ -147,7 +151,7 @@ impl std::fmt::Display for DeviceLine {
 /// Numbered lines of a kind, a name with its Bolt mark and a last column, the names padded so the
 /// last columns line up.
 fn numbered_lines<'a>(
-    rows: impl Iterator<Item = (DeviceKind, &'a str, bool, (String, Tone))>,
+    rows: impl Iterator<Item = (DeviceKind, &'a str, bool, Vec<(String, Tone)>)>,
 ) -> Vec<Vec<(String, Tone)>> {
     let width = |text: &str| text.chars().count();
     let rows: Vec<_> = rows
@@ -168,7 +172,7 @@ fn numbered_lines<'a>(
             ];
             line.extend(name);
             line.push((format!("{:pad$}  ", "", pad = widest - w), Tone::Plain));
-            line.push(last);
+            line.extend(last);
             line
         })
         .collect()
@@ -186,12 +190,7 @@ pub fn device_lines(list: &[StoredDevice], slots: &[Slot]) -> Vec<DeviceLine> {
     }
     let rows = list.iter().map(|d| {
         let bolt = d.pairing.is_some_and(|p| p.bolt);
-        (
-            d.kind,
-            device_name(d),
-            bolt,
-            (device_address(d), Tone::Address),
-        )
+        (d.kind, device_name(d), bolt, device_address(d))
     });
     numbered_lines(rows)
         .into_iter()
@@ -232,19 +231,20 @@ pub fn heard_lines(heard: &[HeardDevice]) -> Vec<Vec<(String, Tone)>> {
             h.kind,
             shown_name(h.name.as_deref()),
             h.bolt,
-            (format!("{} dBm", h.signal), Tone::Plain),
+            vec![plain(format!("{} dBm", h.signal))],
         )
     }))
 }
 
 pub fn forget_question(d: &StoredDevice) -> Vec<(String, Tone)> {
-    vec![
+    let mut parts = vec![
         plain("Forget "),
         (device_name(d).to_string(), Tone::Device),
         plain(" ("),
-        (device_address(d), Tone::Address),
-        plain(")? It has to be paired again to be used."),
-    ]
+    ];
+    parts.extend(device_address(d));
+    parts.push(plain(")? It has to be paired again to be used."));
+    parts
 }
 
 pub fn switch_question(to: Protocol) -> Vec<(String, Tone)> {
@@ -1717,12 +1717,6 @@ mod tests {
 
     #[test]
     fn the_flash_question_marks_the_board_the_versions_and_the_file() {
-        let toned = |q: Vec<(String, Tone)>, tone| {
-            q.into_iter()
-                .filter(|(_, t)| *t == tone)
-                .map(|(text, _)| text)
-                .collect::<Vec<_>>()
-        };
         let update = flash_question(
             "S",
             &spare_dongle(),
@@ -2079,6 +2073,14 @@ mod tests {
         lines.iter().map(ToString::to_string).collect()
     }
 
+    fn toned(parts: Vec<(String, Tone)>, tone: Tone) -> Vec<String> {
+        parts
+            .into_iter()
+            .filter(|(_, t)| *t == tone)
+            .map(|(text, _)| text)
+            .collect()
+    }
+
     #[test]
     fn a_pairing_reads_as_its_method_and_whether_a_passkey_was_typed() {
         let words = |secure, passkey| {
@@ -2183,6 +2185,15 @@ mod tests {
     }
 
     #[test]
+    fn a_unifying_address_colors_only_its_values() {
+        let lines = device_lines(&[m720_in_slot_1()], &[]);
+        assert_eq!(
+            toned(lines[0].parts(), Tone::Address),
+            ["3b34ee10", "405e", "08"]
+        );
+    }
+
+    #[test]
     fn devices_shows_a_sleeping_unifying_keyboard_as_not_connected() {
         let mut s = crate::protocol::tests::six_unifying_keyboards();
         s.slots[4].connected = false;
@@ -2220,12 +2231,12 @@ mod tests {
             slot: Some(0),
             pairing: None,
         };
-        let a = device_address(&keyboard);
+        let a = joined(&device_address(&keyboard));
         keyboard.addr = DeviceAddr::read(
             Protocol::Unifying,
             [0x40, 0x8a, 0xb8, 0xbc, 0xd5, 0xb3, 0x08],
         );
-        let b = device_address(&keyboard);
+        let b = joined(&device_address(&keyboard));
         assert_eq!(a, "serial b8bcd5b3, WPID 408a, address 07");
         assert_eq!(b, "serial b8bcd5b3, WPID 408a, address 08");
     }

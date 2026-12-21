@@ -50,6 +50,7 @@
 - The live view highlights every key it takes in one color, also `enter` on a board's screen, `esc`
   and the numbers in the pairing box, and the numbers of the stored devices and of the boards to pick
   from.
+- A stored NuPhy or Unifying device's address shows only its values in color, not their labels.
 - The tool writes every key in lowercase, as `enter` and `home`.
 
 ### Fixed
