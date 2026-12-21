@@ -54,8 +54,9 @@ records how many keys the dongle diverted over HID++, or what stopped it.
 
 ## Pairing and channels
 
-- `pair` opens pairing for 30 seconds. A Unifying dongle that stores six devices refuses it until
-  one is forgotten.
+- `pair` opens pairing for 30 seconds. A Unifying dongle that stores six devices refuses it, for a
+  device paired again too, until one is forgotten. A device paired again replaces its old entry once
+  it connects.
 - `move <channel>` moves the link to one of the keyboard's channels, until the dongle moves it again
   or restarts.
 - `protocol` shows the protocol the dongle runs; `protocol nuphy`, `unifying` or `bluetooth`

@@ -64,6 +64,9 @@ static void on_paired(uint8_t place)
 	unifying_record_of(&session.pairing, place, record);
 	err = store_save_unifying(place, record, sizeof(record));
 	printk("pairing saved in place %u: %d\n", place, err);
+	if (err == 0) {
+		unifying_session_saved(&session, place);
+	}
 	core_slot_paired(place);
 	wheel_carry[place] = 0;
 	core_log(place, kind_of(place),
@@ -398,9 +401,10 @@ static void send_devices(const struct diag_request *req)
 	core_reply_devices(req, devices, unifying_list(&session.pairing, devices));
 }
 
-/* A store failure keeps the device; a radio failure comes after it is forgotten. *unanswered is
- * reported after the caller's own answer. */
-static enum diag_error forget_place(uint8_t place, struct unifying_host_msg *unanswered)
+/* cause is a HISTORY_FORGOTTEN_* value. A store failure keeps the device; a radio failure comes
+ * after it is forgotten. *unanswered is reported after the caller's own answer. */
+static enum diag_error forget_place(uint8_t place, uint8_t cause,
+				    struct unifying_host_msg *unanswered)
 {
 	struct unifying_forget_out out;
 	enum device_kind kind = kind_of(place);
@@ -423,11 +427,27 @@ static enum diag_error forget_place(uint8_t place, struct unifying_host_msg *una
 	}
 	wheel_carry[place] = 0;
 	*unanswered = out.unanswered;
-	core_log_keyboard_forgotten(kind, addr);
+	core_log_keyboard_forgotten(kind, addr, cause);
 	if (out.window_closed) {
 		core_log_pairing_closed();
 	}
 	return radio_err != 0 || listen_err != 0 ? DIAG_ERROR_RADIO : 0;
+}
+
+static void forget_earlier_pairings(uint8_t earlier)
+{
+	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
+		struct unifying_host_msg unanswered;
+
+		if (!(earlier & 1u << place)) {
+			continue;
+		}
+		if (forget_place(place, HISTORY_FORGOTTEN_PAIRED_AGAIN, &unanswered) ==
+		    DIAG_ERROR_STORE) {
+			printk("forgetting the earlier pairing in place %u failed\n", place);
+		}
+		send_unanswered(&unanswered);
+	}
 }
 
 static void forget_keyboard(const struct diag_request *req)
@@ -440,7 +460,7 @@ static void forget_keyboard(const struct diag_request *req)
 		diag_reply_error(req, DIAG_ERROR_NO_SUCH_DEVICE, 0);
 		return;
 	}
-	err = forget_place(place, &unanswered);
+	err = forget_place(place, HISTORY_FORGOTTEN_ON_REQUEST, &unanswered);
 	if (err != 0) {
 		diag_reply_error(req, err, 0);
 	} else {
@@ -503,7 +523,7 @@ static void receiver_forget(uint8_t number)
 		core_receiver_forgotten(RECEIVER_FORGET_FAILED);
 		return;
 	}
-	err = forget_place(place, &unanswered);
+	err = forget_place(place, HISTORY_FORGOTTEN_ON_REQUEST, &unanswered);
 	core_receiver_forgotten(err == DIAG_ERROR_STORE ? RECEIVER_FORGET_FAILED
 							: RECEIVER_FORGOTTEN);
 	send_unanswered(&unanswered);
@@ -591,6 +611,7 @@ FUNC_NORETURN void unifying_run(int store_err)
 		if (got && unifying_session_frame(&session, item.pipe, item.data, item.len, item.rssi,
 						  now, next_nonce, aes_ecb, &frame_out)) {
 			apply_frame(&frame_out, &item);
+			forget_earlier_pairings(frame_out.earlier);
 		}
 		changed = core_take_leds(&leds);
 		core_poll();

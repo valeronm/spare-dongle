@@ -1386,6 +1386,7 @@ fn the_events_list_names_a_stored_unifying_keyboard() {
         time_ms: 0,
         detail: Ok(Detail::KeyboardForgotten {
             addr: [0xd9, 0x9a, 0xa6, 0x49, 0xbb, 0xeb],
+            cause: 0,
         }),
         slot: Some(0),
         kind: Some(DeviceKind::Keyboard),

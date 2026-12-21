@@ -124,9 +124,11 @@ pub enum Detail {
     BtPasskeyAwaited {
         addr: [u8; EVENT_ADDR_LEN],
     },
-    /// A NuPhy or Unifying keyboard was forgotten on request.
+    /// A NuPhy or Unifying device was forgotten.
     KeyboardForgotten {
         addr: [u8; EVENT_ADDR_LEN],
+        /// A `Forgotten`.
+        cause: u8,
     },
     /// Deleting a Bluetooth device's pairing failed.
     BtNotForgotten {
@@ -252,7 +254,6 @@ impl Detail {
             D::BtConnected { addr }
             | D::BtBondLost { addr }
             | D::BtPasskeyAwaited { addr }
-            | D::KeyboardForgotten { addr }
             | D::BtNotForgotten { addr } => {
                 let (a, b, value) = pack_addr(&addr);
                 (a, b, 0, value)
@@ -261,7 +262,7 @@ impl Detail {
                 let (a, b, value) = pack_addr(&addr);
                 (a, b, passkey.into(), value)
             }
-            D::BtForgotten { addr, cause } => {
+            D::BtForgotten { addr, cause } | D::KeyboardForgotten { addr, cause } => {
                 let (a, b, value) = pack_addr(&addr);
                 (a, b, cause, value)
             }
@@ -383,6 +384,7 @@ impl Detail {
             },
             T::KeyboardForgotten => D::KeyboardForgotten {
                 addr: unpack_addr(e),
+                cause: e.c,
             },
             T::BtNotForgotten => D::BtNotForgotten {
                 addr: unpack_addr(e),

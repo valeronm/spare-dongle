@@ -526,6 +526,12 @@ static bool receiver_frame(struct unifying_session *s, const struct unifying_fra
 		out->place = place;
 		out->release = unifying_link_reconnect(&k->link, unifying_place_octet(place), f);
 		out->reconnected = true;
+		/* Until then the pairing's last reply may still be queued, and closing a pipe drops
+		 * every queued reply. */
+		if (k->newly_paired) {
+			k->newly_paired = false;
+			out->earlier = unifying_earlier_pairings(&s->pairing, place);
+		}
 		k->connect_in_silence |= k->silent;
 		hidpp_start(&k->chan.run);
 		unifying_led_resend(&k->led);
@@ -667,6 +673,13 @@ void unifying_session_tick_place(struct unifying_session *s, uint8_t place, uint
 		queue_next(s, place, now_ms, &out->send);
 	}
 	hidpp_take_event(&k->chan.run, &out->hidpp_event);
+}
+
+void unifying_session_saved(struct unifying_session *s, uint8_t place)
+{
+	if (place < UNIFYING_PLACES) {
+		s->places[place].newly_paired = true;
+	}
 }
 
 void unifying_session_led_queued(struct unifying_session *s, uint8_t place, uint8_t leds,

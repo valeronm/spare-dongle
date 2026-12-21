@@ -642,7 +642,10 @@ fn every_detail() -> Vec<Detail> {
             steps: 15,
         },
         Detail::BtPasskeyAwaited { addr },
-        Detail::KeyboardForgotten { addr },
+        Detail::KeyboardForgotten {
+            addr,
+            cause: Forgotten::PairedAgain as u8,
+        },
         Detail::BtNotForgotten { addr },
     ]
 }

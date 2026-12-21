@@ -142,7 +142,8 @@ attempt closes pairing.
 
 A connected NuPhy keyboard keeps `spare-dongle pair` from hearing another one, so switch it off
 first.
-In NuPhy mode a new keyboard replaces the one paired before; in Unifying mode it takes a free place.
+In NuPhy mode a new keyboard replaces the one paired before; in Unifying mode it takes a free place,
+and a device paired again replaces its earlier pairing.
 
 **NuPhy:** in 2.4G mode, hold Fn+4 for 3 seconds. Keep the keyboard close, since it transmits at
 low power while pairing. If the link gets worse after the Wi-Fi around you changes, pair again.

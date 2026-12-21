@@ -162,6 +162,9 @@ bool unifying_device_points(const struct unifying_device *d);
 void unifying_pairing_restore(struct unifying_pairing *p, uint8_t place,
 			      const struct unifying_device *d);
 void unifying_pairing_forget(struct unifying_pairing *p, uint8_t place);
+/* One bit per other place whose device has the serial and WPID of the one stored in place; 0 when
+ * that device gave no serial. */
+uint8_t unifying_earlier_pairings(const struct unifying_pairing *p, uint8_t place);
 /* One bit per pipe: the pairing and receiver pipes, each stored place and the place of a running
  * attempt. */
 uint8_t unifying_listen_pipes(const struct unifying_pairing *p);

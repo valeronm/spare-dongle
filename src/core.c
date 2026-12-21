@@ -347,15 +347,18 @@ void core_log_address(uint8_t slot, enum device_kind kind, struct diag_detail d,
 
 BUILD_ASSERT(DIAG_REQUEST_DATA_LEN == DIAG_ADDR_LEN);
 
-void core_log_keyboard_forgotten(enum device_kind kind, const uint8_t addr[DIAG_ADDR_LEN])
+void core_log_keyboard_forgotten(enum device_kind kind, const uint8_t addr[DIAG_ADDR_LEN],
+				 uint8_t cause)
 {
-	core_log_address(0, kind, (struct diag_detail){.tag = DIAG_DETAIL_KEYBOARD_FORGOTTEN},
+	core_log_address(0, kind,
+			 (struct diag_detail){.tag = DIAG_DETAIL_KEYBOARD_FORGOTTEN,
+					      .KEYBOARD_FORGOTTEN = {.cause = cause}},
 			 addr);
 }
 
 void core_keyboard_forgotten(const struct diag_request *req, enum diag_error error)
 {
-	core_log_keyboard_forgotten(DEVICE_KIND_KEYBOARD, req->data);
+	core_log_keyboard_forgotten(DEVICE_KIND_KEYBOARD, req->data, HISTORY_FORGOTTEN_ON_REQUEST);
 	if (error != 0) {
 		diag_reply_error(req, error, 0);
 		return;

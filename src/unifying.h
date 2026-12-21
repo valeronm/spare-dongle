@@ -139,6 +139,8 @@ struct unifying_place {
 	bool silent;
 	uint64_t silent_since_ms;
 	bool connect_in_silence;
+	/* Its pairing was saved since boot, with no connect frame since. */
+	bool newly_paired;
 	/* The session's press order at its last press; 0 before any. */
 	uint32_t pressed;
 	struct unifying_led led;
@@ -195,6 +197,9 @@ struct unifying_frame_out {
 	 * silence was noticed. */
 	uint32_t down_ms;
 	bool reconnected;
+	/* One bit per place that holds the device from an earlier pairing, set only at its first
+	 * connect frame after a new one. */
+	uint8_t earlier;
 	bool attack_started;
 	/* Listening on pipes drops the queued replies, so it precedes any reply this call queues. */
 	bool listen;
@@ -285,6 +290,9 @@ void unifying_session_tick_place(struct unifying_session *s, uint8_t place, uint
  * retunes the radio. */
 enum chanmove_result unifying_session_move(struct unifying_session *s, uint8_t channel,
 					   uint64_t now_ms);
+
+/* The record of the pairing just completed in place is in flash. */
+void unifying_session_saved(struct unifying_session *s, uint8_t place);
 
 void unifying_session_led_queued(struct unifying_session *s, uint8_t place, uint8_t leds,
 				 uint32_t frames_count);

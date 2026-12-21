@@ -3038,12 +3038,32 @@ static void test_a_battery_fault_is_its_own_state(void)
 	}
 }
 
+static void pair_into_place(struct unifying_session *s, uint8_t place, uint8_t type)
+{
+	struct unifying_frame_out out;
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	unifying_session_open_pairing(s, 200);
+	request_1(f, 0xe1, 0x05);
+	f[13] = type;
+	seal(f, UNIFYING_FRAME_MAX);
+	unifying_session_frame(s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 210, nonce, fake_aes,
+			       &out);
+	request_2(f, 0xe1);
+	unifying_session_frame(s, unifying_place_pipe(place), f, sizeof(f), 0, 220, nonce, fake_aes,
+			       &out);
+	request_3(f, 0x00);
+	unifying_session_frame(s, unifying_place_pipe(place), f, sizeof(f), 0, 230, nonce, fake_aes,
+			       &out);
+	CHECK_EQ(out.event, UNIFYING_RX_PAIRED);
+	CHECK_EQ(out.paired_place, place);
+	CHECK_EQ(out.earlier, 0);
+}
+
 static void test_a_keyboard_paired_into_a_place_gets_its_own_battery_run_and_leds(void)
 {
 	struct unifying_session s;
-	struct unifying_frame_out out;
 	struct tick_result tick;
-	uint8_t f[UNIFYING_FRAME_MAX];
 	uint8_t request[sizeof(find_request)];
 	uint32_t frames[UNIFYING_PLACES] = {0};
 
@@ -3051,17 +3071,7 @@ static void test_a_keyboard_paired_into_a_place_gets_its_own_battery_run_and_led
 	tick_queue_leds(&s, 200, true, 0x02, frames, &tick);
 	two_packets(frames, 0);
 	tick_queue(&s, 201, frames, &tick);
-	unifying_session_open_pairing(&s, 200);
-	request_1(f, 0xe1, 0x05);
-	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 210, nonce, fake_aes,
-			       &out);
-	request_2(f, 0xe1);
-	unifying_session_frame(&s, unifying_place_pipe(1), f, sizeof(f), 0, 220, nonce, fake_aes,
-			       &out);
-	request_3(f, 0x00);
-	unifying_session_frame(&s, unifying_place_pipe(1), f, sizeof(f), 0, 230, nonce, fake_aes,
-			       &out);
-	CHECK_EQ(out.event, UNIFYING_RX_PAIRED);
+	pair_into_place(&s, 1, 0x01);
 	CHECK_EQ(s.places[1].battery.level, DEVICE_NO_BATTERY);
 	CHECK_EQ(s.places[0].battery.level, 85);
 	tick_queue(&s, 240, frames, &tick);
@@ -3074,26 +3084,6 @@ static void test_a_keyboard_paired_into_a_place_gets_its_own_battery_run_and_led
 	request[2] = unifying_place_octet(1);
 	seal(request, sizeof(request));
 	check_hidpp_to(&tick, 1, request, sizeof(request));
-}
-
-static void pair_into_place_0(struct unifying_session *s, uint8_t type)
-{
-	struct unifying_frame_out out;
-	uint8_t f[UNIFYING_FRAME_MAX];
-
-	unifying_session_open_pairing(s, 200);
-	request_1(f, 0xe1, 0x05);
-	f[13] = type;
-	seal(f, UNIFYING_FRAME_MAX);
-	unifying_session_frame(s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 210, nonce, fake_aes,
-			       &out);
-	request_2(f, 0xe1);
-	unifying_session_frame(s, unifying_place_pipe(0), f, sizeof(f), 0, 220, nonce, fake_aes,
-			       &out);
-	request_3(f, 0x00);
-	unifying_session_frame(s, unifying_place_pipe(0), f, sizeof(f), 0, 230, nonce, fake_aes,
-			       &out);
-	CHECK_EQ(out.event, UNIFYING_RX_PAIRED);
 }
 
 static void test_a_keyboard_paired_after_the_last_is_forgotten_gets_the_pcs_lock_state(void)
@@ -3109,7 +3099,7 @@ static void test_a_keyboard_paired_after_the_last_is_forgotten_gets_the_pcs_lock
 	tick_queue(&s, 101, frames, &tick);
 	unifying_session_forget(&s, 0, &forgot);
 	CHECK(!unifying_has_device(&s.pairing));
-	pair_into_place_0(&s, 0x01);
+	pair_into_place(&s, 0, 0x01);
 	tick_queue(&s, 240, frames, &tick);
 	CHECK_EQ(leds_of(&tick), 0x02);
 }
@@ -3121,7 +3111,7 @@ static void test_a_keyboard_paired_after_boot_is_sent_every_lock_off(void)
 	uint32_t frames[UNIFYING_PLACES] = {0};
 
 	unifying_session_init(&s, &receiver);
-	pair_into_place_0(&s, 0x01);
+	pair_into_place(&s, 0, 0x01);
 	tick_queue(&s, 240, frames, &tick);
 	CHECK_EQ(leds_of(&tick), 0x00);
 }
@@ -3561,6 +3551,78 @@ static void connect_frame_from(struct unifying_session *s, uint8_t place, uint64
 	seal(connect, sizeof(connect));
 	unifying_session_frame(s, UNIFYING_PIPE_RECEIVER, connect, sizeof(connect), 0, now, nonce,
 			       fake_aes, out);
+}
+
+/* Places 0 to n - 1 hold the device pair_into_place pairs. */
+static void session_with_earlier_pairings(struct unifying_session *s, uint8_t n)
+{
+	session_with_places(s, n);
+	pair_into_place(s, n, 0x01);
+	unifying_session_saved(s, n);
+}
+
+static void test_a_device_paired_again_names_its_earlier_places_once_it_connects(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_earlier_pairings(&s, 2);
+	send(&s, 2, keep_alive_1100, sizeof(keep_alive_1100), 240, &out);
+	CHECK_EQ(out.earlier, 0);
+	connect_frame_from(&s, 2, 250, &out);
+	CHECK_EQ(out.earlier, 1u << 0 | 1u << 1);
+	connect_frame_from(&s, 2, 260, &out);
+	CHECK_EQ(out.earlier, 0);
+}
+
+static void test_a_pairing_leaves_devices_of_another_serial_or_wpid(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_places(&s, 3);
+	s.pairing.devices[0].serial[3] ^= 1;
+	s.pairing.devices[1].wpid[1] ^= 1;
+	pair_into_place(&s, 3, 0x01);
+	unifying_session_saved(&s, 3);
+	connect_frame_from(&s, 3, 250, &out);
+	CHECK_EQ(out.earlier, 1u << 2);
+}
+
+static void test_an_old_place_connecting_after_the_pairing_names_none(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_earlier_pairings(&s, 1);
+	connect_frame_from(&s, 0, 240, &out);
+	CHECK_EQ(out.earlier, 0);
+	connect_frame_from(&s, 1, 250, &out);
+	CHECK_EQ(out.earlier, 1u << 0);
+}
+
+static void test_a_pairing_that_was_not_saved_keeps_the_earlier_ones(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_places(&s, 1);
+	pair_into_place(&s, 1, 0x01);
+	connect_frame_from(&s, 1, 250, &out);
+	CHECK(out.reconnected);
+	CHECK_EQ(out.earlier, 0);
+}
+
+static void test_devices_without_a_serial_are_not_taken_for_one(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+
+	session_with_earlier_pairings(&s, 1);
+	memset(s.pairing.devices[0].serial, 0, UNIFYING_SERIAL_LEN);
+	memset(s.pairing.devices[1].serial, 0, UNIFYING_SERIAL_LEN);
+	connect_frame_from(&s, 1, 250, &out);
+	CHECK_EQ(out.earlier, 0);
 }
 
 static void test_a_place_outside_the_table_changes_nothing(void)
@@ -4314,7 +4376,7 @@ static void test_a_mouse_that_pairs_gets_the_mouse_run_and_no_leds(void)
 	uint32_t frames[UNIFYING_PLACES] = {0};
 
 	unifying_session_init(&s, &receiver);
-	pair_into_place_0(&s, 0x02);
+	pair_into_place(&s, 0, 0x02);
 	CHECK_EQ(unifying_session_kind(&s, 0), DEVICE_KIND_MOUSE);
 	tick_queue_leds(&s, 240, true, 0x02, frames, &tick);
 	CHECK(sent_to(&tick, 0, UNIFYING_QUEUED_LED) == NULL);
@@ -4333,7 +4395,7 @@ static void test_a_keyboard_paired_into_a_forgotten_mouses_place_is_a_keyboard(v
 	session_with_kinds(&s, mouse, sizeof(mouse));
 	hear_place(&s, 0, 10, &out);
 	unifying_session_forget(&s, 0, &forgot);
-	pair_into_place_0(&s, 0x01);
+	pair_into_place(&s, 0, 0x01);
 	CHECK_EQ(unifying_session_kind(&s, 0), DEVICE_KIND_KEYBOARD);
 	tick_queue(&s, 240, frames, &tick);
 	CHECK(sent_to(&tick, 0, UNIFYING_QUEUED_LED) != NULL);
@@ -4915,6 +4977,11 @@ int main(void)
 	RUN(test_pairing_stays_open_when_the_keyboard_is_heard);
 	RUN(test_a_session_with_no_keyboard_closes_pairing_after_30_s);
 	RUN(test_silence_after_pairing_another_keyboard_counts_from_its_last_frame);
+	RUN(test_a_device_paired_again_names_its_earlier_places_once_it_connects);
+	RUN(test_a_pairing_leaves_devices_of_another_serial_or_wpid);
+	RUN(test_an_old_place_connecting_after_the_pairing_names_none);
+	RUN(test_a_pairing_that_was_not_saved_keeps_the_earlier_ones);
+	RUN(test_devices_without_a_serial_are_not_taken_for_one);
 	RUN(test_a_place_outside_the_table_changes_nothing);
 	RUN(test_a_host_reply_in_the_frame_that_proves_the_take_reaches_the_host);
 	RUN(test_a_keyboard_hidpp_frame_carries_its_message_for_the_host);

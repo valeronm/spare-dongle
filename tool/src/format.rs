@@ -1151,6 +1151,21 @@ fn events_named_by_slot(protocol: Protocol) -> bool {
     protocol == Protocol::Unifying
 }
 
+fn forgotten_why(cause: u8, kind: Option<DeviceKind>) -> String {
+    match (Forgotten::from_code(cause), kind) {
+        (Some(Forgotten::OnRequest), _) => String::new(),
+        (Some(Forgotten::PairedAgain), _) => ": it paired again".into(),
+        (Some(Forgotten::UnusableMap), Some(DeviceKind::Mouse)) => {
+            ": its report map has no pointer".into()
+        }
+        (Some(Forgotten::UnusableMap), Some(DeviceKind::Keyboard)) => {
+            ": its report map has no keys".into()
+        }
+        (Some(Forgotten::UnusableMap), None) => ": its report map is unusable".into(),
+        (None, _) => format!(", cause {cause}"),
+    }
+}
+
 /// `s` gives the protocol, and `stored` the stored devices the event is read against.
 pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
     let protocol = s.protocol();
@@ -1278,8 +1293,12 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
             }
             None => "forged keystroke, attack mode for 5 s".into(),
         },
-        Ok(Detail::KeyboardForgotten { addr }) if events_name_devices(protocol) => {
-            format!("{unit} forgotten, {}", device(&addr))
+        Ok(Detail::KeyboardForgotten { addr, cause }) if events_name_devices(protocol) => {
+            format!(
+                "{unit} forgotten, {}{}",
+                device(&addr),
+                forgotten_why(cause, e.kind)
+            )
         }
         Ok(Detail::KeyboardForgotten { .. }) => format!("{unit} forgotten"),
         Ok(Detail::BtConnected { addr }) => format!("{kind} {} connected", device(&addr)),
@@ -1314,19 +1333,11 @@ pub fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String 
             device(&addr)
         ),
         Ok(Detail::BtForgotten { addr, cause }) => {
-            let why = match (Forgotten::from_code(cause), e.kind) {
-                (Some(Forgotten::OnRequest), _) => String::new(),
-                (Some(Forgotten::PairedAgain), _) => ": it paired again".into(),
-                (Some(Forgotten::UnusableMap), Some(DeviceKind::Mouse)) => {
-                    ": its report map has no pointer".into()
-                }
-                (Some(Forgotten::UnusableMap), Some(DeviceKind::Keyboard)) => {
-                    ": its report map has no keys".into()
-                }
-                (Some(Forgotten::UnusableMap), None) => ": its report map is unusable".into(),
-                (None, _) => format!(", cause {cause}"),
-            };
-            format!("forgot {kind} {}{why}", device(&addr))
+            format!(
+                "forgot {kind} {}{}",
+                device(&addr),
+                forgotten_why(cause, e.kind)
+            )
         }
         Ok(Detail::KeysDiverted {
             outcome,
@@ -2622,6 +2633,13 @@ mod tests {
                 event(EventType::KeyboardForgotten, 0x08, 0x10, 0, 0xee34_3b5e)
             ),
             "mouse forgotten, M720, address 08"
+        );
+        assert_eq!(
+            from_mouse(
+                Some(0),
+                event(EventType::KeyboardForgotten, 0x08, 0x10, 2, 0xee34_3b5e)
+            ),
+            "mouse forgotten, M720, address 08: it paired again"
         );
     }
 

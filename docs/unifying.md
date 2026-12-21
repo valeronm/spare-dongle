@@ -57,8 +57,9 @@ side was not checked.
 On the PC, Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] speaks HID++. SpareDongle
 stores up to six devices, and every one it hears works at once, the keys held on each keyboard
 merged with the others' as on a USB hub, so Shift held on one keyboard applies to the keys typed on
-another. Each pairing takes a free place, so pairing the same Easy-Switch key again leaves its
-earlier pairing stored until it is forgotten. SpareDongle and the Unifying receiver both pair a
+another. A device paired again replaces its earlier pairing once it connects, so a device keeps one
+pairing with the dongle even when paired from two of its Easy-Switch keys. Pairing needs a free
+place, also for a device stored already. SpareDongle and the Unifying receiver both pair a
 device that is switched off and on while pairing is open[^solaar-pair] ([Pairing](#pairing)).
 
 A mouse, a trackball or a touchpad pairs as a keyboard does, and it points, clicks, scrolls and
@@ -180,7 +181,8 @@ What the code does not show:
   key until it blinks fast makes it advertise over Bluetooth LE on that slot; the Unifying request
   goes out once the keyboard is then switched off and on.
 - An MX Keys key put into pairing by a long press sends a new random address in bytes 3 to 7 of
-  Request 1 each time, so the receiver cannot tell a re-pairing from a new device by it.
+  Request 1 each time, so the receiver cannot tell a re-pairing from a new device by it. The serial
+  in Request 2 stays the same, for every Easy-Switch key too.
 - The filler bytes in the responses are values the MX Keys accepted.
 
 ### After pairing

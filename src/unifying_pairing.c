@@ -198,6 +198,27 @@ void unifying_pairing_forget(struct unifying_pairing *p, uint8_t place)
 	p->devices[place] = (struct unifying_device){0};
 }
 
+uint8_t unifying_earlier_pairings(const struct unifying_pairing *p, uint8_t place)
+{
+	static const uint8_t no_serial[UNIFYING_SERIAL_LEN];
+	const struct unifying_device *now = &p->devices[place];
+	uint8_t places = 0;
+
+	if (memcmp(now->serial, no_serial, sizeof(no_serial)) == 0) {
+		return 0;
+	}
+	for (uint8_t i = 0; i < UNIFYING_PLACES; i++) {
+		const struct unifying_device *d = &p->devices[i];
+
+		if (i != place && p->stored[i] &&
+		    memcmp(d->serial, now->serial, sizeof(d->serial)) == 0 &&
+		    memcmp(d->wpid, now->wpid, sizeof(d->wpid)) == 0) {
+			places |= 1u << i;
+		}
+	}
+	return places;
+}
+
 bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms)
 {
 	return pairwin_is_open(&p->window, now_ms);
