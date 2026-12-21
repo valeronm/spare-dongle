@@ -12,9 +12,9 @@ use crate::device::{self, Device, Refused, Transport};
 use crate::flashing::{BoardChoice, board_choice};
 use crate::format::{
     LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
-    describe_listed_event, device_security, flash_question, flashed, hex, joined, last_packet,
-    latency, link_health, name_parts, noise_level, paired, pairing_offer, reset_by, state_name,
-    status_label, unifying_kind, uptime, usb_state, wall_clock,
+    describe_listed_event, flash_question, flashed, hex, joined, last_packet, latency, link_health,
+    name_parts, noise_level, paired, pairing, pairing_offer, protocol_security, reset_by,
+    state_name, status_label, unifying_kind, uptime, usb_state, wall_clock,
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
@@ -58,10 +58,15 @@ fn status_lines(s: &Status, running: &Running, devices: &[SlotStatus]) -> Vec<St
         state_name(s).to_string()
     };
     let [board, firmware] = board_and_firmware(running);
-    let rows = vec![
+    let mut rows = vec![
         ("board", board),
         ("firmware", firmware),
         ("protocol", s.protocol().name().to_string()),
+    ];
+    if let Some(rating) = protocol_security(s.protocol()) {
+        rows.push(("security", rating.into()));
+    }
+    rows.extend([
         ("link", link),
         (
             "pairing",
@@ -81,7 +86,7 @@ fn status_lines(s: &Status, running: &Running, devices: &[SlotStatus]) -> Vec<St
                 s.events_total.saturating_sub(s.events_oldest)
             ),
         ),
-    ];
+    ]);
     let mut lines = labeled(rows);
     for d in devices {
         if let Some(slot) = s.slot(d.slot) {
@@ -137,8 +142,8 @@ fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, Stri
     if let Some(b) = dev.battery {
         rows.push(("battery", battery(b)));
     }
-    if let Some((text, _)) = device_security(s.protocol(), dev.pairing) {
-        rows.push(("security", text));
+    if let Some(p) = dev.pairing {
+        rows.push(("security", pairing(p)));
     }
     if let Some(link) = dev.link {
         rows.push(("params", format::params_text(&link.params)));
@@ -2025,7 +2030,7 @@ mod tests {
     fn prints_an_unpaired_nuphy_link_without_a_channel() {
         let mut s = unpaired(Protocol::Nuphy);
         s.channel = 2;
-        assert_eq!(lines(&s)[3], "link      not paired");
+        assert_eq!(lines(&s)[4], "link      not paired");
     }
 
     #[test]
@@ -2057,7 +2062,7 @@ mod tests {
         let mut s = status_of(Protocol::Nuphy);
         s.pairing_window = PairingWindow::Pairing;
         assert_eq!(
-            lines(&s)[4],
+            lines(&s)[5],
             "pairing   a device is pairing, offers channels 62 52 44, set by hand"
         );
     }
@@ -2071,6 +2076,7 @@ mod tests {
                 "board     promicro_nrf52840, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1",
                 "firmware  0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID 3b0bdcb98d22e021",
                 "protocol  NuPhy",
+                "security  no protection",
                 "link      connected on channel 26 (paired 26 30 34)",
                 "pairing   open, closes in 30 s, offers channels 62 52 44, set by hand",
                 "usb       live",
@@ -2081,7 +2087,6 @@ mod tests {
                 "keyboard  MX Keys, ID 7015a329, connected",
                 "signal    -71 dBm, last packet 12 ms ago",
                 "battery   85%, charging",
-                "security  no protection",
                 "counters  packets 1000 losses 4 gaps 8",
                 "latency   0.9 ms average, 4.2 ms max",
             ]
@@ -2107,6 +2112,7 @@ mod tests {
                 "board     promicro_nrf52840, bootloader Adafruit 0.6.0, SoftDevice S140 6.1.1",
                 "firmware  0.12.0, commit 56ea0a1f0cc19742 (dirty), build ID 3b0bdcb98d22e021",
                 "protocol  Unifying",
+                "security  weak at any time",
                 "link      connected on channel 62",
                 "pairing   open, closes in 30 s",
                 "usb       live",
@@ -2117,7 +2123,6 @@ mod tests {
                 "keyboard  MX Keys, serial b8bcd5b3, WPID 7015, connected",
                 "signal    -71 dBm, last packet 12 ms ago",
                 "battery   85%, charging",
-                "security  weak at any time",
                 "counters  packets 1000",
                 "latency   0.9 ms average, 4.2 ms max",
             ]
@@ -2131,7 +2136,7 @@ mod tests {
             lines.contains(&"device    not paired".to_string()),
             "{lines:#?}"
         );
-        assert_eq!(lines[3], "link      not paired");
+        assert_eq!(lines[4], "link      not paired");
     }
 
     #[test]

@@ -7,7 +7,7 @@ use ratatui::{
     layout::{Constraint, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph},
+    widgets::{Block, Borders, Paragraph},
 };
 
 mod draw;
@@ -662,25 +662,13 @@ impl<T: Transport> App<T> {
     }
 
     fn update_question(&self, behind: seen::Behind) -> Option<String> {
-        Some(format!(
-            "Update {}?",
-            self.update_text(behind, Parts::All)?.join(", ")
-        ))
-    }
-
-    /// The update the followed dongle is offered, as its parts.
-    fn update_text(&self, behind: seen::Behind, parts: Parts) -> Option<Vec<String>> {
         let (row, _) = self.offer()?;
         let identity = match &row.seen {
             Seen::Dongle { identity, .. } => identity.as_ref(),
             _ => None,
         };
-        Some(update_part_list(
-            identity,
-            behind,
-            self.carried.as_ref()?,
-            parts,
-        ))
+        let parts = update_part_list(identity, behind, self.carried.as_ref()?);
+        Some(format!("Update {}?", parts.join(", ")))
     }
 
     /// What the board screen asks, as `draw_board` shows it.
@@ -1666,23 +1654,18 @@ impl<T: Transport> App<T> {
         let history = session.map(|s| &s.history);
         let status = self.connection.status();
         let protocol = status.map(Status::protocol);
-        let mut dongle_rows = dongle_lines(status);
-        match self.offer() {
-            Some((_, Offer::Update(behind))) => {
-                if let Some(parts) = self.update_text(behind, Parts::Short) {
-                    dongle_rows.extend(offer_rows("update", &parts, usize::from(width)));
-                }
-            }
-            Some((_, Offer::Convert)) => dongle_rows.extend(offer_rows(
-                "convert",
-                &["to SpareDongle's bootloader".into()],
-                usize::from(width),
-            )),
-            _ => {}
-        }
+        let offer = self.offer().map(|(_, offer)| offer);
+        let dongle_box = dongle_columns(status, width);
+        let dongle_rows = dongle_box.iter().map(Vec::len).max().unwrap_or(0);
+        // Only the history pane continues a card below its rows; any other pane closes it.
+        let card_borders = match session.map(|s| &s.pane) {
+            Some(Pane::History) | None => Borders::ALL.difference(Borders::BOTTOM),
+            Some(Pane::Noise(_) | Pane::Moves(_) | Pane::Devices(_)) => Borders::ALL,
+        };
+        let card_bottom = u16::from(card_borders.contains(Borders::BOTTOM));
         let [dongle, top, middle, bottom, footer] = Layout::vertical([
-            Constraint::Length(dongle_rows.len() as u16 + 2),
-            Constraint::Length(device_rows(protocol) + 2),
+            Constraint::Length(dongle_rows as u16 + 2),
+            Constraint::Length(1 + device_rows(protocol) + card_bottom),
             Constraint::Min(history_min_rows(protocol)),
             Constraint::Max(EVENT_ROWS as u16 + 2),
             Constraint::Length(help.len() as u16),
@@ -1697,17 +1680,21 @@ impl<T: Transport> App<T> {
             panels.push(None);
         }
         let one_panel = session.is_some_and(|s| s.one_panel(width));
-        f.render_widget(
-            Paragraph::new(dongle_rows).block(Block::bordered().title(padded(dongle_title(
-                session.map(|s| (&s.history.status, &s.running)),
-                self.among().as_ref(),
-            )))),
-            dongle,
-        );
+        let block = Block::bordered().title(padded(dongle_title(
+            session.map(|s| (&s.history.status, &s.running)),
+            offer.as_ref(),
+            self.among().as_ref(),
+        )));
+        // The two borders between adjacent panels' texts.
+        let halves = Layout::horizontal(vec![Constraint::Fill(1); dongle_box.len()]).spacing(2);
+        for (area, rows) in halves.split(block.inner(dongle)).iter().zip(dongle_box) {
+            f.render_widget(Paragraph::new(rows), *area);
+        }
+        f.render_widget(block, dongle);
         let columns = Layout::horizontal(vec![Constraint::Fill(1); panels.len()]);
         for (area, panel) in columns.split(top).iter().zip(&panels) {
             let device = panel.map(|p| &p.history.device);
-            let mut block = Block::bordered();
+            let mut block = Block::new().borders(card_borders);
             if let Some((s, d)) = status.zip(device) {
                 let place = panel.and_then(|p| p.place);
                 block = block.title(padded(device_title(s, d, place)));

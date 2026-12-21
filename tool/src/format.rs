@@ -767,21 +767,12 @@ pub fn last_packet(age_ms: Option<u32>) -> String {
     })
 }
 
-fn protocol_security(protocol: Protocol) -> Option<&'static str> {
+/// `None` where it depends on how each device paired.
+pub fn protocol_security(protocol: Protocol) -> Option<&'static str> {
     match protocol {
         Protocol::Nuphy => Some("no protection"),
         Protocol::Unifying => Some("weak at any time"),
         Protocol::Bluetooth => None,
-    }
-}
-
-pub fn device_security(
-    protocol: Protocol,
-    pairing_method: Option<Pairing>,
-) -> Option<(String, Tone)> {
-    match pairing_method {
-        Some(p) => Some((pairing(p), Tone::Pairing(p))),
-        None => protocol_security(protocol).map(|rating| (rating.into(), Tone::Weak)),
     }
 }
 

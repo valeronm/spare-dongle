@@ -31,6 +31,13 @@
   connect.
 - In Unifying mode the events no longer show two "reconnected" lines before each line for a device
   that woke or connected.
+- In NuPhy and Unifying mode the live view and `spare-dongle status` show the protocol's security
+  once, with a device paired or not, where they repeated it for each paired device.
+- The live view shows whether pairing is open or closed on a row of its own, and on a wide terminal
+  puts the protocol's channels and security beside the dongle's state.
+- The live view draws each device's state and its signal chart in one box.
+- The live view shows an update, or the conversion to SpareDongle's bootloader, beside the version in
+  its title, where each had a row of its own; `u` opens the details as before.
 - The live view's board screens highlight Enter as a key where they say what it does.
 
 ### Fixed

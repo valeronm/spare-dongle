@@ -14,15 +14,16 @@ use ratatui::{
     },
 };
 
+use super::Offer;
 use super::history::{History, SlotHistory, events_window};
 use super::modal::{HINT_COLOR, flow, key_span, words};
 use crate::board::{Runs, Shown};
 use crate::flashing;
 use crate::format::{
     ChannelRole, DEVICE_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label,
-    channel_role, closes_in, counted_share, describe_listed_event, device_lines, device_security,
-    firmware_version, latency, link_health, minute_latency_scale, name_parts, noise_level,
-    noise_ruler, pairing_picked, sentence, share, slot_health, slot_state, state_name,
+    channel_role, closes_in, counted_share, describe_listed_event, device_lines, firmware_version,
+    latency, link_health, minute_latency_scale, name_parts, noise_level, noise_ruler, pairing,
+    protocol_security, sentence, share, shown_name, slot_health, slot_state, state_name,
     status_label, uptime, usb_state, version, waiting_device, waits_for_passkey, watch_role,
     watch_summary,
 };
@@ -170,7 +171,8 @@ pub(super) fn history_min_rows(protocol: Option<Protocol>) -> u16 {
         _ => panic!("a panel row needs a fixed minimum"),
     })
     .sum();
-    2 + rows
+    // The legend's divider and the bottom border.
+    DIVIDER_ROWS + 1 + rows
 }
 
 /// A frame's title or caption, spaced off the border on both sides.
@@ -368,16 +370,35 @@ pub(super) struct Among {
     pub(super) serial: String,
 }
 
+fn offer_spans(offer: &Offer) -> Vec<Span<'static>> {
+    let change = match offer {
+        Offer::Update(seen::Behind::Firmware(to) | seen::Behind::Both(to)) => {
+            format!(" → {} ", version(*to))
+        }
+        Offer::Update(seen::Behind::Bootloader) | Offer::Convert => ", new bootloader ".into(),
+        Offer::SetUp | Offer::Udev => return Vec::new(),
+    };
+    vec![
+        Span::raw(change),
+        Span::styled("u", Style::new().fg(HINT_COLOR)),
+    ]
+}
+
 pub(super) fn dongle_title(
     shown: Option<(&Status, &Running)>,
+    offer: Option<&Offer>,
     among: Option<&Among>,
 ) -> Line<'static> {
     let mut title = Line::from(crate::PRODUCT);
     if let Some((s, running)) = shown {
         title.push_span(Span::raw(format!(
-            " {} · ",
+            " {}",
             version(running.identity.firmware_version)
         )));
+        title
+            .spans
+            .extend(offer.map(offer_spans).unwrap_or_default());
+        title.push_span(Span::raw(TITLE_SEPARATOR));
         title.push_span(Span::styled(
             s.protocol().name(),
             BOLD.fg(protocol_color(s.protocol())),
@@ -433,44 +454,62 @@ pub(super) fn panels_fitting(width: u16) -> usize {
     usize::from(width / PANEL_MIN_WIDTH).max(1)
 }
 
-pub(super) fn dongle_lines(status: Option<&Status>) -> Vec<Line<'static>> {
-    let Some(s) = status else {
-        return vec![Line::from("disconnected")];
-    };
-    let mut dongle = vec![Span::raw(format!(
+/// The rows about the dongle itself, the same in every protocol.
+fn dongle_lines(s: &Status) -> Vec<Line<'static>> {
+    let dongle = format!(
         "usb {}{SEPARATOR}up {}",
         usb_state(s.usb_live, s.usb_suspended),
         uptime(s.uptime_ms)
-    ))];
+    );
     let pairing = match &s.pairing_window {
         PairingWindow::Closed => None,
-        PairingWindow::Open { .. } | PairingWindow::Picking { .. } => {
-            Some("pairing open".to_string())
-        }
+        PairingWindow::Open { .. } | PairingWindow::Picking { .. } => Some("open".to_string()),
         PairingWindow::Pairing => Some(DEVICE_PAIRING.to_string()),
-        PairingWindow::Picked { name, .. } => Some(pairing_picked(name.as_deref())),
+        PairingWindow::Picked { name, .. } => Some(shown_name(name.as_deref()).to_string()),
         PairingWindow::PasskeyAwaited(a) => Some(waits_for_passkey(waiting_device(a))),
     }
     .map(|label| match s.pairing_window.closes_in() {
         Some(left) => format!("{label}, {}", closes_in(left)),
         None => label,
+    })
+    .map_or(Span::raw("closed"), |label| {
+        Span::styled(format!("◉ {label}"), Style::new().fg(Color::Cyan))
     });
-    if let Some(label) = pairing {
-        dongle.push(Span::raw(SEPARATOR));
-        dongle.push(Span::styled(
-            format!("◉ {label}"),
-            Style::new().fg(Color::Cyan),
-        ));
-    }
-    let mut rows = vec![status_row("dongle", dongle)];
+    vec![
+        status_row("dongle", [Span::raw(dongle)]),
+        status_row("pairing", [pairing]),
+    ]
+}
+
+/// The rows the protocol sets alike for every device, none in Bluetooth mode.
+fn protocol_lines(s: &Status) -> Vec<Line<'static>> {
+    let mut rows = Vec::new();
     if s.protocol().has_esb() {
         rows.push(status_row("channels", channel_spans(s)));
+    }
+    if let Some(rating) = protocol_security(s.protocol()) {
+        rows.push(status_row("security", [toned(rating.into(), Tone::Weak)]));
     }
     rows
 }
 
+/// The dongle box's columns: the protocol's rows beside the dongle's where two panels fit, under
+/// them elsewhere.
+pub(super) fn dongle_columns(status: Option<&Status>, width: u16) -> Vec<Vec<Line<'static>>> {
+    let Some(s) = status else {
+        return vec![vec![Line::from("disconnected")]];
+    };
+    let mut dongle = dongle_lines(s);
+    let protocol = protocol_lines(s);
+    if panels_fitting(width) > 1 && !protocol.is_empty() {
+        return vec![dongle, protocol];
+    }
+    dongle.extend(protocol);
+    vec![dongle]
+}
+
 pub(super) fn device_rows(protocol: Option<Protocol>) -> u16 {
-    2 + u16::from(protocol.is_some())
+    2 + u16::from(protocol.is_some_and(|p| protocol_security(p).is_none()))
 }
 
 pub(super) fn slot_lines(
@@ -504,8 +543,11 @@ pub(super) fn slot_lines(
         ]);
     }
     let mut rows = vec![status_row("link", link)];
-    if let Some((text, tone)) = held.and_then(|dev| device_security(s.protocol(), dev.pairing)) {
-        rows.push(status_row("security", [toned(text, tone)]));
+    if let Some(p) = held.and_then(|dev| dev.pairing) {
+        rows.push(status_row(
+            "security",
+            [toned(pairing(p), Tone::Pairing(p))],
+        ));
     }
     if connected && let Some(dev) = held {
         rows.push(status_row("latency", vec![Span::raw(latency(dev.latency))]));
@@ -538,6 +580,17 @@ fn draw_strips(
     f.render_widget(Paragraph::new(bars), bars_area);
 }
 
+/// A rule across a card, with `caption` where a border holds a title.
+fn divider(caption: Line<'static>, width: u16) -> Line<'static> {
+    let dim = |text: String| Span::styled(text, Style::new().add_modifier(Modifier::DIM));
+    let mut line = padded(caption);
+    let rest = usize::from(width).saturating_sub(1 + line.width());
+    line.spans.insert(0, dim("─".into()));
+    line.push_span(dim("─".repeat(rest)));
+    line
+}
+
+/// Draws the part of a device's card under its rows, whose borders the rows' box continues.
 pub(super) fn draw_history(
     f: &mut Frame,
     area: Rect,
@@ -555,9 +608,12 @@ pub(super) fn draw_history(
     );
     let rf: Vec<&Strip> = strips(protocol, Group::Rf).collect();
     let delivery: Vec<&Strip> = strips(protocol, Group::Delivery).collect();
-    let block = Block::bordered().title(padded(title));
-    let inner = block.inner(area);
+    let block = Block::new().borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM);
+    let [legend_row, inner] =
+        Layout::vertical([Constraint::Length(DIVIDER_ROWS), Constraint::Fill(1)])
+            .areas(block.inner(area));
     f.render_widget(block, area);
+    f.render_widget(divider(title, legend_row.width), legend_row);
     let [gutter, axis_line, plot] = Layout::horizontal([
         Constraint::Length(GUTTER),
         Constraint::Length(1),
@@ -568,7 +624,7 @@ pub(super) fn draw_history(
     let [dbm_labels, rf_labels, _, delivery_labels, _] = rows.areas(gutter);
     let [chart_axis, _, _, _, _] = rows.areas(axis_line);
     let [chart, rf_bars, _, delivery_bars, axis] = rows.areas(plot);
-    let [_, _, divider, _, _] = rows.areas(inner);
+    let [_, _, busy_row, _, _] = rows.areas(inner);
 
     let width = usize::from(plot.width);
     let (shown, boot): (&[(u32, Minute)], _) = match (history, slot) {
@@ -612,15 +668,11 @@ pub(super) fn draw_history(
     f.render_widget(Paragraph::new(label_rows).right_aligned(), dbm_labels);
 
     draw_strips(f, rf_labels, rf_bars, &rf, shown);
-    let caption = format!(" busy: readings at {BUSY_DBM} dBm or louder ");
-    let rest = usize::from(divider.width).saturating_sub(1 + caption.len());
-    f.render_widget(
-        Paragraph::new(Span::styled(
-            format!("─{caption}{}", "─".repeat(rest)),
-            Style::new().add_modifier(Modifier::DIM),
-        )),
-        divider,
+    let caption = Span::styled(
+        format!("busy: readings at {BUSY_DBM} dBm or louder"),
+        Style::new().add_modifier(Modifier::DIM),
     );
+    f.render_widget(divider(caption.into(), busy_row.width), busy_row);
     draw_strips(f, delivery_labels, delivery_bars, &delivery, shown);
 
     if let Some(boot) = boot {
@@ -1034,15 +1086,6 @@ fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said>
     }
 }
 
-/// How much of an update to name.
-#[derive(Clone, Copy)]
-pub(super) enum Parts {
-    /// Each part with the version it changes from, for the confirmation.
-    All,
-    /// One line for the dongle panel: with both behind, the bootloader by what it becomes.
-    Short,
-}
-
 /// Each part but the last with the comma that ends it, so text wrapped between them reads as one.
 fn with_commas(parts: &[String]) -> impl Iterator<Item = String> + '_ {
     let last = parts.len().saturating_sub(1);
@@ -1060,7 +1103,6 @@ pub(super) fn update_part_list(
     identity: Option<&crate::protocol::Identity>,
     behind: seen::Behind,
     carried: &Carried,
-    parts: Parts,
 ) -> Vec<String> {
     let (to_version, revision) = carried.bootloader;
     let to_loader = crate::format::bootloader_name(&crate::protocol::Bootloader::SpareDongle {
@@ -1079,39 +1121,12 @@ pub(super) fn update_part_list(
     match behind {
         seen::Behind::Firmware(to) => vec![firmware(to)],
         // The bootloader update overwrites the firmware, so the firmware goes on again after it.
-        seen::Behind::Bootloader => match parts {
-            Parts::All => vec![
-                bootloader,
-                format!("firmware {} written again", version(carried.firmware)),
-            ],
-            Parts::Short => vec![bootloader],
-        },
-        seen::Behind::Both(to) => match parts {
-            Parts::All => vec![bootloader, firmware(to)],
-            Parts::Short => vec![firmware(to), format!("bootloader {to_loader}")],
-        },
+        seen::Behind::Bootloader => vec![
+            bootloader,
+            format!("firmware {} written again", version(carried.firmware)),
+        ],
+        seen::Behind::Both(to) => vec![bootloader, firmware(to)],
     }
-}
-
-/// The dongle panel's update or conversion line, wrapped between its parts under `label`, with
-/// the key that starts it.
-pub(super) fn offer_rows(
-    label: &'static str,
-    parts: &[String],
-    width: usize,
-) -> Vec<Line<'static>> {
-    let indent = status_label("").chars().count();
-    let pieces = with_commas(parts)
-        .map(Line::from)
-        .chain([Line::from(vec![Span::styled(
-            "u",
-            Style::new().fg(HINT_COLOR),
-        )])]);
-    flow(pieces, " ", width.saturating_sub(indent + 2))
-        .into_iter()
-        .enumerate()
-        .map(|(i, line)| status_row(if i == 0 { label } else { "" }, line.spans))
-        .collect()
 }
 
 /// What the runner does first with a board of `kind`, before it reports a step.
