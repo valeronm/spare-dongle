@@ -146,6 +146,8 @@ struct unifying_place {
 	struct unifying_led led;
 	struct hidchan chan;
 	struct device_battery battery;
+	/* What reports_scale_wheel carries to the next report. */
+	int wheel_carry;
 	/* The dongle's own frame waiting on the place's pipe, LED or HID++. */
 	struct unifying_queue queue;
 };
@@ -314,6 +316,12 @@ bool unifying_session_place_connected(const struct unifying_session *s, uint8_t 
 				      uint64_t now_ms);
 /* The connected device of the place's kind pressed or moved last, or else the one heard last. */
 bool unifying_session_used_last(const struct unifying_session *s, uint8_t place, uint64_t now_ms);
+
+/* Asks each stored mouse for a high-resolution wheel, or for notches. */
+void unifying_session_want_hires(struct unifying_session *s, bool on);
+/* The wheel of one of the place's mouse reports, in the host's steps. */
+int8_t unifying_session_wheel(struct unifying_session *s, uint8_t place, int8_t wheel,
+			      uint8_t host_steps);
 
 /* Call before each frame from place, with radio_frames_received on its pipe: the frame that
  * proves a HID++ request was taken may carry its reply. */

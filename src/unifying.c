@@ -605,6 +605,22 @@ static void queue_next(struct unifying_session *s, uint8_t place, uint64_t now_m
 	}
 }
 
+void unifying_session_want_hires(struct unifying_session *s, bool on)
+{
+	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
+		hidpp_want_hires(&s->places[place].chan.run, on);
+	}
+}
+
+int8_t unifying_session_wheel(struct unifying_session *s, uint8_t place, int8_t wheel,
+			      uint8_t host_steps)
+{
+	struct unifying_place *k = &s->places[place];
+
+	return reports_scale_wheel(&k->wheel_carry, wheel, hidpp_wheel_steps(&k->chan.run),
+				   host_steps);
+}
+
 void unifying_session_tick(struct unifying_session *s, uint64_t now_ms, bool leds_changed,
 			   uint8_t host_leds, struct unifying_tick_out *out)
 {

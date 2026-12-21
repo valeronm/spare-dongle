@@ -24,6 +24,8 @@ bool usb_live(void);
 /* The wheel steps per notch the host reads from the mouse: REPORT_WHEEL_HIRES_STEPS once it turns
  * on high resolution, else 1. */
 uint8_t usb_mouse_wheel_steps(void);
+/* Whether the host turned the mouse's high-resolution wheel on. */
+bool usb_mouse_hires(void);
 bool usb_suspended(void);
 void usb_wakeup(void);
 

@@ -265,9 +265,14 @@ static void mouse_ready(const struct device *dev, const bool ready)
 	mark_ready(REPORT_IFACE_MOUSE, ready);
 }
 
+bool usb_mouse_hires(void)
+{
+	return atomic_get(&mouse_hires);
+}
+
 uint8_t usb_mouse_wheel_steps(void)
 {
-	return atomic_get(&mouse_hires) ? REPORT_WHEEL_HIRES_STEPS : 1;
+	return usb_mouse_hires() ? REPORT_WHEEL_HIRES_STEPS : 1;
 }
 
 /* The feature report is the multiplier's index in its two low bits, without a report ID. */

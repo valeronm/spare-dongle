@@ -19,7 +19,6 @@ _Static_assert(sizeof(((struct diag_status *)0)->keyboard_serial) == UNIFYING_SE
 
 static struct unifying_session session;
 static uint8_t next_nonce[UNIFYING_NONCE_LEN];
-static int wheel_carry[UNIFYING_PLACES];
 
 static enum device_kind kind_of(uint8_t place)
 {
@@ -68,7 +67,6 @@ static void on_paired(uint8_t place)
 		unifying_session_saved(&session, place);
 	}
 	core_slot_paired(place);
-	wheel_carry[place] = 0;
 	core_log(place, kind_of(place),
 		 (struct diag_detail){.tag = DIAG_DETAIL_UNIFYING_PAIRED,
 				      .UNIFYING_PAIRED = {.wpid = {d->wpid[0], d->wpid[1]},
@@ -166,9 +164,8 @@ static void submit(uint8_t place, const struct report *report, const uint32_t *r
 	struct report r = *report;
 
 	if (r.tag == REPORT_MOUSE) {
-		r.mouse.wheel = reports_scale_wheel(&wheel_carry[place], r.mouse.wheel,
-						    hidpp_wheel_steps(&session.places[place].chan.run),
-						    usb_mouse_wheel_steps());
+		r.mouse.wheel = unifying_session_wheel(&session, place, r.mouse.wheel,
+						       usb_mouse_wheel_steps());
 	}
 	core_submit(place, &r, received_us);
 }
@@ -289,6 +286,7 @@ static void tick(uint64_t now, bool leds_changed, uint8_t leds)
 {
 	struct unifying_tick_out out;
 
+	unifying_session_want_hires(&session, usb_mouse_hires());
 	unifying_session_tick(&session, now, leds_changed, leds, &out);
 	apply_tick(&out);
 	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
@@ -423,7 +421,6 @@ static enum diag_error forget_place(uint8_t place, uint8_t cause,
 	if (out.release) {
 		core_release_device(place);
 	}
-	wheel_carry[place] = 0;
 	*unanswered = out.unanswered;
 	core_log_keyboard_forgotten(kind, addr, cause);
 	if (out.window_closed) {

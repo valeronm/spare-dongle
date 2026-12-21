@@ -4,8 +4,8 @@
 
 ### Added
 
-- Unifying mode pairs mice, trackballs and touchpads beside keyboards, up to six devices in all;
-  only the M720 Triathlon was tested.
+- Unifying mode pairs mice, trackballs and touchpads beside keyboards, up to six devices in all, and
+  scrolls in high resolution with a Logitech mouse that can; only the M720 Triathlon was tested.
 
 ### Changed
 

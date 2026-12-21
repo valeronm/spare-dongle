@@ -4436,6 +4436,106 @@ static void test_a_keyboard_paired_into_a_forgotten_mouses_place_is_a_keyboard(v
 	CHECK_EQ(out.reports, 0);
 }
 
+static void mouse_run_to_its_wheel(struct unifying_session *s, uint64_t now, struct tick_result *tick)
+{
+	static const uint8_t replies[][5] = {
+		{0x00, 0x01, 0x00},
+		{0x00, 0x01, 0x00},
+		{0x00, 0x01, 0x0d},
+		{0x0d, 0x01, 8},
+	};
+	struct unifying_frame_out out;
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	hear_place(s, 0, now, &out);
+	for (size_t i = 0; i < sizeof(replies) / sizeof(replies[0]); i++) {
+		tick_unqueued(s, now += 10, tick);
+		hidpp(f, replies[i][0], replies[i][1], replies[i][2], 0x00, 0x00);
+		session_feed(s, f, sizeof(f), now += 10, &out);
+	}
+	tick_unqueued(s, now + 10, tick);
+}
+
+static void check_wheel_set(const struct tick_result *tick, uint8_t mode)
+{
+	const uint8_t want[10] = {0x00, 0x10, 0x07, 0x0d, 0x21, mode};
+
+	check_hidpp(tick, want, sizeof(want));
+}
+
+static void confirm_fine_wheel(struct unifying_session *s, uint64_t now)
+{
+	struct unifying_frame_out out;
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	hidpp(f, 0x0d, 0x21, 0x02, 0x00, 0x00);
+	session_feed(s, f, sizeof(f), now, &out);
+}
+
+static void session_with_a_fine_wheel(struct unifying_session *s)
+{
+	static const uint8_t mouse[] = {0x02};
+	struct tick_result tick;
+
+	session_with_kinds(s, mouse, sizeof(mouse));
+	unifying_session_want_hires(s, true);
+	mouse_run_to_its_wheel(s, 10, &tick);
+	check_wheel_set(&tick, 0x02);
+	confirm_fine_wheel(s, 110);
+}
+
+static void test_a_mouse_is_set_to_high_resolution_when_the_pc_wants_it(void)
+{
+	struct unifying_session s;
+	struct tick_result tick;
+
+	session_with_a_fine_wheel(&s);
+	CHECK_EQ(unifying_session_wheel(&s, 0, 3, 8), 3);
+	unifying_session_want_hires(&s, false);
+	tick_unqueued(&s, 120, &tick);
+	check_wheel_set(&tick, 0x00);
+}
+
+static void test_a_mouses_wheel_counts_as_notches_until_it_confirms_high_resolution(void)
+{
+	static const uint8_t mouse[] = {0x02};
+	struct unifying_session s;
+	struct tick_result tick;
+
+	session_with_kinds(&s, mouse, sizeof(mouse));
+	unifying_session_want_hires(&s, true);
+	mouse_run_to_its_wheel(&s, 10, &tick);
+	CHECK_EQ(unifying_session_wheel(&s, 0, 1, 8), 8);
+	confirm_fine_wheel(&s, 110);
+	CHECK_EQ(unifying_session_wheel(&s, 0, 1, 8), 1);
+}
+
+static void test_a_part_of_a_notch_is_kept_for_the_next_wheel_report(void)
+{
+	struct unifying_session s;
+
+	session_with_a_fine_wheel(&s);
+	CHECK_EQ(unifying_session_wheel(&s, 0, 7, 1), 0);
+	CHECK_EQ(unifying_session_wheel(&s, 0, 1, 1), 1);
+	CHECK_EQ(unifying_session_wheel(&s, 0, 7, 1), 0);
+}
+
+static void test_a_part_of_a_notch_is_not_left_for_the_places_next_device(void)
+{
+	struct unifying_session s;
+	struct unifying_forget_out forgot;
+	struct tick_result tick;
+
+	session_with_a_fine_wheel(&s);
+	CHECK_EQ(unifying_session_wheel(&s, 0, 7, 1), 0);
+	unifying_session_forget(&s, 0, &forgot);
+	pair_into_place(&s, 0, 0x02);
+	unifying_session_want_hires(&s, true);
+	mouse_run_to_its_wheel(&s, 300, &tick);
+	confirm_fine_wheel(&s, 400);
+	CHECK_EQ(unifying_session_wheel(&s, 0, 1, 1), 0);
+}
+
 static void test_forgetting_a_keyboard_releases_its_keys_and_keeps_the_other(void)
 {
 	struct unifying_session s;
@@ -5059,6 +5159,10 @@ int main(void)
 	RUN(test_the_receiver_view_gives_each_place_its_kind);
 	RUN(test_a_mouse_that_pairs_gets_the_mouse_run_and_no_leds);
 	RUN(test_a_keyboard_paired_into_a_forgotten_mouses_place_is_a_keyboard);
+	RUN(test_a_mouse_is_set_to_high_resolution_when_the_pc_wants_it);
+	RUN(test_a_mouses_wheel_counts_as_notches_until_it_confirms_high_resolution);
+	RUN(test_a_part_of_a_notch_is_kept_for_the_next_wheel_report);
+	RUN(test_a_part_of_a_notch_is_not_left_for_the_places_next_device);
 	RUN(test_forgetting_a_keyboard_releases_its_keys_and_keeps_the_other);
 	RUN(test_a_keyboard_heard_again_after_a_silence_is_sent_the_leds_again);
 	RUN(test_a_lock_change_queues_a_frame_for_each_heard_keyboard);

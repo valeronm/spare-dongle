@@ -23,7 +23,7 @@ side was not checked.
 | Mice | yes | yes, with trackballs and touchpads | ⚪ |
 | Devices paired | up to six | up to six | ⚪ |
 | Devices connected at once | up to six[^unifying] | up to six | ⚪ |
-| Mouse wheel | in notches until Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] turns on high resolution | in notches | 🔴 |
+| Mouse wheel | in notches until Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] turns on high resolution | high resolution on Logitech mice | ⚪ |
 | **Keys** | | | |
 | Keyboard keys (6KRO) | yes | yes | ⚪ |
 | More than six held keys | no: the keyboard sends six | the same | ⚪ |
@@ -51,7 +51,7 @@ side was not checked.
 | Latency | no | per minute | 🟢 |
 | Events | no | connects, silences, refused keystrokes, channel moves and pairings | 🟢 |
 | **[Logitech HID++](#hid)** | | | |
-| HID++ used by the dongle | no: left to software on the PC | brightness keys and battery ([HID++](#hid)) | 🟢 |
+| HID++ used by the dongle | no: left to software on the PC | brightness keys, mouse wheel and battery ([HID++](#hid)) | 🟢 |
 | HID++ passed to Logitech Options and Solaar | yes[^solaar] | to Solaar patched to know the dongle; Logitech Options not tried | 🔴 |
 
 On the PC, Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] speaks HID++. SpareDongle
@@ -63,9 +63,10 @@ place, also for a device stored already. SpareDongle and the Unifying receiver b
 device that is switched off and on while pairing is open[^solaar-pair] ([Pairing](#pairing)).
 
 A mouse, a trackball or a touchpad pairs as a keyboard does, and it points, clicks, scrolls and
-tilts its wheel. A button that sends keys, as the M720's gesture button does, types them. Only the
-M720 was tested: a trackball and a touchpad pair on the assumption that they report as it does. A
-keyboard with a built-in touchpad that pairs as a keyboard types, but its touchpad does not move
+tilts its wheel. The dongle switches its wheel to high resolution when the PC turns on the dongle's
+high-resolution wheel. A button that sends keys, as the M720's gesture button does, types them. Only
+the M720 was tested: a trackball and a touchpad pair on the assumption that they report as it does.
+A keyboard with a built-in touchpad that pairs as a keyboard types, but its touchpad does not move
 the pointer ([Security](#security)); none was tested.
 
 In Unifying mode the dongle passes HID++ between the PC and each keyboard it hears, as in Bluetooth
@@ -214,8 +215,10 @@ types that pair and point are in `src/unifying_pairing.c`. What the code does no
 
 - The M720 pairs through the same requests as the MX Keys, with device type `0x02` in Request 1.
 - A pointer report is not encrypted. The M720 sends its back button as bit `0x08` and its forward
-  button as `0x10`, one wheel step per notch with the wheel in ratchet mode, and a wheel tilt as a
-  horizontal step.
+  button as `0x10`, and a wheel tilt as a horizontal step.
+- The M720's wheel reports notches until high resolution is switched on over HID++ feature `0x2121`,
+  which reports 8 steps per notch; the finer steps arrive in the same byte of the pointer report.
+- Turning its wheel does not wake a sleeping M720; moving it does.
 - The M720's gesture button sends no pointer report: it types Ctrl+Alt+Tab as encrypted keystrokes
   with the same key and counter as a keyboard's.
 - The M720 shortens its keep-alive to 8 ms while it moves, then lengthens it to 88 ms and to 1.1 s

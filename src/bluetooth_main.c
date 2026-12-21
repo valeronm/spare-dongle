@@ -826,7 +826,7 @@ static void run_hidpp(uint8_t slot, uint64_t now)
 	if (!btpolicy_is_ready(&policy, slot) || !maps[slot].has_hidpp) {
 		return;
 	}
-	hidpp_want_hires(x, usb_mouse_wheel_steps() != 1);
+	hidpp_want_hires(x, usb_mouse_hires());
 	if (hidchan_next(ch, HIDPP_DEVICE_INDEX, now, &m)) {
 		uint8_t data[HIDPP_LONG_LEN] = {0};
 
