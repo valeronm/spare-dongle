@@ -42,6 +42,13 @@ static void check_find(const struct hidpp_msg *m, uint16_t feature)
 	CHECK_EQ(m->params[1], feature & 0xff);
 }
 
+static void check_ping(const struct hidpp_msg *m)
+{
+	CHECK_EQ(m->device, DEVICE);
+	CHECK_EQ(m->feature, 0x00);
+	CHECK_EQ(m->function, 0x11);
+}
+
 static const uint8_t LOW_ENERGY_INFO[HIDPP_PARAMS_MAX] = {3, 0xaa, 0xbb, 0xcc, 0xdd, 0x00, 0x02, 0xb0, 0x34};
 
 /* The keyboard has neither controls nor a battery feature, and has been asked for feature 0x0003. */
@@ -127,6 +134,91 @@ static void test_a_unified_battery_event_updates_the_battery(void)
 	reply(&x, &b, UNIFIED_AT, 0x00, 100, 0x08, 0x03);
 	CHECK_EQ(b.level, 100);
 	CHECK_EQ(b.charging, DEVICE_CHARGING_CHARGED);
+}
+
+static struct hidpp_msg controls_asked_twice(struct hidpp *x, struct device_battery *b)
+{
+	hidpp_init(x, DEVICE_KIND_KEYBOARD);
+	*b = DEVICE_BATTERY_UNKNOWN;
+	hidpp_start(x);
+	request(x, 0);
+	request(x, 1000);
+	reply(x, b, 0x00, 0x01, 0x00, 0x00, 0x00);
+	return request(x, 1010);
+}
+
+static void test_a_late_copy_of_a_reply_does_not_answer_the_next_lookup(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg ping = controls_asked_twice(&x, &b);
+	struct hidpp_msg m;
+
+	check_ping(&ping);
+	reply(&x, &b, 0x00, 0x01, 0x00, 0x00, 0x00);
+	CHECK(!hidpp_request(&x, DEVICE, 1020, 1000, &m));
+	reply(&x, &b, 0x00, 0x11, 0x04, 0x05, ping.params[2]);
+	m = request(&x, 1030);
+	check_find(&m, 0x1000);
+	reply(&x, &b, 0x00, 0x01, 0x05, 0x00, 0x00);
+	m = request(&x, 1040);
+	CHECK_EQ(m.feature, 0x05);
+}
+
+static void test_a_ping_reply_with_another_mark_is_ignored(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg ping = controls_asked_twice(&x, &b);
+	struct hidpp_msg m;
+
+	reply(&x, &b, 0x00, 0x11, 0x04, 0x05, ping.params[2] + 1);
+	CHECK(!hidpp_request(&x, DEVICE, 1020, 1000, &m));
+}
+
+static void test_a_ping_refused_with_an_error_ends_the_wait(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	controls_asked_twice(&x, &b);
+	reply(&x, &b, 0xff, 0x00, 0x11, 0x01, 0x00);
+	m = request(&x, 1020);
+	check_find(&m, 0x1000);
+}
+
+static void test_an_unanswered_ping_ends_the_run_until_the_next_connect(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	controls_asked_twice(&x, &b);
+	request(&x, 2010);
+	request(&x, 3010);
+	CHECK(!hidpp_request(&x, DEVICE, 4010, 1000, &m));
+	CHECK(!hidpp_request(&x, DEVICE, 9000, 1000, &m));
+	hidpp_start(&x);
+	m = request(&x, 10000);
+	check_ping(&m);
+}
+
+static void test_a_lookup_cut_short_by_a_reconnect_does_not_answer_the_next(void)
+{
+	struct hidpp x;
+	struct device_battery b;
+	struct hidpp_msg m;
+
+	hidpp_init(&x, DEVICE_KIND_KEYBOARD);
+	b = DEVICE_BATTERY_UNKNOWN;
+	hidpp_start(&x);
+	request(&x, 0);
+	reply(&x, &b, 0x00, 0x01, 0x00, 0x00, 0x00);
+	request(&x, 10);
+	hidpp_start(&x);
+	m = request(&x, 20);
+	check_ping(&m);
 }
 
 static void test_a_device_with_neither_battery_feature_asks_nothing_more(void)
@@ -585,6 +677,9 @@ static void test_a_wheel_change_during_the_id_steps_sets_the_wheel_before_the_id
 	CHECK_EQ(x.info, HIDPP_ERROR);
 	reply(&x, &b, WHEEL_AT, 0x21, 0x02, 0x00, 0x00);
 	CHECK_EQ(hidpp_wheel_steps(&x), 8);
+	m = request(&x, 65);
+	check_ping(&m);
+	reply(&x, &b, 0x00, 0x11, 0x04, 0x05, m.params[2]);
 	m = request(&x, 70);
 	check_find(&m, 0x0003);
 	reply(&x, &b, 0x00, 0x01, 0x02, 0x00, 0x00);
@@ -1134,6 +1229,11 @@ int main(void)
 	RUN(test_unified_battery_is_read_with_its_get_status_function);
 	RUN(test_a_unified_battery_reply_gives_the_level_and_charging);
 	RUN(test_a_unified_battery_event_updates_the_battery);
+	RUN(test_a_late_copy_of_a_reply_does_not_answer_the_next_lookup);
+	RUN(test_a_ping_reply_with_another_mark_is_ignored);
+	RUN(test_a_ping_refused_with_an_error_ends_the_wait);
+	RUN(test_an_unanswered_ping_ends_the_run_until_the_next_connect);
+	RUN(test_a_lookup_cut_short_by_a_reconnect_does_not_answer_the_next);
 	RUN(test_a_device_with_neither_battery_feature_asks_nothing_more);
 	return TEST_EXIT();
 }

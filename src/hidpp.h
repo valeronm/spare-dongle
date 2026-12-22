@@ -91,10 +91,15 @@ struct hidpp {
 	bool wheel_set_by_other;
 	/* The last wheel outcome hidpp_take_event gave, kept across connects. */
 	struct diag_detail wheel_reported;
-	/* Requests the device took without answering. */
+	/* Requests of this step, or pings before it, that the device took without answering. */
 	uint8_t tries;
+	/* A lookup's reply does not tell which feature it answers. While one from an earlier lookup
+	 * may still come, a ping goes before the next lookup: a device answers in order, so every
+	 * reply to an earlier request arrives before the one with ping_mark. */
+	bool lookups_out;
+	uint8_t ping_mark;
 	bool awaiting;
-	/* Still on the first request of the run hidpp_start began. */
+	/* Still on the first step of the run hidpp_start began. */
 	bool at_start;
 	uint64_t taken_ms;
 	/* The divert's controls so far this run. */
@@ -124,7 +129,7 @@ uint8_t hidpp_software_id(const struct hidpp_msg *m);
 /* Clears the run for a newly paired device: a keyboard has its controls diverted, a mouse its
  * wheel set to the resolution the host wants. */
 void hidpp_init(struct hidpp *x, enum device_kind kind);
-/* Starts the run at a connect; a run still on its first request is kept, since one connect can
+/* Starts the run at a connect; a run still on its first step is kept, since one connect can
  * call this several times. */
 void hidpp_start(struct hidpp *x);
 /* Sets the wheel resolution the host wants; the run sets the mouse's wheel to it. */

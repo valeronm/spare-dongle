@@ -10,6 +10,7 @@
 #define HIDPP_REQUEST(function) (((function) << 4) | HIDPP_SOFTWARE_ID)
 #define HIDPP_FUNCTION(f) ((f) & 0xf0)
 #define HIDPP_GET_FEATURE HIDPP_REQUEST(0)
+#define HIDPP_PING HIDPP_REQUEST(1)
 #define HIDPP_SET_CID_REPORTING HIDPP_REQUEST(3)
 #define HIDPP_GET_BATTERY HIDPP_REQUEST(0)
 #define HIDPP_GET_UNIFIED_BATTERY HIDPP_REQUEST(1)
@@ -96,8 +97,40 @@ static uint16_t diverted_usage(uint16_t cid)
 	return 0;
 }
 
+static uint16_t looked_up(enum hidpp_step step)
+{
+	switch (step) {
+	case HIDPP_FIND_CONTROLS:
+		return HIDPP_REPROG_CONTROLS;
+	case HIDPP_FIND_BATTERY:
+		return HIDPP_BATTERY_STATUS;
+	case HIDPP_FIND_UNIFIED_BATTERY:
+		return HIDPP_UNIFIED_BATTERY;
+	case HIDPP_FIND_WHEEL:
+		return HIDPP_HIRES_WHEEL;
+	case HIDPP_FIND_INFO:
+		return HIDPP_DEVICE_INFO;
+	default:
+		return 0;
+	}
+}
+
+static bool looks_up(enum hidpp_step step)
+{
+	return looked_up(step) != 0;
+}
+
+static bool pings(const struct hidpp *x)
+{
+	return x->lookups_out && looks_up(x->step);
+}
+
 static void hidpp_step(struct hidpp *x, enum hidpp_step step)
 {
+	if (looks_up(x->step) && x->tries > 0 && !x->lookups_out) {
+		x->lookups_out = true;
+		x->ping_mark++;
+	}
 	x->step = step;
 	x->tries = 0;
 	x->awaiting = false;
@@ -202,7 +235,7 @@ void hidpp_start(struct hidpp *x)
 	x->refused = 0;
 	x->wheel_mode = HIDPP_WHEEL_UNKNOWN;
 	x->wheel_set_by_other = false;
-	x->step = HIDPP_IDLE;
+	hidpp_step(x, HIDPP_IDLE);
 	if (x->controls == 0) {
 		divert_end(x, HISTORY_DIVERT_NO_FEATURE, 0);
 	}
@@ -245,6 +278,17 @@ static void hidpp_give_up(struct hidpp *x)
 	hidpp_advance(x);
 }
 
+static void ping_unanswered(struct hidpp *x)
+{
+	x->at_start = false;
+	if (x->step == HIDPP_FIND_CONTROLS) {
+		divert_end(x, HISTORY_DIVERT_UNANSWERED, 0);
+	} else if (x->kind == DEVICE_KIND_MOUSE && x->step <= HIDPP_FIND_WHEEL && x->wheel != 0) {
+		wheel_end(x, HISTORY_WHEEL_UNANSWERED);
+	}
+	hidpp_step(x, HIDPP_IDLE);
+}
+
 static void get_feature(struct hidpp_msg *out, uint16_t feature)
 {
 	out->feature = HIDPP_ROOT;
@@ -280,32 +324,37 @@ bool hidpp_request(struct hidpp *x, uint8_t device, uint64_t now_ms, uint32_t re
 		return false;
 	}
 	if (x->tries >= HIDPP_TRIES) {
-		hidpp_give_up(x);
+		if (pings(x)) {
+			ping_unanswered(x);
+		} else {
+			hidpp_give_up(x);
+		}
 		return false;
 	}
 	*out = (struct hidpp_msg){.device = device};
+	if (pings(x)) {
+		out->feature = HIDPP_ROOT;
+		out->function = HIDPP_PING;
+		out->params[2] = x->ping_mark;
+		return true;
+	}
 	switch (x->step) {
 	case HIDPP_IDLE:
 	case HIDPP_STEPS:
 		break;
 	case HIDPP_FIND_CONTROLS:
-		get_feature(out, HIDPP_REPROG_CONTROLS);
+	case HIDPP_FIND_BATTERY:
+	case HIDPP_FIND_UNIFIED_BATTERY:
+	case HIDPP_FIND_WHEEL:
+	case HIDPP_FIND_INFO:
+		get_feature(out, looked_up(x->step));
 		return true;
 	case HIDPP_DIVERT:
 		set_cid_reporting(out, x->controls, diverted[x->control_index].cid);
 		return true;
-	case HIDPP_FIND_BATTERY:
-		get_feature(out, HIDPP_BATTERY_STATUS);
-		return true;
-	case HIDPP_FIND_UNIFIED_BATTERY:
-		get_feature(out, HIDPP_UNIFIED_BATTERY);
-		return true;
 	case HIDPP_READ_BATTERY:
 		out->feature = x->battery;
 		out->function = battery_function(x);
-		return true;
-	case HIDPP_FIND_WHEEL:
-		get_feature(out, HIDPP_HIRES_WHEEL);
 		return true;
 	case HIDPP_READ_WHEEL:
 		out->feature = x->wheel;
@@ -315,9 +364,6 @@ bool hidpp_request(struct hidpp *x, uint8_t device, uint64_t now_ms, uint32_t re
 		out->feature = x->wheel;
 		out->function = HIDPP_SET_WHEEL_MODE;
 		out->params[0] = x->hires_wanted ? HIDPP_WHEEL_MODE_HIRES_BIT : 0;
-		return true;
-	case HIDPP_FIND_INFO:
-		get_feature(out, HIDPP_DEVICE_INFO);
 		return true;
 	case HIDPP_READ_INFO:
 		out->feature = x->info;
@@ -379,6 +425,19 @@ static bool hidpp_reply(struct hidpp *x, struct device_battery *b, const struct 
 
 	bool find = feature == HIDPP_ROOT && function == HIDPP_GET_FEATURE;
 
+	if (pings(x)) {
+		if (feature != HIDPP_ROOT || function != HIDPP_PING ||
+		    (!error && m->params[2] != x->ping_mark)) {
+			return false;
+		}
+		x->lookups_out = false;
+		x->tries = 0;
+		x->awaiting = false;
+		return true;
+	}
+	if (looks_up(x->step) && find && x->tries > 0) {
+		x->tries--;
+	}
 	if (x->step == HIDPP_FIND_CONTROLS && find) {
 		x->controls = found_feature(error, m->params[0]);
 	} else if (x->step == HIDPP_FIND_BATTERY && find) {

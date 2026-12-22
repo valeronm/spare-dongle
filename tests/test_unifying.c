@@ -2304,6 +2304,8 @@ static uint64_t silence_after(const struct unifying_session *s, uint64_t heard)
 }
 
 static const uint8_t find_request[] = {0x00, 0x10, 0x07, 0x00, 0x01, 0x1b, 0x04, 0x00, 0x00, 0xc9};
+static const uint8_t ping_request[] = {0x00, 0x10, 0x07, 0x00, 0x11,
+				       0x00, 0x00, 0x01, 0x00, 0xd7};
 static const uint8_t find_battery_request[] = {0x00, 0x10, 0x07, 0x00, 0x01,
 					       0x10, 0x00, 0x00, 0x00, 0xd8};
 static const uint8_t find_unified_battery_request[] = {0x00, 0x10, 0x07, 0x00, 0x01,
@@ -2497,7 +2499,7 @@ static void test_an_unanswered_lookup_is_sent_again_then_given_up(void)
 	CHECK(!hidpp_sent(&out));
 	check_end(&out.hidpp_event[0], HISTORY_DIVERT_UNANSWERED, 0, 0, 0);
 	tick_queue(&s, now + 1, frames, &out);
-	check_hidpp(&out, find_battery_request, sizeof(find_battery_request));
+	check_hidpp(&out, ping_request, sizeof(ping_request));
 	CHECK(!out.hidpp_event[0].pending);
 }
 
