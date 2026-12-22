@@ -7,6 +7,7 @@ description = "Flash and inspect the SpareDongle firmware"
 repository = "https://github.com/valeronm/spare-dongle"
 
 [dependencies]
+diagclient = { path = "../client" }
 diagwire = { path = "../wire" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -25,5 +26,8 @@ libc = "0.2"
 # kqueue, which crossterm's default reader waits with, refuses /dev/tty; use-dev-tty waits with select().
 [target.'cfg(target_os = "macos")'.dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["use-dev-tty"] }
+
+[dev-dependencies]
+diagclient = { path = "../client", features = ["testing"] }
 
 [lints]

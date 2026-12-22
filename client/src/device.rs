@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 
 use crate::protocol::{
     Action, BoardReply, CHUNK, Command, Entry, ErrorCode, Event, HeardDevice, Minute, NoiseChannel,
@@ -27,7 +27,7 @@ pub const FORGET_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Debug)]
 pub struct Refused {
     pub command: Command,
-    /// The raw byte when this tool does not know the code.
+    /// The raw byte of a code `ErrorCode` does not list.
     pub code: Result<ErrorCode, u8>,
     /// The protocol the dongle runs, carried only by `ErrorCode::WrongProtocol`.
     pub running: Option<Protocol>,
@@ -50,11 +50,11 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-/// The HID device failed, which is how an unplugged dongle shows.
+/// The transport failed, which is how an unplugged dongle shows.
 #[derive(Debug)]
 pub struct Lost {
     pub doing: &'static str,
-    pub cause: hidapi::HidError,
+    pub cause: Box<dyn std::error::Error + Send + Sync>,
 }
 
 impl std::fmt::Display for Lost {
@@ -65,7 +65,7 @@ impl std::fmt::Display for Lost {
 
 impl std::error::Error for Lost {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.cause)
+        Some(&*self.cause)
     }
 }
 
@@ -82,7 +82,16 @@ pub struct Device<T: Transport> {
 }
 
 impl<T: Transport> Device<T> {
-    pub fn new(transport: T, seq: u8) -> Self {
+    pub fn new(transport: T) -> Self {
+        // A reply left over from an earlier run must not match this run's first sequence number.
+        let seq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos() as u8);
+        Self { transport, seq }
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub fn numbered_from(transport: T, seq: u8) -> Self {
         Self { transport, seq }
     }
 
@@ -194,7 +203,7 @@ impl<T: Transport> Device<T> {
             .collect()
     }
 
-    /// Refuses a dongle that speaks a diagnostic protocol other than this tool's.
+    /// Refuses a dongle that speaks a diagnostic protocol other than `diagwire::VERSION`.
     pub fn checked(mut self) -> Result<(Self, Status)> {
         let status = self.status()?;
         Ok((self, status))
@@ -308,144 +317,23 @@ fn collect_pages<T>(
     Ok(out)
 }
 
-pub struct HidTransport {
-    api: hidapi::HidApi,
-    path: std::ffi::CString,
-    /// `None` only after a reopen failed.
-    device: Option<hidapi::HidDevice>,
-}
-
-/// hidapi on Linux fails a read that a signal interrupts, and resizing the terminal sends many.
-fn unless_interrupted(read: hidapi::HidResult<usize>) -> hidapi::HidResult<usize> {
-    match read {
-        Err(hidapi::HidError::IoError { error })
-            if error.kind() == std::io::ErrorKind::Interrupted =>
-        {
-            Ok(0)
-        }
-        other => other,
-    }
-}
-
-impl HidTransport {
-    fn device(&self, doing: &'static str) -> Result<&hidapi::HidDevice, Lost> {
-        self.device.as_ref().ok_or_else(|| Lost {
-            doing,
-            cause: hidapi::HidError::HidApiError {
-                message: "the dongle's handle is closed".into(),
-            },
-        })
-    }
-}
-
-impl Transport for HidTransport {
-    fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost> {
-        let doing = "writing to the dongle";
-        let mut out = [0u8; REPORT_LEN + 1];
-        out[1..].copy_from_slice(report);
-        self.device(doing)?
-            .write(&out)
-            .map_err(|cause| Lost { doing, cause })?;
-        Ok(())
-    }
-
-    fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost> {
-        let doing = "reading from the dongle";
-        let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-        let n = unless_interrupted(self.device(doing)?.read_timeout(buf, ms))
-            .map_err(|cause| Lost { doing, cause })?;
-        Ok(n == REPORT_LEN)
-    }
-
-    fn reopen(&mut self) -> Result<(), Lost> {
-        let doing = "reopening the dongle";
-        // Closed first: Linux polls a HID interface only while it is open, and restarts the poll
-        // only when the count of openers goes from zero to one.
-        self.device = None;
-        self.device = Some(
-            self.api
-                .open_path(&self.path)
-                .map_err(|cause| Lost { doing, cause })?,
-        );
-        Ok(())
-    }
-}
-
-pub fn dongles(api: &hidapi::HidApi) -> impl Iterator<Item = &hidapi::DeviceInfo> {
-    api.device_list()
-        .filter(|d| d.vendor_id() == VID && d.product_id() == PID && d.usage_page() == USAGE_PAGE)
-}
-
-/// The node the dongle with `serial` is opened through, while it is found.
-pub fn path_of(serial: &str) -> Result<Option<String>> {
-    let api = hidapi::HidApi::new().context("starting hidapi")?;
-    Ok(dongles(&api)
-        .find(|d| d.serial_number() == Some(serial))
-        .map(|d| d.path().to_string_lossy().into_owned()))
-}
-
-pub fn none_found() -> anyhow::Error {
-    anyhow::anyhow!("no {} with a diagnostic interface found", crate::PRODUCT)
-}
-
-pub fn open(serial: Option<&str>) -> Result<(Device<HidTransport>, Status)> {
-    open_unchecked(serial)?.checked()
-}
-
-/// Skips the protocol check, for the commands every protocol version keeps.
-pub fn open_unchecked(serial: Option<&str>) -> Result<Device<HidTransport>> {
-    let api = hidapi::HidApi::new().context("starting hidapi")?;
-    let found: Vec<_> = dongles(&api)
-        .filter(|d| serial.is_none_or(|s| d.serial_number() == Some(s)))
-        .collect();
-    let info = match found.as_slice() {
-        [] => return Err(none_found()),
-        [one] => *one,
-        many => {
-            let serials: Vec<_> = many.iter().filter_map(|d| d.serial_number()).collect();
-            bail!(
-                "{} dongles found; pick one with --serial: {}",
-                many.len(),
-                serials.join(", ")
-            );
-        }
-    };
-    if let Ok(path) = info.path().to_str() {
-        crate::platform::wait_for_access(path)?;
-    }
-    let device = info.open_device(&api).context("opening the dongle")?;
-    // A reply left over from an earlier run must not match this run's first sequence number.
-    let seq = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos() as u8);
-    let path = info.path().to_owned();
-    let transport = HidTransport {
-        api,
-        path,
-        device: Some(device),
-    };
-    Ok(Device::new(transport, seq))
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
-    use crate::protocol::tests::minutes_page;
-    use crate::protocol::tests::{fixture, status_in_protocol};
     use std::collections::VecDeque;
 
     type Responder = Box<dyn FnMut(&[u8; REPORT_LEN]) -> Vec<[u8; REPORT_LEN]>>;
 
     /// Answers each request through `respond`, which returns the reports to queue for reading.
-    pub(crate) struct Fake {
-        pub(crate) respond: Responder,
+    pub struct Fake {
+        pub respond: Responder,
         pending: VecDeque<[u8; REPORT_LEN]>,
         /// Drops every reply until reopened.
-        stalled: bool,
+        pub(super) stalled: bool,
     }
 
     impl Fake {
-        pub(crate) fn new(
+        pub fn new(
             respond: impl FnMut(&[u8; REPORT_LEN]) -> Vec<[u8; REPORT_LEN]> + 'static,
         ) -> Self {
             Self {
@@ -489,7 +377,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn parts(command: u8, seq: u8, payload: &[u8]) -> Vec<[u8; REPORT_LEN]> {
+    pub fn parts(command: u8, seq: u8, payload: &[u8]) -> Vec<[u8; REPORT_LEN]> {
         (0..diagwire::part_count(payload.len()))
             .map(|i| {
                 let mut r = [0; REPORT_LEN];
@@ -499,25 +387,33 @@ pub(crate) mod tests {
             .collect()
     }
 
-    pub(crate) fn error_part(command: u8, seq: u8, code: u8) -> [u8; REPORT_LEN] {
+    pub fn error_part(command: u8, seq: u8, code: u8) -> [u8; REPORT_LEN] {
         let mut r = [0; REPORT_LEN];
         diagwire::error_report(&mut r, &request_of(command, seq), code, 0);
         r
     }
 
-    #[test]
-    fn a_signal_during_a_read_reads_nothing_and_any_other_failure_stays() {
-        let failed = |kind: std::io::ErrorKind| {
-            unless_interrupted(Err(hidapi::HidError::IoError { error: kind.into() }))
-        };
-        assert_eq!(failed(std::io::ErrorKind::Interrupted).unwrap(), 0);
-        assert!(failed(std::io::ErrorKind::NotConnected).is_err());
-        assert_eq!(unless_interrupted(Ok(REPORT_LEN)).unwrap(), REPORT_LEN);
+    pub fn dongle_answering(status: Vec<u8>) -> Device<Fake> {
+        Device::numbered_from(Fake::new(move |req| parts(req[0], req[1], &status)), 0)
     }
+
+    pub fn dongle_refusing(code: ErrorCode) -> Device<Fake> {
+        Device::numbered_from(
+            Fake::new(move |req| vec![error_part(req[0], req[1], code as u8)]),
+            0,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+    use crate::protocol::testing::{fixture, minutes_page, status_in_protocol};
 
     #[test]
     fn an_action_succeeds_on_an_empty_reply() {
-        let mut dev = Device::new(Fake::new(|req| parts(req[0], req[1], &[])), 0);
+        let mut dev = Device::numbered_from(Fake::new(|req| parts(req[0], req[1], &[])), 0);
         dev.action(Action::Clear).unwrap();
     }
 
@@ -531,7 +427,7 @@ pub(crate) mod tests {
                 seen.set(Some((request.command, request.arg)));
                 parts(req[0], req[1], &[])
             });
-            restart(&mut Device::new(fake, 0)).unwrap();
+            restart(&mut Device::numbered_from(fake, 0)).unwrap();
             asked.get().unwrap()
         };
         let bootloader = Command::Bootloader as u8;
@@ -543,17 +439,6 @@ pub(crate) mod tests {
             entry_asked(|dev| dev.action(Action::Bootloader)),
             (bootloader, Entry::Drive as u32)
         );
-    }
-
-    pub(crate) fn dongle_answering(status: Vec<u8>) -> Device<Fake> {
-        Device::new(Fake::new(move |req| parts(req[0], req[1], &status)), 0)
-    }
-
-    pub(crate) fn dongle_refusing(code: ErrorCode) -> Device<Fake> {
-        Device::new(
-            Fake::new(move |req| vec![error_part(req[0], req[1], code as u8)]),
-            0,
-        )
     }
 
     fn dongle_in_protocol(version: u8) -> Device<Fake> {
@@ -578,7 +463,7 @@ pub(crate) mod tests {
 
     #[test]
     fn joins_a_two_part_status() {
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(|req| parts(req[0], req[1], &fixture("status.hex"))),
             0,
         );
@@ -587,7 +472,7 @@ pub(crate) mod tests {
 
     #[test]
     fn minutes_between_pages_until_the_end() {
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(|req| {
                 let from = u32::from_le_bytes(req[2..6].try_into().unwrap());
                 let n = 130u32.saturating_sub(from).min(40) as u8;
@@ -602,7 +487,7 @@ pub(crate) mod tests {
 
     #[test]
     fn asks_for_minutes_from_the_given_index() {
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(|req| {
                 assert_eq!(req[0], Command::History as u8);
                 assert_eq!(u32::from_le_bytes(req[2..6].try_into().unwrap()), 1440);
@@ -618,7 +503,7 @@ pub(crate) mod tests {
     fn asks_for_a_slots_minutes_as_the_request_fixture_has_it() {
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = sent.clone();
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(move |req| {
                 *seen.borrow_mut() = req.to_vec();
                 parts(req[0], req[1], &fixture("minutes.hex"))
@@ -634,7 +519,7 @@ pub(crate) mod tests {
 
     #[test]
     fn asks_for_a_slots_status_by_its_number() {
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(|req| {
                 let reply = if req[6] == 1 {
                     "status-slot1.hex"
@@ -654,11 +539,12 @@ pub(crate) mod tests {
 
     /// Answers status requests from status-slot1.hex as the slot asked, recording each slot asked.
     fn bluetooth_dongle(asked: std::rc::Rc<std::cell::RefCell<Vec<u8>>>) -> Device<Fake> {
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 assert_eq!(req[0], Command::Status as u8);
                 asked.borrow_mut().push(req[6]);
-                let reply = crate::protocol::tests::edited("status-slot1.hex", |s| s.slot = req[6]);
+                let reply =
+                    crate::protocol::testing::edited("status-slot1.hex", |s| s.slot = req[6]);
                 parts(req[0], req[1], &reply)
             }),
             0,
@@ -667,7 +553,7 @@ pub(crate) mod tests {
 
     /// Slot 0's status from a dongle whose slot table is `stored` and `connected` per slot.
     fn slot_0_status(stored: [bool; 2], connected: [bool; 2]) -> Status {
-        let mut s = crate::protocol::tests::mouse_status();
+        let mut s = crate::protocol::testing::mouse_status();
         s.device.slot = 0;
         for (i, slot) in s.slots.iter_mut().enumerate() {
             slot.stored = stored[i];
@@ -696,7 +582,7 @@ pub(crate) mod tests {
 
     #[test]
     fn parts_out_of_order_still_join() {
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(|req| {
                 let mut p = parts(req[0], req[1], &fixture("status.hex"));
                 p.reverse();
@@ -709,7 +595,7 @@ pub(crate) mod tests {
 
     #[test]
     fn skips_a_stale_reply_to_an_earlier_request() {
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(|req| {
                 let mut p = parts(req[0], req[1].wrapping_sub(1), &[0xee; 10]);
                 p.extend(parts(req[0], req[1], &fixture("status.hex")));
@@ -722,21 +608,23 @@ pub(crate) mod tests {
 
     #[test]
     fn reports_a_dongle_error() {
-        let mut dev = Device::new(Fake::new(|req| vec![error_part(req[0], req[1], 1)]), 0);
+        let mut dev =
+            Device::numbered_from(Fake::new(|req| vec![error_part(req[0], req[1], 1)]), 0);
         let err = dev.status().unwrap_err().to_string();
         assert_eq!(err, "the dongle refused Status: unknown command");
     }
 
     #[test]
     fn an_unknown_error_code_is_reported_as_a_number() {
-        let mut dev = Device::new(Fake::new(|req| vec![error_part(req[0], req[1], 99)]), 0);
+        let mut dev =
+            Device::numbered_from(Fake::new(|req| vec![error_part(req[0], req[1], 99)]), 0);
         let err = dev.status().unwrap_err().to_string();
         assert_eq!(err, "the dongle refused Status: error 99");
     }
 
     #[test]
     fn times_out_when_nothing_answers() {
-        let mut dev = Device::new(Fake::new(|_| Vec::new()), 0);
+        let mut dev = Device::numbered_from(Fake::new(|_| Vec::new()), 0);
         let err = dev
             .call(Command::Status, 0, Duration::from_millis(20))
             .unwrap_err()
@@ -750,7 +638,7 @@ pub(crate) mod tests {
             parts(req[0], req[1], &[])
         });
         fake.stalled = true;
-        Device::new(fake, 0)
+        Device::numbered_from(fake, 0)
     }
 
     #[test]
@@ -775,7 +663,7 @@ pub(crate) mod tests {
 
     #[test]
     fn setting_a_protocol_sends_its_number_and_reads_the_reboot_flag() {
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(|req| {
                 assert_eq!(req[0], Command::Protocol as u8);
                 assert_eq!(req[2], 2);
@@ -793,7 +681,7 @@ pub(crate) mod tests {
     fn a_pick_sends_the_heard_devices_address() {
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = sent.clone();
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(move |req| {
                 seen.borrow_mut().push((req[0], req[6..13].to_vec()));
                 parts(req[0], req[1], &[])
@@ -801,7 +689,7 @@ pub(crate) mod tests {
             0,
         );
         let heard =
-            crate::protocol::read_heard(&crate::protocol::tests::fixture("heard.hex")).unwrap();
+            crate::protocol::read_heard(&crate::protocol::testing::fixture("heard.hex")).unwrap();
         dev.pair_with(&heard[0]).unwrap();
         assert_eq!(
             sent.borrow()[0],
@@ -811,7 +699,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_wrong_protocol_refusal_names_the_running_one() {
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(|req| {
                 let mut e = error_part(req[0], req[1], 5);
                 e[5] = 2;

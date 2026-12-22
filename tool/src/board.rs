@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::device::{self, Refused, dongles};
+use crate::device::Refused;
+use crate::dongle::{self, dongles};
 use crate::format::version;
 use crate::platform::{usable_port, wait_for_access};
 use crate::protocol::{
@@ -485,7 +486,7 @@ pub fn into_bootloader(board: &Board) -> Result<(Loader, String)> {
     let (loader, port) = match &board.kind {
         Kind::Bootloader(shown, port) => (shown.loader(), port.clone()),
         Kind::Dongle => {
-            device::open_unchecked(Some(&board.serial))?.restart_to_flash()?;
+            dongle::open_unchecked(Some(&board.serial))?.restart_to_flash()?;
             bootloader_port(
                 &board.serial,
                 "the dongle did not restart into its bootloader",
@@ -582,7 +583,7 @@ pub fn loader_runs(kind: &Kind) -> Option<Runs> {
 pub fn runs_before_flash(board: &Board) -> Result<Runs> {
     flashable(match &board.kind {
         Kind::Dongle => {
-            reported(device::open_unchecked(Some(&board.serial))?.board()).unwrap_or(Runs::Unread)
+            reported(dongle::open_unchecked(Some(&board.serial))?.board()).unwrap_or(Runs::Unread)
         }
         Kind::Bootloader(_, port) | Kind::Factory(port) => {
             wait_for_access(port)?;
@@ -616,7 +617,7 @@ pub fn described(board: &Board) -> Result<(Which, String)> {
 fn runs(board: &Board) -> Result<Runs> {
     match loader_runs(&board.kind) {
         Some(runs) => Ok(runs),
-        None => reported(device::open_unchecked(Some(&board.serial))?.board()),
+        None => reported(dongle::open_unchecked(Some(&board.serial))?.board()),
     }
 }
 
@@ -655,8 +656,8 @@ pub fn open_port(path: &str, baud: u32) -> Result<Box<dyn serialport::SerialPort
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::tests::{dongle_answering, dongle_refusing};
-    use crate::protocol::tests::fixture;
+    use crate::device::testing::{dongle_answering, dongle_refusing};
+    use crate::protocol::testing::fixture;
 
     const RELEASE: &str = include_str!("../../.github/workflows/release.yml");
     const INSTALLER: &str = include_str!("../../tools/get.sh");

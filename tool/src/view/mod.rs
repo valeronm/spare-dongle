@@ -23,7 +23,7 @@ use history::*;
 use modal::*;
 use progress::Timeline;
 
-use crate::device::{self, Device, Lost, Transport};
+use crate::device::{Device, Lost, Transport};
 use crate::format::{
     DEVICE_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, closes_in, device_at, heard_lines,
     pairing_how, pairing_picked, passkey_prompt, sentence, slot_health, sole_pairs_in,
@@ -34,7 +34,7 @@ use crate::protocol::{
 };
 use crate::seen::{self, Opening, Row, Seen};
 use crate::style::tone_style;
-use crate::{board, convert, flashing, images};
+use crate::{board, convert, dongle, flashing, images};
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
 
@@ -179,7 +179,7 @@ trait Boards<T: Transport> {
 
 struct Usb;
 
-impl Boards<device::HidTransport> for Usb {
+impl Boards<dongle::HidTransport> for Usb {
     fn find(&self) -> Result<Vec<board::Found>> {
         board::find()
     }
@@ -188,8 +188,8 @@ impl Boards<device::HidTransport> for Usb {
         seen::read(found)
     }
 
-    fn open(&self, serial: &str) -> Result<(Device<device::HidTransport>, Status, Running)> {
-        let (mut device, status) = device::open(Some(serial))?;
+    fn open(&self, serial: &str) -> Result<(Device<dongle::HidTransport>, Status, Running)> {
+        let (mut device, status) = dongle::open(Some(serial))?;
         let running = device.board()?.running()?;
         Ok((device, status, running))
     }
@@ -269,7 +269,7 @@ fn next_board<'a>(found: &'a [String], shown: Option<&str>) -> Option<&'a String
     (Some(next.as_str()) != shown).then_some(next)
 }
 
-struct App<T: Transport = device::HidTransport> {
+struct App<T: Transport = dongle::HidTransport> {
     boards: Box<dyn Boards<T>>,
     /// The serial of the board followed, also while it is gone; `None` shows the list.
     shown: Option<String>,

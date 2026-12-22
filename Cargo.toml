@@ -1,6 +1,6 @@
 [workspace]
-members = ["tool", "wire", "report", "hidmap", "hidkeys", "nuphy", "ffi"]
-default-members = ["tool", "wire", "report", "hidmap", "hidkeys", "nuphy"]
+members = ["tool", "client", "wire", "report", "hidmap", "hidkeys", "nuphy", "ffi"]
+default-members = ["tool", "client", "wire", "report", "hidmap", "hidkeys", "nuphy"]
 resolver = "3"
 
 [workspace.package]

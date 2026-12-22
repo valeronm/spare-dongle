@@ -1,0 +1,17 @@
+[package]
+name = "diagclient"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+testing = []
+
+[dependencies]
+diagwire = { path = "../wire" }
+anyhow = "1"
+
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"

@@ -33,13 +33,13 @@ impl std::fmt::Display for VersionMismatch {
         f.write_str(if self.tool_behind() {
             concat!(
                 "the dongle's firmware is too new for this tool; update ",
-                env!("CARGO_BIN_NAME"),
+                tool_name!(),
                 " to use it"
             )
         } else {
             concat!(
                 "the dongle's firmware is too old for this tool; update it with `",
-                env!("CARGO_BIN_NAME"),
+                tool_name!(),
                 " flash`"
             )
         })
@@ -69,9 +69,9 @@ impl ErrorText for ErrorCode {
             Self::ListFull => {
                 concat!(
                     "the dongle already stores as many devices as it can hold: see them with `",
-                    env!("CARGO_BIN_NAME"),
+                    tool_name!(),
                     " devices` and remove one with `",
-                    env!("CARGO_BIN_NAME"),
+                    tool_name!(),
                     " forget`"
                 )
             }
@@ -171,7 +171,8 @@ pub struct BoardReply {
     pub identity: Option<Identity>,
 }
 
-/// The Board reply of firmware that speaks the tool's protocol, which always holds the identity.
+/// The Board reply of firmware that speaks diagnostic protocol [`VERSION`], which always holds the
+/// identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
     pub board: ZephyrBoard,
@@ -250,7 +251,7 @@ impl fmt::Display for ZephyrBoard {
     }
 }
 
-pub(crate) fn zephyr_board(name: &[u8]) -> Option<ZephyrBoard> {
+pub fn zephyr_board(name: &[u8]) -> Option<ZephyrBoard> {
     is_zephyr_board(name)
         .then(|| ZephyrBoard(Cow::Owned(name.iter().map(|&b| char::from(b)).collect())))
 }
@@ -353,8 +354,8 @@ impl Slot {
     }
 }
 
-/// The slots the tool shows, in slot order: those stored or connected, or slot 0, the one pairing
-/// fills first, when there are none.
+/// The slots to show, in slot order: those stored or connected, or slot 0, the one pairing fills
+/// first, when there are none.
 pub fn shown_slots(slots: &[Slot]) -> Vec<u8> {
     let shown: Vec<u8> = (0..)
         .zip(slots)
@@ -895,7 +896,7 @@ pub enum AddrParts {
 }
 
 impl DeviceAddr {
-    pub(crate) fn read(protocol: Protocol, wire: [u8; ADDR_LEN]) -> Self {
+    pub fn read(protocol: Protocol, wire: [u8; ADDR_LEN]) -> Self {
         let [b0, b1, b2, b3, b4, b5, b6] = wire;
         let parts = match protocol {
             Protocol::Bluetooth => AddrParts::Bluetooth {
@@ -1073,7 +1074,7 @@ pub fn decode_minutes(payload: &[u8], protocol: Protocol) -> Result<(u32, Vec<Mi
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event {
     pub time_ms: u64,
-    /// `Err` with the type byte of an event this tool does not know.
+    /// `Err` with the type byte of an event `Detail` does not list.
     pub detail: Result<Detail, u8>,
     /// The slot of the device it is about.
     pub slot: Option<u8>,
@@ -1141,8 +1142,262 @@ pub fn decode_events(payload: &[u8]) -> Result<(u32, Vec<Event>)> {
     Ok((first, events))
 }
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    use super::*;
+
+    fn fixture_text(name: &str) -> String {
+        let path = format!("{}/../tool/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    fn parse_hex(text: &str) -> Vec<u8> {
+        text.split_whitespace()
+            .map(|b| u8::from_str_radix(b, 16).unwrap())
+            .collect()
+    }
+
+    pub fn running() -> Running {
+        read_board(&fixture("frozen/board-2.hex"))
+            .unwrap()
+            .running()
+            .unwrap()
+    }
+
+    pub fn fixture(name: &str) -> Vec<u8> {
+        parse_hex(&fixture_text(name))
+    }
+
+    pub fn one_heard() -> Vec<u8> {
+        let mut heard = fixture("heard.hex");
+        heard[0] = 1;
+        heard.truncate(1 + diagwire::HEARD_LEN);
+        heard
+    }
+
+    fn passkey_window(passkey: u32, name: Option<&str>, entry: PasskeyEntry) -> PairingWindow {
+        PairingWindow::PasskeyAwaited(AwaitedPasskey {
+            passkey,
+            name: name.map(str::to_string),
+            entry,
+        })
+    }
+
+    pub fn awaited(passkey: u32, name: Option<&str>) -> PairingWindow {
+        passkey_window(passkey, name, PasskeyEntry::Typed)
+    }
+
+    pub fn clicked(passkey: u32, name: Option<&str>) -> PairingWindow {
+        clicked_entered(passkey, name, 0)
+    }
+
+    pub fn clicked_entered(passkey: u32, name: Option<&str>, entered: u8) -> PairingWindow {
+        passkey_window(passkey, name, PasskeyEntry::Clicked { entered })
+    }
+
+    /// `payload`, a status reply, with `edit` applied to its fields.
+    pub fn edit(payload: &[u8], edit: impl FnOnce(&mut diagwire::Status)) -> Vec<u8> {
+        let mut s = diagwire::Status::decode(payload).unwrap();
+        edit(&mut s);
+        let mut out = [0; diagwire::PAYLOAD_MAX];
+        let n = s.encode(&mut out);
+        out[..n].to_vec()
+    }
+
+    pub fn edited(name: &str, f: impl FnOnce(&mut diagwire::Status)) -> Vec<u8> {
+        edit(&fixture(name), f)
+    }
+
+    /// A minutes reply from `first` holding `n` minutes with `packets` from the asked slot.
+    pub fn minutes_page(first: u32, n: usize, packets: u16) -> Vec<u8> {
+        let minute = diagwire::Minute {
+            packets: [packets; diagwire::SLOTS],
+            ..Default::default()
+        };
+        let mut out = [0; diagwire::PAYLOAD_MAX];
+        let len = diagwire::encode_minutes(&mut out, first, &vec![minute; n], 0);
+        out[..len].to_vec()
+    }
+
+    pub fn events_page(first: u32, events: &[diagwire::Event]) -> Vec<u8> {
+        let mut out = [0; diagwire::PAYLOAD_MAX];
+        let len = diagwire::encode_events(&mut out, first, events);
+        out[..len].to_vec()
+    }
+
+    pub fn devices_edited(edit: impl FnOnce(&mut [diagwire::Device])) -> Vec<u8> {
+        let mut devices: Vec<diagwire::Device> = diagwire::decode_devices(&fixture("devices.hex"))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        edit(&mut devices);
+        let mut out = [0; diagwire::DEVICES_MAX];
+        let len = diagwire::encode_devices(&mut out, &devices);
+        out[..len].to_vec()
+    }
+
+    /// The link status.hex and status-slot1.hex carry.
+    pub const FIXTURE_LINK: DeviceLink = DeviceLink {
+        params: LinkParams {
+            interval: 6,
+            latency: 44,
+            timeout: 216,
+            tx_phy: Phy::Le1M,
+            rx_phy: Phy::Le1M,
+        },
+        asked: Some(AskedParams {
+            interval_min: 6,
+            interval_max: 9,
+            latency: 44,
+            timeout: 216,
+        }),
+    };
+
+    fn run(s: &mut diagwire::Status, code: u8) {
+        s.protocol = code;
+        if code == Protocol::Unifying as u8 {
+            s.channel = 62;
+            s.own = [0; 3];
+            s.forced = [0; 3];
+        }
+        if code == Protocol::Bluetooth as u8 {
+            s.slots[0].ready = false;
+        }
+        s.params = Default::default();
+        s.asked = Default::default();
+    }
+
+    /// A status reply from a dongle running `protocol`, with its pairing window and event count.
+    pub fn status_with_window(
+        protocol: Protocol,
+        window: PairingWindow,
+        events_total: u32,
+    ) -> Vec<u8> {
+        edited("status.hex", |s| {
+            run(s, protocol as u8);
+            s.pairing_left_s = window.closes_in().map_or(0, |left| left.as_secs() as u16);
+            let (code, passkey, name, entered) = match window {
+                PairingWindow::Closed => (Window::Closed, 0, None, 0),
+                PairingWindow::Open { .. } => (Window::Open, 0, None, 0),
+                PairingWindow::Picking { sole, .. } => {
+                    s.sole_left_s = sole.as_ref().map_or(0, |c| c.left.as_secs() as u16);
+                    (Window::Picking, 0, sole.and_then(|c| c.name), 0)
+                }
+                PairingWindow::Picked { name, .. } => (Window::Picked, 0, name, 0),
+                PairingWindow::Pairing => (Window::Pairing, 0, None, 0),
+                PairingWindow::PasskeyAwaited(a) => {
+                    let (code, entered) = match a.entry {
+                        PasskeyEntry::Typed => (Window::PasskeyAwaited, 0),
+                        PasskeyEntry::Clicked { entered } => (Window::PasskeyClicked, entered),
+                    };
+                    (code, a.passkey, a.name, entered)
+                }
+            };
+            s.passkey_entered = entered;
+            s.pairing_window = code as u8;
+            s.passkey = passkey;
+            s.pairing_name = [0; NAME_MAX];
+            if let Some(name) = name {
+                s.pairing_name[..name.len()].copy_from_slice(name.as_bytes());
+            }
+            s.events_total = events_total;
+        })
+    }
+
+    pub fn status_running(code: u8) -> Vec<u8> {
+        edited("status.hex", |s| run(s, code))
+    }
+
+    /// Pairing is closed; `opened` reopens it.
+    pub fn status_of(protocol: Protocol) -> Status {
+        let mut s = read_status(&status_running(protocol as u8))
+            .unwrap()
+            .unwrap();
+        s.pairing_window = PairingWindow::Closed;
+        s
+    }
+
+    /// A Unifying dongle with six keyboard slots, the keyboards in slots 0 and 4 heard and slot 4's
+    /// used last.
+    pub fn six_unifying_keyboards() -> Status {
+        let payload = edit(&status_running(Protocol::Unifying as u8), |s| {
+            s.slot_count = 6;
+            s.slots = [diagwire::Slot {
+                kind: DeviceKind::Keyboard as u8,
+                stored: true,
+                ready: false,
+                used_last: false,
+            }; 6];
+            s.slots[0].ready = true;
+            s.slots[4].ready = true;
+            s.slots[4].used_last = true;
+        });
+        let mut s = read_status(&payload).unwrap().unwrap();
+        s.pairing_window = PairingWindow::Closed;
+        s
+    }
+
+    pub fn opened(mut s: Status) -> Status {
+        s.pairing_window = PairingWindow::Open {
+            closes_in: Duration::from_secs(30),
+        };
+        s
+    }
+
+    /// A Bluetooth dongle with a keyboard stored and a mouse connected, answering for the mouse,
+    /// with pairing closed.
+    pub fn mouse_status() -> Status {
+        let mut s = read_status(&fixture("status-slot1.hex")).unwrap().unwrap();
+        s.pairing_window = PairingWindow::Closed;
+        s
+    }
+
+    pub fn nuphy(s: &mut Status) -> &mut NuphyLink {
+        match &mut s.link {
+            Link::Nuphy(nuphy) => nuphy,
+            _ => panic!("not a NuPhy status"),
+        }
+    }
+
+    pub fn unifying(s: &mut Status) -> &mut UnifyingLink {
+        held(&mut s.device)
+            .unifying
+            .as_mut()
+            .expect("not a Unifying status")
+    }
+
+    pub fn held(d: &mut SlotStatus) -> &mut SlotDevice {
+        d.held.as_mut().expect("the slot holds no device")
+    }
+
+    pub fn unpaired(protocol: Protocol) -> Status {
+        let mut s = status_of(protocol);
+        for slot in &mut s.slots {
+            slot.stored = false;
+            slot.connected = false;
+        }
+        s.device.held = None;
+        if let Link::Nuphy(nuphy) = &mut s.link {
+            nuphy.own = None;
+            nuphy.keyboard_id = None;
+        }
+        s
+    }
+
+    pub fn status_in_protocol(version: u8) -> Vec<u8> {
+        let mut payload = fixture("status.hex");
+        payload[0] = version;
+        payload
+    }
+
+    pub fn fixture_lines(name: &str) -> Vec<Vec<u8>> {
+        fixture_text(name).lines().map(parse_hex).collect()
+    }
+}
+
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
+    use super::testing::*;
     use super::*;
 
     #[test]
@@ -1191,254 +1446,6 @@ pub(crate) mod tests {
             read_board(&fixture("frozen/board.hex")).unwrap().identity,
             None
         );
-    }
-
-    fn fixture_text(name: &str) -> String {
-        let path = format!("{}/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-        std::fs::read_to_string(path).unwrap()
-    }
-
-    fn parse_hex(text: &str) -> Vec<u8> {
-        text.split_whitespace()
-            .map(|b| u8::from_str_radix(b, 16).unwrap())
-            .collect()
-    }
-
-    pub(crate) fn running() -> Running {
-        read_board(&fixture("frozen/board-2.hex"))
-            .unwrap()
-            .running()
-            .unwrap()
-    }
-
-    pub(crate) fn fixture(name: &str) -> Vec<u8> {
-        parse_hex(&fixture_text(name))
-    }
-
-    pub(crate) fn one_heard() -> Vec<u8> {
-        let mut heard = fixture("heard.hex");
-        heard[0] = 1;
-        heard.truncate(1 + diagwire::HEARD_LEN);
-        heard
-    }
-
-    fn passkey_window(passkey: u32, name: Option<&str>, entry: PasskeyEntry) -> PairingWindow {
-        PairingWindow::PasskeyAwaited(AwaitedPasskey {
-            passkey,
-            name: name.map(str::to_string),
-            entry,
-        })
-    }
-
-    pub(crate) fn awaited(passkey: u32, name: Option<&str>) -> PairingWindow {
-        passkey_window(passkey, name, PasskeyEntry::Typed)
-    }
-
-    pub(crate) fn clicked(passkey: u32, name: Option<&str>) -> PairingWindow {
-        clicked_entered(passkey, name, 0)
-    }
-
-    pub(crate) fn clicked_entered(passkey: u32, name: Option<&str>, entered: u8) -> PairingWindow {
-        passkey_window(passkey, name, PasskeyEntry::Clicked { entered })
-    }
-
-    /// `payload`, a status reply, with `edit` applied to its fields.
-    pub(crate) fn edit(payload: &[u8], edit: impl FnOnce(&mut diagwire::Status)) -> Vec<u8> {
-        let mut s = diagwire::Status::decode(payload).unwrap();
-        edit(&mut s);
-        let mut out = [0; diagwire::PAYLOAD_MAX];
-        let n = s.encode(&mut out);
-        out[..n].to_vec()
-    }
-
-    pub(crate) fn edited(name: &str, f: impl FnOnce(&mut diagwire::Status)) -> Vec<u8> {
-        edit(&fixture(name), f)
-    }
-
-    /// A minutes reply from `first` holding `n` minutes with `packets` from the asked slot.
-    pub(crate) fn minutes_page(first: u32, n: usize, packets: u16) -> Vec<u8> {
-        let minute = diagwire::Minute {
-            packets: [packets; diagwire::SLOTS],
-            ..Default::default()
-        };
-        let mut out = [0; diagwire::PAYLOAD_MAX];
-        let len = diagwire::encode_minutes(&mut out, first, &vec![minute; n], 0);
-        out[..len].to_vec()
-    }
-
-    pub(crate) fn events_page(first: u32, events: &[diagwire::Event]) -> Vec<u8> {
-        let mut out = [0; diagwire::PAYLOAD_MAX];
-        let len = diagwire::encode_events(&mut out, first, events);
-        out[..len].to_vec()
-    }
-
-    pub(crate) fn devices_edited(edit: impl FnOnce(&mut [diagwire::Device])) -> Vec<u8> {
-        let mut devices: Vec<diagwire::Device> = diagwire::decode_devices(&fixture("devices.hex"))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        edit(&mut devices);
-        let mut out = [0; diagwire::DEVICES_MAX];
-        let len = diagwire::encode_devices(&mut out, &devices);
-        out[..len].to_vec()
-    }
-
-    /// The link status.hex and status-slot1.hex carry.
-    pub(crate) const FIXTURE_LINK: DeviceLink = DeviceLink {
-        params: LinkParams {
-            interval: 6,
-            latency: 44,
-            timeout: 216,
-            tx_phy: Phy::Le1M,
-            rx_phy: Phy::Le1M,
-        },
-        asked: Some(AskedParams {
-            interval_min: 6,
-            interval_max: 9,
-            latency: 44,
-            timeout: 216,
-        }),
-    };
-
-    fn run(s: &mut diagwire::Status, code: u8) {
-        s.protocol = code;
-        if code == Protocol::Unifying as u8 {
-            s.channel = 62;
-            s.own = [0; 3];
-            s.forced = [0; 3];
-        }
-        if code == Protocol::Bluetooth as u8 {
-            s.slots[0].ready = false;
-        }
-        s.params = Default::default();
-        s.asked = Default::default();
-    }
-
-    /// A status reply from a dongle running `protocol`, with its pairing window and event count.
-    pub(crate) fn status_with_window(
-        protocol: Protocol,
-        window: PairingWindow,
-        events_total: u32,
-    ) -> Vec<u8> {
-        edited("status.hex", |s| {
-            run(s, protocol as u8);
-            s.pairing_left_s = window.closes_in().map_or(0, |left| left.as_secs() as u16);
-            let (code, passkey, name, entered) = match window {
-                PairingWindow::Closed => (Window::Closed, 0, None, 0),
-                PairingWindow::Open { .. } => (Window::Open, 0, None, 0),
-                PairingWindow::Picking { sole, .. } => {
-                    s.sole_left_s = sole.as_ref().map_or(0, |c| c.left.as_secs() as u16);
-                    (Window::Picking, 0, sole.and_then(|c| c.name), 0)
-                }
-                PairingWindow::Picked { name, .. } => (Window::Picked, 0, name, 0),
-                PairingWindow::Pairing => (Window::Pairing, 0, None, 0),
-                PairingWindow::PasskeyAwaited(a) => {
-                    let (code, entered) = match a.entry {
-                        PasskeyEntry::Typed => (Window::PasskeyAwaited, 0),
-                        PasskeyEntry::Clicked { entered } => (Window::PasskeyClicked, entered),
-                    };
-                    (code, a.passkey, a.name, entered)
-                }
-            };
-            s.passkey_entered = entered;
-            s.pairing_window = code as u8;
-            s.passkey = passkey;
-            s.pairing_name = [0; NAME_MAX];
-            if let Some(name) = name {
-                s.pairing_name[..name.len()].copy_from_slice(name.as_bytes());
-            }
-            s.events_total = events_total;
-        })
-    }
-
-    pub(crate) fn status_running(code: u8) -> Vec<u8> {
-        edited("status.hex", |s| run(s, code))
-    }
-
-    /// Pairing is closed; `opened` reopens it.
-    pub(crate) fn status_of(protocol: Protocol) -> Status {
-        let mut s = read_status(&status_running(protocol as u8))
-            .unwrap()
-            .unwrap();
-        s.pairing_window = PairingWindow::Closed;
-        s
-    }
-
-    /// A Unifying dongle with six keyboard slots, the keyboards in slots 0 and 4 heard and slot 4's
-    /// used last.
-    pub(crate) fn six_unifying_keyboards() -> Status {
-        let payload = edit(&status_running(Protocol::Unifying as u8), |s| {
-            s.slot_count = 6;
-            s.slots = [diagwire::Slot {
-                kind: DeviceKind::Keyboard as u8,
-                stored: true,
-                ready: false,
-                used_last: false,
-            }; 6];
-            s.slots[0].ready = true;
-            s.slots[4].ready = true;
-            s.slots[4].used_last = true;
-        });
-        let mut s = read_status(&payload).unwrap().unwrap();
-        s.pairing_window = PairingWindow::Closed;
-        s
-    }
-
-    pub(crate) fn opened(mut s: Status) -> Status {
-        s.pairing_window = PairingWindow::Open {
-            closes_in: Duration::from_secs(30),
-        };
-        s
-    }
-
-    /// A Bluetooth dongle with a keyboard stored and a mouse connected, answering for the mouse,
-    /// with pairing closed.
-    pub(crate) fn mouse_status() -> Status {
-        let mut s = read_status(&fixture("status-slot1.hex")).unwrap().unwrap();
-        s.pairing_window = PairingWindow::Closed;
-        s
-    }
-
-    pub(crate) fn nuphy(s: &mut Status) -> &mut NuphyLink {
-        match &mut s.link {
-            Link::Nuphy(nuphy) => nuphy,
-            _ => panic!("not a NuPhy status"),
-        }
-    }
-
-    pub(crate) fn unifying(s: &mut Status) -> &mut UnifyingLink {
-        held(&mut s.device)
-            .unifying
-            .as_mut()
-            .expect("not a Unifying status")
-    }
-
-    pub(crate) fn held(d: &mut SlotStatus) -> &mut SlotDevice {
-        d.held.as_mut().expect("the slot holds no device")
-    }
-
-    pub(crate) fn unpaired(protocol: Protocol) -> Status {
-        let mut s = status_of(protocol);
-        for slot in &mut s.slots {
-            slot.stored = false;
-            slot.connected = false;
-        }
-        s.device.held = None;
-        if let Link::Nuphy(nuphy) = &mut s.link {
-            nuphy.own = None;
-            nuphy.keyboard_id = None;
-        }
-        s
-    }
-
-    pub(crate) fn status_in_protocol(version: u8) -> Vec<u8> {
-        let mut payload = fixture("status.hex");
-        payload[0] = version;
-        payload
-    }
-
-    pub(crate) fn fixture_lines(name: &str) -> Vec<Vec<u8>> {
-        fixture_text(name).lines().map(parse_hex).collect()
     }
 
     fn decoded(payload: &[u8]) -> Option<Status> {

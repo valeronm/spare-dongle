@@ -22,6 +22,12 @@
   `src/bluetooth_main.c` starts Bluetooth and never starts ESB, and `src/nuphy_main.c` and
   `src/unifying_main.c` start ESB through `src/radio.c`, which first shuts down the Bluetooth
   controller's radio layer.
+- `client` holds what every program that talks to a dongle needs, whatever it runs on: the protocol
+  as Rust types, the requests and the words. It reaches a dongle only through `Transport`, which
+  each program implements, so a USB, terminal or windowing library never becomes its dependency.
+- Text that describes the dongle or its devices, needs only `protocol` types and could be shown by an
+  app belongs in `client`'s `words`, so the tool and the apps word it alike; questions and
+  text about keys, tables, channels, noise and events stay in the tool's `format`.
 
 ## Flashing
 

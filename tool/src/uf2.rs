@@ -147,7 +147,7 @@ pub fn image(file: &[u8]) -> Result<Image> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::protocol::tests::fixture;
+    use crate::protocol::testing::fixture;
 
     pub(crate) fn block(addr: u32, data: &[u8], family: u32) -> Vec<u8> {
         let mut b = vec![0u8; BLOCK];

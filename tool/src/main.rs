@@ -2,13 +2,12 @@ mod board;
 mod bootloader;
 mod cli;
 mod convert;
-mod device;
 mod dfu;
+mod dongle;
 mod flashing;
 mod format;
 mod images;
 mod platform;
-mod protocol;
 mod sdfu;
 mod seen;
 mod slip;
@@ -18,11 +17,9 @@ mod view;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use diagclient::{PRODUCT, TOOL, device, protocol};
 
 use protocol::{Action, Protocol, ZephyrBoard};
-
-pub const TOOL: &str = env!("CARGO_BIN_NAME");
-pub const PRODUCT: &str = "SpareDongle";
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -172,23 +169,23 @@ fn main() -> Result<()> {
         #[cfg(target_os = "linux")]
         Cmd::Udev => platform::install_udev_rule(),
         Cmd::Status => {
-            let (mut dev, s) = device::open(serial)?;
+            let (mut dev, s) = dongle::open(serial)?;
             cli::status(&mut dev, &s)
         }
         Cmd::History { place, minutes } => {
-            let (mut dev, s) = device::open(serial)?;
+            let (mut dev, s) = dongle::open(serial)?;
             cli::history(&mut dev, &s, place, minutes)
         }
         Cmd::Events { count } => {
-            let (mut dev, s) = device::open(serial)?;
+            let (mut dev, s) = dongle::open(serial)?;
             cli::events(&mut dev, &s, count)
         }
         Cmd::Noise { .. } => {
-            let (mut dev, s) = device::open(serial)?;
+            let (mut dev, s) = dongle::open(serial)?;
             cli::noise(&mut dev, &s)
         }
         Cmd::Moves => {
-            let (mut dev, s) = device::open(serial)?;
+            let (mut dev, s) = dongle::open(serial)?;
             cli::moves(&mut dev, &s)
         }
         Cmd::Channels { channels } => {
@@ -197,7 +194,7 @@ fn main() -> Result<()> {
         }
         Cmd::Protocol { name } => cli::protocol(serial, name.map(Into::into)),
         Cmd::Pair => {
-            let (mut dev, s) = device::open(serial)?;
+            let (mut dev, s) = dongle::open(serial)?;
             dev.pair()?;
             let opened = dev.status()?;
             println!(
@@ -221,32 +218,37 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Devices => {
-            let (mut dev, s) = device::open(serial)?;
+            let (mut dev, s) = dongle::open(serial)?;
             cli::devices(&mut dev, &s)
         }
         Cmd::Forget { place, confirm } => {
-            let (mut dev, s) = device::open(serial)?;
+            let (mut dev, s) = dongle::open(serial)?;
             cli::forget(&mut dev, s.protocol(), place, confirm.yes)
         }
         Cmd::Move { channel } => {
-            let (mut dev, s) = device::open(serial)?;
+            let (mut dev, s) = dongle::open(serial)?;
             println!("{}", cli::move_link(&mut dev, &s, channel)?);
             Ok(())
         }
-        Cmd::Reboot(c) => cli::action(&mut device::open(serial)?.0, Action::Reboot, c.yes),
+        Cmd::Reboot(c) => cli::action(&mut dongle::open(serial)?.0, Action::Reboot, c.yes),
         Cmd::Bootloader(c) => cli::action(
-            &mut device::open_unchecked(serial)?,
+            &mut dongle::open_unchecked(serial)?,
             Action::Bootloader,
             c.yes,
         ),
-        Cmd::Clear(c) => cli::action(&mut device::open(serial)?.0, Action::Clear, c.yes),
-        Cmd::Reset(c) => cli::action(&mut device::open(serial)?.0, Action::Reset, c.yes),
+        Cmd::Clear(c) => cli::action(&mut dongle::open(serial)?.0, Action::Clear, c.yes),
+        Cmd::Reset(c) => cli::action(&mut dongle::open(serial)?.0, Action::Reset, c.yes),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_messages_name_this_program() {
+        assert_eq!(TOOL, env!("CARGO_BIN_NAME"));
+    }
 
     #[test]
     fn the_stored_list_is_the_devices_command() {

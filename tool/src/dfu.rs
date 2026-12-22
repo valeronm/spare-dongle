@@ -189,7 +189,7 @@ pub fn upload<P: Read + Write>(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::protocol::tests::fixture_lines;
+    use crate::protocol::testing::fixture_lines;
 
     pub(crate) fn test_image() -> Vec<u8> {
         (0..1100u32).map(|i| ((i * 7 + 3) & 0xff) as u8).collect()

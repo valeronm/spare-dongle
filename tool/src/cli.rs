@@ -8,7 +8,7 @@ use chrono::Local;
 use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 
 use crate::board::{self, RETURN_WAIT};
-use crate::device::{self, Device, Refused, Transport};
+use crate::device::{Device, Refused, Transport};
 use crate::flashing::{BoardChoice, board_choice};
 use crate::format::{
     LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
@@ -22,7 +22,7 @@ use crate::protocol::{
     Protocol, Running, Slot, SlotMinute, SlotStatus, SoleCountdown, Status, StoredDevice, Watch,
     ZephyrBoard, shown_slots,
 };
-use crate::{convert, flashing};
+use crate::{convert, dongle, flashing};
 use crate::{format, images, style, uf2};
 use ratatui::style::Style;
 
@@ -177,8 +177,8 @@ pub fn require_nuphy(s: &Status, what: &str) -> Result<()> {
 pub fn open_nuphy(
     serial: Option<&str>,
     what: &str,
-) -> Result<(Device<device::HidTransport>, Status)> {
-    let (dev, s) = device::open(serial)?;
+) -> Result<(Device<dongle::HidTransport>, Status)> {
+    let (dev, s) = dongle::open(serial)?;
     require_nuphy(&s, what)?;
     Ok((dev, s))
 }
@@ -473,7 +473,7 @@ fn board_line(
 }
 
 pub fn protocol(serial: Option<&str>, set: Option<Protocol>) -> Result<()> {
-    let (mut dev, before) = device::open(serial)?;
+    let (mut dev, before) = dongle::open(serial)?;
     let Some(want) = set else {
         println!("the dongle runs {}", before.protocol().name());
         return Ok(());
@@ -486,7 +486,7 @@ pub fn protocol(serial: Option<&str>, set: Option<Protocol>) -> Result<()> {
     drop(dev);
     let deadline = std::time::Instant::now() + RETURN_WAIT;
     let (mut dev, s) = loop {
-        let seen = if let Ok(mut d) = device::open_unchecked(serial)
+        let seen = if let Ok(mut d) = dongle::open_unchecked(serial)
             && let Ok(Ok(s)) = d.read_status()
         {
             if s.protocol() == want {
@@ -1043,8 +1043,8 @@ mod tests {
     use super::*;
     use crate::flashing::Step;
 
-    use crate::device::tests::{Fake, error_part, parts};
-    use crate::protocol::tests::{
+    use crate::device::testing::{Fake, error_part, parts};
+    use crate::protocol::testing::{
         awaited, clicked, clicked_entered, held, mouse_status, nuphy, opened, running, status_of,
         status_with_window, unifying, unpaired,
     };
@@ -1366,12 +1366,12 @@ mod tests {
     /// A Unifying dongle with an MX Keys in slot 0 and a K780 in slot 4, answering each slot's
     /// status as the slot asked.
     fn two_unifying_keyboards() -> Device<Fake> {
-        Device::new(
+        Device::numbered_from(
             Fake::new(|req| {
                 assert_eq!(req[0], Command::Status as u8);
                 let slot = req[6];
-                let reply = crate::protocol::tests::edit(
-                    &crate::protocol::tests::status_running(Protocol::Unifying as u8),
+                let reply = crate::protocol::testing::edit(
+                    &crate::protocol::testing::status_running(Protocol::Unifying as u8),
                     |w| {
                         w.slot_count = 6;
                         w.slots = [diagwire::Slot {
@@ -1474,7 +1474,7 @@ mod tests {
 
     #[test]
     fn a_slot_holding_no_device_shows_nothing_of_one() {
-        let payload = crate::protocol::tests::edited("status-slot1.hex", |w| {
+        let payload = crate::protocol::testing::edited("status-slot1.hex", |w| {
             w.slots[1].stored = false;
             w.slots[1].ready = false;
             w.battery.level = 80;
@@ -1520,7 +1520,7 @@ mod tests {
         let mut s = status_of(Protocol::Nuphy);
         s.channel = 41;
         let w =
-            crate::protocol::decode_watch(&crate::protocol::tests::fixture("watch.hex")).unwrap();
+            crate::protocol::decode_watch(&crate::protocol::testing::fixture("watch.hex")).unwrap();
         assert_eq!(
             moves_lines(&w, &s),
             [
@@ -1538,7 +1538,7 @@ mod tests {
         let mut s = status_of(Protocol::Nuphy);
         s.channel = 2;
         let w =
-            crate::protocol::decode_watch(&crate::protocol::tests::fixture("watch.hex")).unwrap();
+            crate::protocol::decode_watch(&crate::protocol::testing::fixture("watch.hex")).unwrap();
         let lines = moves_lines(&w, &s);
         assert!(lines[2].starts_with("  2  wifi 1, ble adv "), "{lines:?}");
         assert!(lines[3].starts_with(" 41  wifi 6, current "), "{lines:?}");
@@ -1569,7 +1569,7 @@ mod tests {
     }
 
     fn dongle_refusing_with(command: Command, code: u8) -> Device<Fake> {
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 assert_eq!(req[0], command as u8);
                 vec![error_part(req[0], req[1], code)]
@@ -1580,7 +1580,7 @@ mod tests {
 
     #[test]
     fn forgetting_a_place_outside_the_list_sends_nothing() {
-        let mut dev = devices_dev(crate::protocol::tests::fixture("devices.hex"));
+        let mut dev = devices_dev(crate::protocol::testing::fixture("devices.hex"));
         for place in [0, 3] {
             let err = forget(&mut dev, Protocol::Bluetooth, place, true)
                 .unwrap_err()
@@ -1594,10 +1594,10 @@ mod tests {
 
     #[test]
     fn forgetting_sends_the_address_of_the_keyboard_at_that_place() {
-        let list = crate::protocol::tests::fixture("devices.hex");
+        let list = crate::protocol::testing::fixture("devices.hex");
         let sent = std::rc::Rc::new(std::cell::Cell::new(None));
         let seen = sent.clone();
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(move |req| {
                 if req[0] == Command::Devices as u8 {
                     return parts(req[0], req[1], &list);
@@ -1678,7 +1678,7 @@ mod tests {
         pairing_dongle_hearing(
             windows,
             events,
-            crate::protocol::tests::fixture("heard.hex"),
+            crate::protocol::testing::fixture("heard.hex"),
         )
     }
 
@@ -1688,7 +1688,7 @@ mod tests {
         heard: Vec<u8>,
     ) -> Device<Fake> {
         let mut windows = std::collections::VecDeque::from(windows);
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 let payload = match req[0] {
                     c if c == Command::Status as u8 => {
@@ -1700,7 +1700,7 @@ mod tests {
                         status_with_window(Protocol::Bluetooth, window, total)
                     }
                     c if c == Command::Events as u8 => {
-                        crate::protocol::tests::events_page(600, &events)
+                        crate::protocol::testing::events_page(600, &events)
                     }
                     c if c == Command::Heard as u8 => heard.clone(),
                     _ => vec![0],
@@ -1794,7 +1794,7 @@ mod tests {
                 (PairingWindow::Closed, 600),
             ],
             Vec::new(),
-            crate::protocol::tests::one_heard(),
+            crate::protocol::testing::one_heard(),
         );
         let mut out = Vec::new();
         follow_pairing(
@@ -1928,7 +1928,7 @@ mod tests {
     fn forcing_sends_the_channels_to_the_dongle() {
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log = sent.clone();
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(move |req| {
                 log.borrow_mut().push(req[..6].to_vec());
                 parts(req[0], req[1], &[])
@@ -1965,7 +1965,7 @@ mod tests {
     fn a_move_sends_the_channel_and_reads_where_the_link_was() {
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log = sent.clone();
-        let mut dev = Device::new(
+        let mut dev = Device::numbered_from(
             Fake::new(move |req| {
                 log.borrow_mut().push(req[..6].to_vec());
                 parts(req[0], req[1], &[62])
@@ -2275,11 +2275,11 @@ mod tests {
 
     /// Answers a history request with two minutes, the asked slot's number as each one's packets.
     fn history_dev() -> Device<Fake> {
-        Device::new(
+        Device::numbered_from(
             Fake::new(|req| {
                 assert_eq!(req[0], Command::History as u8);
                 let from = u32::from_le_bytes(req[2..6].try_into().unwrap());
-                let page = crate::protocol::tests::minutes_page(
+                let page = crate::protocol::testing::minutes_page(
                     from,
                     (1442 - from) as usize,
                     u16::from(req[6]),
@@ -2291,7 +2291,7 @@ mod tests {
     }
 
     fn devices_dev(list: Vec<u8>) -> Device<Fake> {
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 assert_eq!(req[0], Command::Devices as u8);
                 parts(req[0], req[1], &list)
@@ -2338,7 +2338,7 @@ mod tests {
 
     #[test]
     fn a_devices_history_is_titled_with_it_and_found_in_its_slot() {
-        let mut dev = devices_dev(crate::protocol::tests::fixture("devices.hex"));
+        let mut dev = devices_dev(crate::protocol::testing::fixture("devices.hex"));
         assert_eq!(
             history_slot(&mut dev, Protocol::Bluetooth, 2).unwrap(),
             ("mouse  MX Master 3S · Bolt".to_string(), 1)
@@ -2347,7 +2347,7 @@ mod tests {
 
     #[test]
     fn the_history_of_a_place_outside_the_list_is_refused() {
-        let mut dev = devices_dev(crate::protocol::tests::fixture("devices.hex"));
+        let mut dev = devices_dev(crate::protocol::testing::fixture("devices.hex"));
         assert_eq!(
             history_slot(&mut dev, Protocol::Bluetooth, 3)
                 .unwrap_err()
@@ -2358,7 +2358,7 @@ mod tests {
 
     #[test]
     fn the_history_of_a_bluetooth_device_not_connected_is_refused() {
-        let list = crate::protocol::tests::devices_edited(|d| d[1].slot = diagwire::NO_SLOT);
+        let list = crate::protocol::testing::devices_edited(|d| d[1].slot = diagwire::NO_SLOT);
         assert_eq!(
             history_slot(&mut devices_dev(list), Protocol::Bluetooth, 2)
                 .unwrap_err()
@@ -2368,7 +2368,7 @@ mod tests {
     }
 
     fn unifying_keyboards(slots: [u8; 2]) -> Vec<u8> {
-        crate::protocol::tests::devices_edited(|d| {
+        crate::protocol::testing::devices_edited(|d| {
             for (device, (slot, name)) in
                 d.iter_mut().zip(slots.into_iter().zip(["MX Keys", "K780"]))
             {
@@ -2392,7 +2392,7 @@ mod tests {
 
     #[test]
     fn a_sleeping_unifying_keyboards_history_reads_its_own_slot() {
-        let mut s = crate::protocol::tests::six_unifying_keyboards();
+        let mut s = crate::protocol::testing::six_unifying_keyboards();
         s.minute_next = 1442;
         s.minute_oldest = 0;
         s.slots[4].connected = false;
@@ -2412,7 +2412,7 @@ mod tests {
 
     #[test]
     fn a_unifying_history_with_no_device_asked_shows_the_first_stored_keyboard() {
-        let mut s = crate::protocol::tests::six_unifying_keyboards();
+        let mut s = crate::protocol::testing::six_unifying_keyboards();
         s.minute_next = 1442;
         s.minute_oldest = 0;
         s.slots[0].stored = false;
@@ -2426,7 +2426,7 @@ mod tests {
 
     #[test]
     fn a_nuphy_keyboards_history_is_in_the_first_slot_though_it_reports_none() {
-        let list = crate::protocol::tests::devices_edited(|d| d[0].slot = diagwire::NO_SLOT);
+        let list = crate::protocol::testing::devices_edited(|d| d[0].slot = diagwire::NO_SLOT);
         assert_eq!(
             history_slot(&mut devices_dev(list), Protocol::Nuphy, 1).unwrap(),
             ("keyboard  MX Keys".to_string(), 0)

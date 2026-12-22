@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::board::{self, RETURN_WAIT, State};
 use crate::protocol::{Loader, Running, Status, VersionMismatch, ZephyrBoard};
-use crate::{bootloader, device, dfu, images, sdfu, uf2};
+use crate::{bootloader, dfu, dongle, images, sdfu, uf2};
 
 /// The Adafruit bootloader stops answering if its drive is read during an upload, and the host
 /// scans the drive 1-2 s after the bootloader starts; a bootloader entered by hand, from older
@@ -212,7 +212,7 @@ pub fn run(plan: Plan, report: &mut dyn FnMut(Step)) -> Result<Reached> {
         "the board did not come back after flashing; if a replug doesn't bring it back, this \
          firmware can't run on it",
     )?;
-    let mut dongle = device::open_unchecked(Some(&board.serial))?;
+    let mut dongle = dongle::open_unchecked(Some(&board.serial))?;
     Ok(match dongle.read_status()? {
         Ok(status) => Ok((status, dongle.board()?.running()?)),
         Err(mismatch) => Err(mismatch),

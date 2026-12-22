@@ -260,7 +260,7 @@ mod tests {
     use std::io;
 
     use super::*;
-    use crate::protocol::tests::fixture_lines;
+    use crate::protocol::testing::fixture_lines;
 
     fn test_image() -> Vec<u8> {
         (0..9000u32).map(|i| ((i * 7 + 3) & 0xff) as u8).collect()

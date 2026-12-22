@@ -4,7 +4,7 @@ use std::num::NonZeroU8;
 use anyhow::Result;
 
 use crate::board::{self, Found, Kind, Runs, Shown, Unnamed};
-use crate::device;
+use crate::dongle;
 use crate::format::version;
 use crate::platform::accessible;
 use crate::protocol::{
@@ -257,14 +257,14 @@ pub fn read(found: &Found) -> Seen {
 
 /// A dongle with no known device path counts as accessible.
 pub fn dongle_accessible(serial: &str) -> bool {
-    device::path_of(serial)
+    dongle::path_of(serial)
         .ok()
         .flatten()
         .is_none_or(|path| accessible(&path))
 }
 
 fn read_dongle(serial: &str) -> Result<Seen> {
-    let mut device = device::open_unchecked(Some(serial))?;
+    let mut device = dongle::open_unchecked(Some(serial))?;
     let runs = board::reported(device.board())?;
     let Runs::SpareDongle { board, identity } = runs else {
         return Ok(Seen::Runs(runs));
@@ -373,7 +373,7 @@ pub fn refreshed(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::protocol::{HOLYIOT, PRO_MICRO, ZephyrBoard, tests::running};
+    use crate::protocol::{HOLYIOT, PRO_MICRO, ZephyrBoard, testing::running};
 
     impl Standing {
         pub(crate) fn words(&self) -> String {

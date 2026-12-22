@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::board::{self, Found, Kind, Shown};
 use crate::flashing::{self, Step};
 use crate::protocol::{Action, Loader};
-use crate::{device, images, sdfu, uf2};
+use crate::{dongle, images, sdfu, uf2};
 
 pub const INSTALLER: &str = "holyiot-installer.uf2";
 
@@ -230,7 +230,7 @@ pub fn run(conversion: Conversion, report: &mut dyn FnMut(Step)) -> Result<Conve
 
 fn into_nordic(serial: &str) -> Result<board::Board> {
     let before = serials(&board::find()?);
-    device::open_unchecked(Some(serial))?.action(Action::Bootloader)?;
+    dongle::open_unchecked(Some(serial))?.action(Action::Bootloader)?;
     board::poll_found(board::BOOTLOADER_WAIT, |found| {
         appeared_nordic(&before, &found)
     })?
@@ -266,7 +266,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::board::{Runs, Unnamed};
     use crate::protocol::HOLYIOT;
-    use crate::protocol::tests::running;
+    use crate::protocol::testing::running;
     use crate::uf2::{NRF52840_FAMILY, tests::block};
 
     fn found(serial: &str, kind: Kind) -> Found {

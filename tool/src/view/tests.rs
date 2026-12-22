@@ -1,10 +1,10 @@
 use std::ops::Range;
 
 use super::*;
-use crate::device::tests::{Fake, error_part, parts};
+use crate::device::testing::{Fake, error_part, parts};
 use crate::format::{ChannelRole, pairing_how, uptime};
 use crate::protocol::REPORT_LEN;
-use crate::protocol::tests::{
+use crate::protocol::testing::{
     FIXTURE_LINK, awaited, clicked, clicked_entered, fixture, held, mouse_status, nuphy, opened,
     running, six_unifying_keyboards, status_of, status_running, unpaired,
 };
@@ -160,7 +160,7 @@ fn panel_with(marked: Minute, height: u16) -> Vec<String> {
 }
 
 fn silent() -> Device<Fake> {
-    Device::new(Fake::new(|req| parts(req[0], req[1], &[])), 0)
+    Device::numbered_from(Fake::new(|req| parts(req[0], req[1], &[])), 0)
 }
 
 struct NoDongles;
@@ -199,7 +199,7 @@ impl<T: Transport> Boards<T> for NoDongles {
     }
 
     fn open(&self, _serial: &str) -> Result<(Device<T>, Status, Running)> {
-        Err(device::none_found())
+        Err(dongle::none_found())
     }
 }
 
@@ -378,7 +378,7 @@ impl Boards<Fake> for FakeDongles {
         let (_, status) = plugged
             .iter()
             .find(|(s, _)| s == serial)
-            .ok_or_else(device::none_found)?;
+            .ok_or_else(dongle::none_found)?;
         let status = status
             .clone()
             .ok_or_else(|| anyhow::anyhow!("opening the dongle"))?;
@@ -698,7 +698,7 @@ fn the_footer_highlights_each_key() {
 #[test]
 fn an_error_reply_keeps_the_dongle_and_its_history() {
     let mut app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(|req| vec![error_part(req[0], req[1], ErrorCode::Radio as u8)]),
             0,
         ),
@@ -789,9 +789,9 @@ fn the_bluetooth_footer_offers_only_what_the_dongle_answers() {
 }
 
 fn dongle_listing_devices(protocol: Protocol, on_request: impl Fn(&[u8]) + 'static) -> App<Fake> {
-    let list = crate::protocol::tests::fixture("devices.hex");
+    let list = crate::protocol::testing::fixture("devices.hex");
     let mut app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 on_request(req);
                 let payload = if req[0] == Command::Devices as u8 {
@@ -800,7 +800,7 @@ fn dongle_listing_devices(protocol: Protocol, on_request: impl Fn(&[u8]) + 'stat
                     let from = u32::from_le_bytes(req[2..6].try_into().unwrap());
                     let closed =
                         diagwire::Detail::PairingClosed.event(diagwire::NO_SLOT, diagwire::NO_KIND);
-                    crate::protocol::tests::events_page(from, &[closed])
+                    crate::protocol::testing::events_page(from, &[closed])
                 } else {
                     Vec::new()
                 };
@@ -1348,10 +1348,10 @@ fn a_panel_title_counts_its_place_among_devices_of_its_kind_after_the_key_that_s
 /// A Bluetooth dongle answering for whichever slot is asked, with `stored` its slot table and
 /// each slot's minutes holding `7 + 2 * slot` packets.
 fn bluetooth_dongle(stored: [bool; 2]) -> Device<Fake> {
-    Device::new(
+    Device::numbered_from(
         Fake::new(move |req| {
             let payload = match req[0] {
-                1 => crate::protocol::tests::edited("status-slot1.hex", |s| {
+                1 => crate::protocol::testing::edited("status-slot1.hex", |s| {
                     s.slot = req[6];
                     for (slot, stored) in s.slots.iter_mut().zip(stored) {
                         slot.stored = stored;
@@ -1361,7 +1361,7 @@ fn bluetooth_dongle(stored: [bool; 2]) -> Device<Fake> {
                 2 => {
                     let from = u32::from_le_bytes(req[2..6].try_into().unwrap()).max(60);
                     let n = 1500u32.saturating_sub(from).min(40) as u8;
-                    crate::protocol::tests::minutes_page(from, n.into(), (7 + 2 * req[6]).into())
+                    crate::protocol::testing::minutes_page(from, n.into(), (7 + 2 * req[6]).into())
                 }
                 13 => vec![0],
                 _ => vec![0, 0, 0, 0, 0],
@@ -1549,7 +1549,7 @@ fn a_unifying_dongle_offers_noise() {
 #[test]
 fn the_noise_key_measures_without_asking() {
     let mut app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(|req| parts(req[0], req[1], &fixture("noise.hex"))),
             0,
         ),
@@ -1565,7 +1565,7 @@ fn switching_asks_the_dongle_for_the_other_protocol() {
     let sent = std::rc::Rc::new(std::cell::Cell::new(None));
     let seen = sent.clone();
     let mut app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 seen.set(Some((
                     req[0],
@@ -1590,7 +1590,7 @@ fn the_pair_key_opens_pairing_without_asking() {
     let sent = std::rc::Rc::new(std::cell::Cell::new(None));
     let seen = sent.clone();
     let mut app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 seen.set(Some(req[0]));
                 parts(req[0], req[1], &[])
@@ -1626,7 +1626,7 @@ fn app_moving_from(status: Status) -> (App<Fake>, std::rc::Rc<std::cell::Cell<Op
     let seen = sent.clone();
     let from = status.channel;
     let app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 assert_eq!(req[0], Command::Move as u8);
                 seen.set(Some(u32::from_le_bytes(req[2..6].try_into().unwrap())));
@@ -1659,7 +1659,7 @@ fn the_bracket_keys_move_to_the_neighbouring_channel() {
 #[test]
 fn a_refused_move_shows_why() {
     let mut app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(|req| vec![error_part(req[0], req[1], ErrorCode::NotMovable as u8)]),
             0,
         ),
@@ -1781,7 +1781,7 @@ fn the_pair_key_brings_a_hidden_pairing_box_back_and_leaves_the_window_as_it_is(
     let sent = std::rc::Rc::new(std::cell::Cell::new(None));
     let seen = sent.clone();
     let mut app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 seen.set(Some(req[0]));
                 parts(req[0], req[1], &[])
@@ -1994,7 +1994,7 @@ fn app_hearing(heard: Vec<u8>) -> (App<Fake>, Sent) {
     let sent = Sent::default();
     let seen = sent.clone();
     let app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 seen.borrow_mut().push((req[0], req[6..13].to_vec()));
                 let payload = if req[0] == Command::Heard as u8 {
@@ -2013,7 +2013,7 @@ fn app_hearing(heard: Vec<u8>) -> (App<Fake>, Sent) {
 
 #[test]
 fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
-    let (mut app, sent) = app_hearing(crate::protocol::tests::fixture("heard.hex"));
+    let (mut app, sent) = app_hearing(crate::protocol::testing::fixture("heard.hex"));
     let mut s = status_of(Protocol::Bluetooth);
     s.pairing_window = PairingWindow::Picking {
         closes_in: Duration::from_secs(42),
@@ -2057,7 +2057,7 @@ fn the_bluetooth_pairing_box_lists_the_devices_heard_and_a_number_picks_one() {
 
 #[test]
 fn the_bluetooth_pairing_box_counts_down_to_pairing_the_only_device() {
-    let (mut app, sent) = app_hearing(crate::protocol::tests::one_heard());
+    let (mut app, sent) = app_hearing(crate::protocol::testing::one_heard());
     let mut s = status_of(Protocol::Bluetooth);
     s.pairing_window = PairingWindow::Picking {
         closes_in: Duration::from_secs(42),
@@ -2118,7 +2118,7 @@ fn the_bluetooth_pairing_box_names_the_picked_device() {
 fn a_tick_while_pairing_is_open_reads_only_the_status_for_its_window() {
     let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = sent.clone();
-    let closing = crate::protocol::tests::status_with_window(
+    let closing = crate::protocol::testing::status_with_window(
         Protocol::Nuphy,
         PairingWindow::Open {
             closes_in: Duration::from_secs(29),
@@ -2126,7 +2126,7 @@ fn a_tick_while_pairing_is_open_reads_only_the_status_for_its_window() {
         0,
     );
     let mut app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 seen.borrow_mut().push(req[0]);
                 let payload = if req[0] == Command::Status as u8 {
@@ -2193,7 +2193,8 @@ fn unplugged(doing: &'static str) -> Lost {
         doing,
         cause: hidapi::HidError::HidApiError {
             message: "device disconnected".into(),
-        },
+        }
+        .into(),
     }
 }
 
@@ -2213,7 +2214,10 @@ impl Transport for Unplugged {
 
 #[test]
 fn a_lost_dongle_disconnects() {
-    let mut app = app_on(Device::new(Unplugged, 0), status_of(Protocol::Nuphy));
+    let mut app = app_on(
+        Device::numbered_from(Unplugged, 0),
+        status_of(Protocol::Nuphy),
+    );
     let status = session(&mut app).device.status();
     app.refresh(status);
     assert_eq!(
@@ -2229,7 +2233,10 @@ fn a_lost_dongle_disconnects() {
 
 #[test]
 fn a_failed_action_shows_its_cause() {
-    let mut app = app_on(Device::new(Unplugged, 0), status_of(Protocol::Nuphy));
+    let mut app = app_on(
+        Device::numbered_from(Unplugged, 0),
+        status_of(Protocol::Nuphy),
+    );
     session(&mut app).answer(Prompt::Action(Action::Reboot));
     assert_eq!(
         boxed(&mut app),
@@ -2249,7 +2256,10 @@ fn a_failed_action_shows_its_cause() {
 
 #[test]
 fn a_failure_box_takes_the_next_key_and_nothing_else() {
-    let mut app = app_on(Device::new(Unplugged, 0), status_of(Protocol::Nuphy));
+    let mut app = app_on(
+        Device::numbered_from(Unplugged, 0),
+        status_of(Protocol::Nuphy),
+    );
     session(&mut app).answer(Prompt::Action(Action::Reboot));
     press(&mut app, 'r');
     assert!(session(&mut app).overlay.is_none());
@@ -2452,7 +2462,7 @@ fn status_payload(
     minute_next: u32,
     minute_oldest: u32,
 ) -> Vec<u8> {
-    crate::protocol::tests::edit(&status_running(protocol as u8), |s| {
+    crate::protocol::testing::edit(&status_running(protocol as u8), |s| {
         s.uptime_ms = uptime_ms;
         s.minute_next = minute_next;
         s.minute_oldest = minute_oldest;
@@ -2466,14 +2476,14 @@ fn dongle(boot: u8, uptime_ms: u64, next: u32, oldest: u32) -> Device<Fake> {
 }
 
 fn dongle_in(protocol: Protocol, boot: u8, uptime_ms: u64, next: u32, oldest: u32) -> Device<Fake> {
-    Device::new(
+    Device::numbered_from(
         Fake::new(move |req| {
             let payload = match req[0] {
                 1 => status_payload(protocol, uptime_ms, next, oldest),
                 2 => {
                     let from = u32::from_le_bytes(req[2..6].try_into().unwrap()).max(oldest);
                     let n = next.saturating_sub(from).min(40) as u8;
-                    crate::protocol::tests::minutes_page(from, n.into(), boot.into())
+                    crate::protocol::testing::minutes_page(from, n.into(), boot.into())
                 }
                 _ => vec![0, 0, 0, 0, 0],
             };
@@ -2496,12 +2506,12 @@ fn catch_up(h: &mut History, mut dev: Device<Fake>) -> Result<()> {
 }
 
 fn dongle_with_events(total: u32) -> Device<Fake> {
-    let status = crate::protocol::tests::edit(&status_running(Protocol::Nuphy as u8), |s| {
+    let status = crate::protocol::testing::edit(&status_running(Protocol::Nuphy as u8), |s| {
         s.minute_next = s.minute_oldest;
         s.events_oldest = 0;
         s.events_total = total;
     });
-    Device::new(
+    Device::numbered_from(
         Fake::new(move |req| {
             let payload = if req[0] == Command::Status as u8 {
                 status.clone()
@@ -2510,7 +2520,7 @@ fn dongle_with_events(total: u32) -> Device<Fake> {
                 let n = (total - from).min(diagwire::EVENTS_PER_PAGE as u32) as usize;
                 let closed =
                     diagwire::Detail::PairingClosed.event(diagwire::NO_SLOT, diagwire::NO_KIND);
-                crate::protocol::tests::events_page(from, &vec![closed; n])
+                crate::protocol::testing::events_page(from, &vec![closed; n])
             } else {
                 Vec::new()
             };
@@ -2573,7 +2583,7 @@ fn the_view_holds_the_newest_200_events() {
 fn a_failed_fetch_keeps_the_status_it_followed() {
     let mut h = fetched(dongle(1, 200 * 60_000, 130, 0));
     let later = status_payload(Protocol::Nuphy, 201 * 60_000, 131, 0);
-    let mut dev = Device::new(
+    let mut dev = Device::numbered_from(
         Fake::new(move |req| match req[0] {
             1 => parts(req[0], req[1], &later),
             _ => vec![error_part(req[0], req[1], ErrorCode::Radio as u8)],
@@ -2592,7 +2602,7 @@ fn app_watching(watch: Vec<u8>) -> (App<Fake>, std::rc::Rc<std::cell::Cell<usize
     let mut status = status_of(Protocol::Nuphy);
     status.channel = 41;
     let app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(move |req| {
                 if req[0] == Command::Watch as u8 {
                     count.set(count.get() + 1);
@@ -2614,7 +2624,7 @@ fn drawn_text<T: Transport>(app: &mut App<T>) -> String {
 
 #[test]
 fn the_moves_key_shows_the_noise_the_dongle_moves_by() {
-    let (mut app, asked) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    let (mut app, asked) = app_watching(crate::protocol::testing::fixture("watch.hex"));
     press(&mut app, 'c');
     assert_eq!(asked.get(), 1);
     let text = drawn_text(&mut app);
@@ -2646,7 +2656,7 @@ fn a_row_too_narrow_for_every_band_keeps_the_loudest() {
 
 #[test]
 fn each_channel_ends_in_the_color_of_its_loudest_band() {
-    let (mut app, _) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    let (mut app, _) = app_watching(crate::protocol::testing::fixture("watch.hex"));
     press(&mut app, 'c');
     let terminal = drawn(&mut app);
     assert_eq!(channel_fg(&terminal, 2, 78), Color::DarkGray);
@@ -2655,7 +2665,7 @@ fn each_channel_ends_in_the_color_of_its_loudest_band() {
 
 #[test]
 fn the_moves_pane_marks_the_home_it_reports_as_current() {
-    let (mut app, _) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    let (mut app, _) = app_watching(crate::protocol::testing::fixture("watch.hex"));
     session(&mut app).history.status.channel = 2;
     press(&mut app, 'c');
     let terminal = drawn(&mut app);
@@ -2668,7 +2678,7 @@ fn the_moves_pane_marks_the_home_it_reports_as_current() {
 
 #[test]
 fn a_poll_rereads_the_moves_while_they_are_shown() {
-    let (mut app, asked) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    let (mut app, asked) = app_watching(crate::protocol::testing::fixture("watch.hex"));
     let status = session(&mut app).history.status.clone();
     app.refresh(Ok(status.clone()));
     assert_eq!(asked.get(), 0);
@@ -2679,7 +2689,7 @@ fn a_poll_rereads_the_moves_while_they_are_shown() {
 
 #[test]
 fn esc_brings_back_the_history_from_the_moves() {
-    let (mut app, _) = app_watching(crate::protocol::tests::fixture("watch.hex"));
+    let (mut app, _) = app_watching(crate::protocol::testing::fixture("watch.hex"));
     press(&mut app, 'c');
     app.handle(KeyCode::Esc);
     drawn_text(&mut app);
@@ -2689,7 +2699,7 @@ fn esc_brings_back_the_history_from_the_moves() {
 #[test]
 fn a_dongle_without_moves_keeps_the_history_and_says_why() {
     let mut app = app_on(
-        Device::new(
+        Device::numbered_from(
             Fake::new(|req| vec![error_part(req[0], req[1], ErrorCode::UnknownCommand as u8)]),
             0,
         ),
@@ -3049,7 +3059,7 @@ fn a_device_not_connected_shows_no_signal() {
 
 #[test]
 fn a_slot_with_nothing_paired_shows_no_signal() {
-    let payload = crate::protocol::tests::edit(&status_running(Protocol::Nuphy as u8), |w| {
+    let payload = crate::protocol::testing::edit(&status_running(Protocol::Nuphy as u8), |w| {
         w.slots[0].stored = false;
         w.slots[0].ready = false;
         w.last_rssi = -73;
