@@ -44,12 +44,12 @@ impl Image {
 /// `spare-dongle-0.12.0-promicro_nrf52840.uf2`, as the release names its images.
 fn named_release(file_name: &str) -> Option<Release> {
     let rest = file_name
-        .strip_prefix(env!("CARGO_PKG_NAME"))?
+        .strip_prefix(crate::TOOL)?
         .strip_prefix('-')?
         .strip_suffix(".uf2")?;
     let (version, board) = rest.split_once('-')?;
     Some(Release {
-        version: crate::format::read_version(version)?,
+        version: crate::words::read_version(version)?,
         board: crate::protocol::zephyr_board(board.as_bytes())?,
     })
 }
@@ -144,12 +144,11 @@ pub fn image(file: &[u8]) -> Result<Image> {
     })
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
-    use crate::protocol::testing::fixture;
 
-    pub(crate) fn block(addr: u32, data: &[u8], family: u32) -> Vec<u8> {
+    pub fn block(addr: u32, data: &[u8], family: u32) -> Vec<u8> {
         let mut b = vec![0u8; BLOCK];
         let words = [
             MAGIC_START0,
@@ -168,6 +167,13 @@ pub(crate) mod tests {
         b[508..].copy_from_slice(&MAGIC_END.to_le_bytes());
         b
     }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::testing::block;
+    use super::*;
+    use crate::protocol::testing::fixture;
 
     const APP_START: u32 = 0x26000;
 

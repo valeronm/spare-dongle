@@ -2,13 +2,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
+use crate::access::wait_for_access;
 use crate::device::Refused;
 use crate::dongle::{self, dongles};
-use crate::format::version;
-use crate::platform::{usable_port, wait_for_access};
 use crate::protocol::{
     BoardReply, ErrorCode, HOLYIOT, Identity, Loader, PRO_MICRO, SUPERMINI, ZephyrBoard,
 };
+use crate::words::version;
 
 struct Known {
     board: &'static ZephyrBoard,
@@ -41,12 +41,12 @@ static KNOWN: [Known; 3] = [
     },
 ];
 
-/// The name a buyer knows the board by; `None` for a board this tool does not know.
+/// The name a buyer knows the board by; `None` for a board this version does not know.
 pub fn name(board: &ZephyrBoard) -> Option<&'static str> {
     KNOWN.iter().find(|k| k.board == board).map(|k| k.name)
 }
 
-/// The name a buyer knows `board` by, or its Zephyr name for a board the tool does not know.
+/// The name a buyer knows `board` by, or its Zephyr name for a board this version does not know.
 pub fn display_name(board: &ZephyrBoard) -> &str {
     name(board).unwrap_or(board.as_str())
 }
@@ -64,14 +64,14 @@ fn loader_of(board: &ZephyrBoard) -> Option<Loader> {
         .map(|k| k.ships_with)
 }
 
-/// Which board a board is, as far as the tool can tell.
+/// Which board a board is, as far as can be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Which {
     /// The board its firmware names.
     Named(ZephyrBoard),
     /// Any board that comes with this bootloader.
     Family(Loader),
-    /// Its firmware's reply did not read, or its bootloader names no board this tool knows.
+    /// Its firmware's reply did not read, or its bootloader names no board this version knows.
     Unknown,
 }
 
@@ -109,7 +109,6 @@ impl Which {
         self.names().len() > 1
     }
 
-    /// Split by commas, as `board` and `boards` print it.
     pub fn listed(&self) -> String {
         self.names().join(",")
     }
@@ -128,7 +127,7 @@ impl Which {
 pub enum Unnamed {
     /// Its USB product string could not be read.
     Unread,
-    /// The SpareDongle fork, built for a board this version of the tool does not know.
+    /// The SpareDongle fork, built for a board this version does not know.
     NewerFork,
 }
 
@@ -196,7 +195,7 @@ const INTERFACES_LISTED: Duration = Duration::from_millis(200);
 
 /// Whether a board whose port just appeared shows its bootloader's drive, or the OS does not list
 /// enough to tell.
-pub fn may_show_drive(serial: &str) -> bool {
+pub(crate) fn may_show_drive(serial: &str) -> bool {
     std::thread::sleep(INTERFACES_LISTED);
     usb_devices().map_or(true, |usb| drive_in(&usb, serial))
 }
@@ -266,8 +265,8 @@ const BOOTLOADER: u16 = 0x00b3;
 const NORDIC: u16 = 0x1915;
 const NORDIC_BOOTLOADER: u16 = 0x521f;
 const FACTORY_PROGRAM: u16 = 0x8029;
-pub const POLL: Duration = Duration::from_millis(200);
-pub const BOOTLOADER_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const POLL: Duration = Duration::from_millis(200);
+pub(crate) const BOOTLOADER_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -277,18 +276,18 @@ pub enum State {
 }
 
 /// Right after S140 6.x for Adafruit's, right after the MBR for Nordic's.
-pub fn app_start(loader: Loader) -> u32 {
+pub(crate) fn app_start(loader: Loader) -> u32 {
     match loader {
         Loader::Adafruit => 0x26000,
         Loader::Nordic => 0x1000,
     }
 }
 
-pub fn loader_at(start: u32) -> Option<Loader> {
+pub(crate) fn loader_at(start: u32) -> Option<Loader> {
     Loader::ALL.into_iter().find(|&l| app_start(l) == start)
 }
 
-pub fn loader_name(loader: Loader) -> &'static str {
+pub(crate) fn loader_name(loader: Loader) -> &'static str {
     match loader {
         Loader::Adafruit => "the Adafruit UF2 bootloader",
         Loader::Nordic => "Nordic's USB DFU bootloader",
@@ -329,7 +328,7 @@ impl Found {
     }
 }
 
-/// A board the tool can act on, followed across restarts by its USB serial.
+/// A board that can be acted on, followed across restarts by its USB serial.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Board {
     pub serial: String,
@@ -350,7 +349,12 @@ fn port_kind(
     })
 }
 
-/// Every board this tool acts on: the running dongle through its diagnostic interface, boards
+/// macOS lists each USB port twice; the `tty.` side blocks on open until carrier detect.
+fn usable_port(name: &str) -> bool {
+    !name.starts_with("/dev/tty.")
+}
+
+/// Every board that can be acted on: the running dongle through its diagnostic interface, boards
 /// in their bootloader or factory program through their serial ports.
 pub fn find() -> Result<Vec<Found>> {
     let api = hidapi::HidApi::new().context("starting hidapi")?;
@@ -421,11 +425,6 @@ pub fn pick(found: Vec<Found>, serial: Option<&str>) -> Result<Board> {
     }
 }
 
-/// A line of `boards` is the serial, the names and what the board runs, split by spaces.
-pub fn listing(serial: &str, which: &Which, running: &str) -> String {
-    format!("{serial} {} {running}", which.listed())
-}
-
 /// The boards `--serial` can pick: one without a serial can't be followed through a restart.
 pub fn pickable(found: Vec<Found>) -> Vec<Board> {
     found
@@ -449,7 +448,7 @@ fn location(kind: &Kind) -> &str {
 pub const RETURN_WAIT: Duration = Duration::from_secs(10);
 
 /// Lists the boards every `POLL` until `pick` takes one from the listing, or `timeout` passes.
-pub fn poll_found<T>(
+pub(crate) fn poll_found<T>(
     timeout: Duration,
     mut pick: impl FnMut(Vec<Found>) -> Option<T>,
 ) -> Result<Option<T>> {
@@ -465,7 +464,7 @@ pub fn poll_found<T>(
     }
 }
 
-pub fn wait_for(serial: &str, state: State, timeout: Duration) -> Result<Board> {
+pub(crate) fn wait_for(serial: &str, state: State, timeout: Duration) -> Result<Board> {
     let hit = poll_found(timeout, |found| {
         found
             .into_iter()
@@ -482,7 +481,7 @@ pub fn wait_for(serial: &str, state: State, timeout: Duration) -> Result<Board> 
 
 /// Restarts `board` into its bootloader if it is not there yet, and returns the bootloader and
 /// its serial port.
-pub fn into_bootloader(board: &Board) -> Result<(Loader, String)> {
+pub(crate) fn into_bootloader(board: &Board) -> Result<(Loader, String)> {
     let (loader, port) = match &board.kind {
         Kind::Bootloader(shown, port) => (shown.loader(), port.clone()),
         Kind::Dongle => {
@@ -506,7 +505,7 @@ pub fn into_bootloader(board: &Board) -> Result<(Loader, String)> {
 
 /// Waits for a board whose bootloader restarted on its own, and returns the bootloader's
 /// serial port.
-pub fn back_in_bootloader(serial: &str) -> Result<String> {
+pub(crate) fn back_in_bootloader(serial: &str) -> Result<String> {
     let (_, port) = bootloader_port(serial, "the board did not come back in its bootloader")?;
     Ok(port)
 }
@@ -566,7 +565,7 @@ impl Runs {
     }
 }
 
-pub fn loader_runs(kind: &Kind) -> Option<Runs> {
+pub(crate) fn loader_runs(kind: &Kind) -> Option<Runs> {
     match kind {
         Kind::Dongle => None,
         Kind::Bootloader(shown, _) => Some(Runs::Loader {
@@ -645,7 +644,7 @@ pub(crate) fn reported(reply: Result<BoardReply>) -> Result<Runs> {
     }
 }
 
-pub fn open_port(path: &str, baud: u32) -> Result<Box<dyn serialport::SerialPort>> {
+pub(crate) fn open_port(path: &str, baud: u32) -> Result<Box<dyn serialport::SerialPort>> {
     wait_for_access(path)?;
     serialport::new(path, baud)
         .timeout(Duration::from_millis(100))
@@ -1073,5 +1072,12 @@ mod tests {
             "{err}"
         );
         assert_eq!(pick(list, Some("BB")).unwrap().kind.state(), State::Factory);
+    }
+
+    #[test]
+    fn mac_dial_in_ports_are_skipped() {
+        assert!(usable_port("/dev/ttyACM0"));
+        assert!(usable_port("/dev/cu.usbmodem1101"));
+        assert!(!usable_port("/dev/tty.usbmodem1101"));
     }
 }

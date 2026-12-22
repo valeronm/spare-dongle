@@ -3,13 +3,13 @@ use std::num::NonZeroU8;
 
 use anyhow::Result;
 
+use crate::access::accessible;
 use crate::board::{self, Found, Kind, Runs, Shown, Unnamed};
 use crate::dongle;
-use crate::format::version;
-use crate::platform::accessible;
 use crate::protocol::{
     Bootloader, Identity, Protocol, ProtocolInfo as _, VersionMismatch, ZephyrBoard,
 };
+use crate::words::version;
 
 /// What the board list knows of a board: read once, when the board appears or changes state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub enum Seen {
 }
 
 impl Seen {
-    /// The protocol it runs, while it is a dongle speaking this tool's diagnostic protocol.
+    /// The protocol it runs, while it is a dongle speaking this version's diagnostic protocol.
     pub fn protocol(&self) -> Option<Protocol> {
         match self {
             Seen::Dongle {
@@ -79,9 +79,9 @@ impl Seen {
 /// What opening a board shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opening {
-    /// The live view: it is a dongle speaking this tool's diagnostic protocol.
+    /// The live view: it is a dongle speaking this version's diagnostic protocol.
     Live,
-    /// A box over the board list: its firmware is one this tool cannot work with.
+    /// A box over the board list: its firmware is one this version cannot work with.
     Misfit {
         identity: Option<Identity>,
         mismatch: VersionMismatch,
@@ -90,8 +90,8 @@ pub enum Opening {
     Board,
 }
 
-/// The dongle's diagnostic protocol: the tool's, carrying the protocol the dongle runs, or another
-/// version, which answers only the frozen Board reply.
+/// The dongle's diagnostic protocol: this version's, carrying the protocol the dongle runs, or
+/// another, which answers only the frozen Board reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Speaks {
     Ours(Protocol),
@@ -105,12 +105,12 @@ pub struct Carried {
     pub bootloader: ([u8; 3], NonZeroU8),
 }
 
-/// `None` for a build that carries no images, or one whose images do not read. Its firmware is the
-/// tool's own version, since the bundle check refuses firmware of any other.
+/// `None` for a build that carries no images, or one whose images do not read. Its firmware is this
+/// crate's own version, since the bundle check refuses firmware of any other.
 pub fn carried() -> Option<Carried> {
     crate::images::embedded().ok()??;
     Some(Carried {
-        firmware: crate::format::read_version(env!("CARGO_PKG_VERSION"))?,
+        firmware: crate::words::read_version(env!("CARGO_PKG_VERSION"))?,
         bootloader: crate::bootloader::pinned_release(),
     })
 }
@@ -130,7 +130,7 @@ pub enum Standing {
     /// Its diagnostic protocol is older though its firmware has the version the build carries,
     /// since a development build keeps the released version number.
     TooOld([u8; 3]),
-    /// Its firmware is newer than the tool's.
+    /// Its firmware is newer than this version.
     Ahead,
     /// It needs a newer spare-dongle.
     ToolBehind,
@@ -328,7 +328,7 @@ impl Row {
         self.seen.opening() == Opening::Live
     }
 
-    /// Empty unless it speaks this tool's diagnostic protocol.
+    /// Empty unless it speaks this version's diagnostic protocol.
     pub fn protocol(&self) -> &'static str {
         self.seen.protocol().map_or("", |p| p.name())
     }
@@ -370,28 +370,50 @@ pub fn refreshed(
     fresh
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
-    use crate::protocol::{HOLYIOT, PRO_MICRO, ZephyrBoard, testing::running};
+
+    pub const OLDER: Speaks = Speaks::Other(VersionMismatch {
+        dongle: diagwire::VERSION - 1,
+    });
+    pub const NEWER: Speaks = Speaks::Other(VersionMismatch {
+        dongle: diagwire::VERSION + 1,
+    });
+
+    pub fn carried() -> Carried {
+        Carried {
+            firmware: [0, 15, 0],
+            bootloader: ([0, 11, 0], NonZeroU8::new(1).unwrap()),
+        }
+    }
+
+    pub fn spare_dongle(board: &ZephyrBoard, identity: Option<Identity>, speaks: Speaks) -> Seen {
+        Seen::Dongle {
+            board: board.clone(),
+            identity,
+            speaks,
+        }
+    }
+
+    pub fn unread() -> Seen {
+        Seen::Runs(Runs::Unread)
+    }
+
+    pub fn loader(shown: Shown, factory: bool) -> Seen {
+        Seen::Runs(Runs::Loader { shown, factory })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{NEWER, OLDER, carried, loader, spare_dongle, unread};
+    use super::*;
+    use crate::protocol::{HOLYIOT, PRO_MICRO, testing::running};
 
     impl Standing {
         pub(crate) fn words(&self) -> String {
             self.parts().join(", ")
-        }
-    }
-
-    pub(crate) const OLDER: Speaks = Speaks::Other(VersionMismatch {
-        dongle: diagwire::VERSION - 1,
-    });
-    pub(crate) const NEWER: Speaks = Speaks::Other(VersionMismatch {
-        dongle: diagwire::VERSION + 1,
-    });
-
-    pub(crate) fn carried() -> Carried {
-        Carried {
-            firmware: [0, 15, 0],
-            bootloader: ([0, 11, 0], NonZeroU8::new(1).unwrap()),
         }
     }
 
@@ -410,32 +432,12 @@ pub(crate) mod tests {
         spare_dongle(&PRO_MICRO, Some(identity), speaks)
     }
 
-    pub(crate) fn spare_dongle(
-        board: &ZephyrBoard,
-        identity: Option<Identity>,
-        speaks: Speaks,
-    ) -> Seen {
-        Seen::Dongle {
-            board: board.clone(),
-            identity,
-            speaks,
-        }
-    }
-
-    pub(crate) fn unread() -> Seen {
-        Seen::Runs(Runs::Unread)
-    }
-
     fn ours(firmware: [u8; 3], bootloader: Bootloader) -> Seen {
         dongle(firmware, bootloader, Speaks::Ours(Protocol::Nuphy))
     }
 
     fn says(seen: &Seen) -> String {
         standing(seen, Some(&carried())).words()
-    }
-
-    pub(crate) fn loader(shown: Shown, factory: bool) -> Seen {
-        Seen::Runs(Runs::Loader { shown, factory })
     }
 
     #[test]

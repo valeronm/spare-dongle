@@ -28,13 +28,13 @@ use crate::format::{
     sentence, share, shown_name, slot_health, slot_state, state_name, status_label, uptime,
     usb_state, version, waiting_device, waits_for_passkey, watch_role, watch_summary,
 };
-use crate::platform::udev_command;
 use crate::protocol::{
     BUSY_DBM, Counter, DeviceKind, Identity, Minute, NOISE_BUCKETS, NoiseChannel, PairingWindow,
     Protocol, ProtocolInfo as _, Running, SlotStatus, Status, StoredDevice, VersionMismatch, Watch,
 };
 use crate::seen::{self, Carried, Row, Seen, Standing, standing};
 use crate::style::{protocol_color, tone_style};
+use spare_dongle_host::access::udev_command;
 
 pub(super) const EVENT_ROWS: usize = 8;
 pub(super) const CHART_MIN_ROWS: u16 = 3;

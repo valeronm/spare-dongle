@@ -4,9 +4,9 @@ use std::sync::LazyLock;
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
-use crate::format::hex;
 use crate::protocol::{ZephyrBoard, zephyr_board};
 use crate::uf2;
+use crate::words::hex;
 
 const PIN: &str = include_str!("../../tools/bootloader.sha256");
 /// The bootloader's region, its config page included: what its own UF2 self-update copies.
@@ -93,10 +93,7 @@ pub fn pinned_release() -> ([u8; 3], NonZeroU8) {
 /// A fork's tag is `<version>-spare.<revision>`.
 fn release_of(tag: &str) -> Option<([u8; 3], NonZeroU8)> {
     let (version, revision) = tag.split_once("-spare.")?;
-    Some((
-        crate::format::read_version(version)?,
-        revision.parse().ok()?,
-    ))
+    Some((crate::words::read_version(version)?, revision.parse().ok()?))
 }
 
 /// Refuses `files` unless they are exactly the files the pin lists, each with its SHA-256.
@@ -177,7 +174,7 @@ fn update_among(all: &[Pinned], file: &[u8]) -> Result<Update> {
 mod tests {
     use super::*;
     use crate::protocol::{HOLYIOT, PRO_MICRO, SUPERMINI};
-    use crate::uf2::tests::block;
+    use crate::uf2::testing::block;
 
     const FAMILY: u32 = UPDATE_FAMILY;
     const SUPERMINI_UPDATE: &str = "update-supermini_nrf52840_bootloader-0.11.0-spare.1_nosd.uf2";

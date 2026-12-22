@@ -1,5 +1,3 @@
-#![deny(clippy::print_stdout, clippy::print_stderr)]
-
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -130,7 +128,7 @@ fn unchanged(planned: &board::Runs, now: &board::Runs) -> Result<()> {
     )
 }
 
-/// The firmware this tool carries for `named`, with its bootloader update if `bootloader`.
+/// The firmware this build carries for `named`, with its bootloader update if `bootloader`.
 pub fn carried(images: &images::Images, named: &ZephyrBoard, bootloader: bool) -> Result<Files> {
     let (name, bytes) = images
         .firmware(named)
@@ -169,7 +167,7 @@ pub enum Step {
     },
     /// The firmware's watchdog restarted the bootloader while it erased.
     UploadingAgain,
-    /// The installer runs, and the tool waits for the board to come back as a new one.
+    /// The installer runs, and the board has yet to come back as a new one.
     Converting,
 }
 
@@ -312,7 +310,7 @@ fn check_board(runs: &board::Runs, release: Option<&uf2::Release>) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn named_for_bootloader<R>(release: Option<R>) -> Result<R> {
+pub fn named_for_bootloader<R>(release: Option<R>) -> Result<R> {
     release.context("--bootloader needs firmware that names its board; this firmware does not")
 }
 
@@ -388,13 +386,12 @@ pub fn board_choice(which: &board::Which, asked: Option<&ZephyrBoard>) -> Result
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
-    use crate::protocol::{HOLYIOT, PRO_MICRO, SUPERMINI, ZephyrBoard, zephyr_board};
 
-    pub(crate) fn image() -> uf2::Image {
-        uf2::image(&uf2::tests::block(
+    pub fn image() -> uf2::Image {
+        uf2::image(&uf2::testing::block(
             0x26000,
             &[0xee; 256],
             uf2::NRF52840_FAMILY,
@@ -402,23 +399,38 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    pub(crate) fn named(board: &ZephyrBoard) -> String {
+    pub fn named(board: &ZephyrBoard) -> String {
         format!("spare-dongle-0.15.0-{board}.uf2")
     }
 
-    pub(crate) fn a_board() -> board::Board {
+    pub fn a_board() -> board::Board {
         board::Board {
             serial: "AA".into(),
             kind: board::Kind::Dongle,
         }
     }
 
-    pub(crate) fn running(board: &ZephyrBoard) -> board::Runs {
+    pub fn running(board: &ZephyrBoard) -> board::Runs {
         board::Runs::SpareDongle {
             board: board.clone(),
             identity: None,
         }
     }
+
+    pub fn update_for(board: &ZephyrBoard) -> bootloader::Update {
+        bootloader::Update {
+            board: board.clone(),
+            tag: "0.11.0-spare.1".into(),
+            image: vec![],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+    use crate::protocol::{HOLYIOT, PRO_MICRO, SUPERMINI, ZephyrBoard, zephyr_board};
 
     #[test]
     fn a_plan_refuses_a_board_that_changed_since_it_was_checked() {
@@ -499,14 +511,6 @@ pub(crate) mod tests {
             planned.files().flashing().bootloader,
             Some("0.11.0-spare.1")
         );
-    }
-
-    pub(crate) fn update_for(board: &ZephyrBoard) -> bootloader::Update {
-        bootloader::Update {
-            board: board.clone(),
-            tag: "0.11.0-spare.1".into(),
-            image: vec![],
-        }
     }
 
     fn release_for(board: &ZephyrBoard) -> uf2::Release {

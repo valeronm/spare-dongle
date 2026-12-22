@@ -216,8 +216,8 @@ builds the same tool into `target/release` without installing it.
 
 ## Development
 
-`mise run test` runs the firmware modules' tests on the host and the tool's tests. It does not need
-the SDKs. `mise run lint` runs rustfmt, clippy and shellcheck. CI runs both on `main` and on pull
+`mise run test` runs the firmware modules' tests on the host and the Rust crates' tests. It does not
+need the SDKs. `mise run lint` runs rustfmt, clippy and shellcheck. CI runs both on `main` and on pull
 requests.
 
 Each protocol page's On air section describes the link beyond what the code shows:

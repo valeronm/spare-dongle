@@ -1,0 +1,30 @@
+[package]
+name = "spare-dongle-host"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+testing = []
+
+[dependencies]
+diagclient = { path = "../client" }
+diagwire = { path = "../wire" }
+anyhow = "1"
+hidapi = { version = "2.6", default-features = false, features = ["linux-native-basic-udev"] }
+nusb = "0.2"
+serialport = { version = "4.10", default-features = false }
+sha2 = "0.11"
+lzma-rs = "0.3"
+tar = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+diagclient = { path = "../client", features = ["testing"] }
+
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"

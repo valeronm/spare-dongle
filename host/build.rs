@@ -6,7 +6,7 @@ fn main() {
         Some(path) => {
             assert!(
                 std::path::Path::new(&path).is_absolute(),
-                "SPARE_DONGLE_IMAGES must be an absolute path, as build scripts run in tool/: {}",
+                "SPARE_DONGLE_IMAGES must be an absolute path, as build scripts run in host/: {}",
                 path.display()
             );
             let path = std::fs::canonicalize(&path)

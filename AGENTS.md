@@ -23,8 +23,13 @@
   `src/unifying_main.c` start ESB through `src/radio.c`, which first shuts down the Bluetooth
   controller's radio layer.
 - `client` holds what every program that talks to a dongle needs, whatever it runs on: the protocol
-  as Rust types, the requests and the words. It reaches a dongle only through `Transport`, which
-  each program implements, so a USB, terminal or windowing library never becomes its dependency.
+  as Rust types, the requests and the words. It reaches a dongle only through `Transport`, whose
+  USB implementation is `host`'s, so a USB, terminal or windowing library never becomes its
+  dependency.
+- `host` holds what a program on a PC needs on top of `client`: finding boards over USB, opening
+  them, and setting up and updating them with the firmware the build carries. It never prints or
+  asks: it reports a flash's steps to its caller, and a missing permission as `Seen::NoAccess` in the
+  board list and as the `NoAccess` error on opening; the tool or an app decides how to get it.
 - Text that describes the dongle or its devices, needs only `protocol` types and could be shown by an
   app belongs in `client`'s `words`, so the tool and the apps word it alike; questions and
   text about keys, tables, channels, noise and events stay in the tool's `format`.

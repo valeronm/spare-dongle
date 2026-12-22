@@ -195,7 +195,7 @@ impl<T: Transport> Boards<T> for NoDongles {
     }
 
     fn read(&self, _found: &board::Found) -> Seen {
-        seen::tests::unread()
+        seen::testing::unread()
     }
 
     fn open(&self, _serial: &str) -> Result<(Device<T>, Status, Running)> {
@@ -267,13 +267,13 @@ impl Boards<Fake> for FakeDongles {
                     .2
                     .borrow()
                     .running(found.serial.as_deref().unwrap_or(""));
-                seen::tests::spare_dongle(
+                seen::testing::spare_dongle(
                     &running.board,
                     Some(running.identity),
                     Speaks::Ours(status.protocol()),
                 )
             }
-            None => seen::tests::unread(),
+            None => seen::testing::unread(),
         }
     }
 
@@ -281,7 +281,7 @@ impl Boards<Fake> for FakeDongles {
         if self.2.borrow().no_installer {
             anyhow::bail!("this spare-dongle carries no holyiot-installer.uf2");
         }
-        Ok(crate::convert::tests::installer())
+        Ok(crate::convert::testing::installer())
     }
 
     /// The board leaves; it comes back as `NEW` in the fork's bootloader, or as itself in
@@ -309,7 +309,7 @@ impl Boards<Fake> for FakeDongles {
                     serial: Some(serial.into()),
                     kind: board::Kind::Bootloader(shown.clone(), "/dev/ttyACM1".into()),
                 },
-                seen::tests::loader(shown, false),
+                seen::testing::loader(shown, false),
             )
         };
         match &result {
@@ -325,9 +325,9 @@ impl Boards<Fake> for FakeDongles {
 
     fn files(&self, named: &ZephyrBoard, bootloader: bool) -> Result<flashing::Files> {
         flashing::Files::new(
-            flashing::tests::image(),
-            bootloader.then(|| flashing::tests::update_for(named)),
-            flashing::tests::named(named),
+            flashing::testing::image(),
+            bootloader.then(|| flashing::testing::update_for(named)),
+            flashing::testing::named(named),
         )
     }
 
@@ -430,7 +430,7 @@ fn in_stock_bootloader(serial: &str) -> (board::Found, Seen) {
             serial: Some(serial.into()),
             kind: board::Kind::Bootloader(board::Shown::Stock, "/dev/ttyACM0".into()),
         },
-        seen::tests::loader(board::Shown::Stock, false),
+        seen::testing::loader(board::Shown::Stock, false),
     )
 }
 
@@ -2191,10 +2191,7 @@ struct Unplugged;
 fn unplugged(doing: &'static str) -> Lost {
     Lost {
         doing,
-        cause: hidapi::HidError::HidApiError {
-            message: "device disconnected".into(),
-        }
-        .into(),
+        cause: "hidapi error: device disconnected".into(),
     }
 }
 
@@ -3562,7 +3559,7 @@ fn the_list_shows_each_dongles_offer_against_what_the_build_carries() {
         &[("AA", Protocol::Nuphy)],
         vec![in_stock_bootloader("BB")],
     );
-    app.carried = Some(seen::tests::carried());
+    app.carried = Some(seen::testing::carried());
     app.poll();
     let text = drawn_text(&mut app);
     assert!(text.contains("update to 0.15.0"), "{text}");
@@ -3758,7 +3755,7 @@ fn a_board_without_a_serial_is_listed_and_not_opened() {
 fn board_screen_of(found: board::Found, seen: Seen, carried: bool) -> String {
     let serial = found.serial.clone().unwrap();
     let (mut app, _, _) = boards_in(Some(&serial), &[], vec![(found, seen)]);
-    app.carried = carried.then(seen::tests::carried);
+    app.carried = carried.then(seen::testing::carried);
     app.poll();
     assert!(app.session_mut().is_none());
     board_text(&mut app)
@@ -3777,7 +3774,7 @@ fn bootloader_showing(shown: board::Shown) -> (board::Found, Seen) {
             shown.clone(),
             "/dev/ttyACM0".into(),
         )),
-        seen::tests::loader(shown, false),
+        seen::testing::loader(shown, false),
     )
 }
 
@@ -3803,7 +3800,7 @@ fn a_board_in_its_bootloader_says_flash_sets_it_up() {
 fn a_board_running_its_factory_program_says_so() {
     let text = board_screen_of(
         in_port(board::Kind::Factory("/dev/ttyACM0".into())),
-        seen::tests::loader(board::Shown::Stock, true),
+        seen::testing::loader(board::Shown::Stock, true),
         true,
     );
     assert!(
@@ -3845,7 +3842,7 @@ fn a_bootloader_naming_no_known_board_gives_its_reason() {
 
 #[test]
 fn a_dongle_whose_reply_does_not_read_points_to_flash_with_board() {
-    let text = board_screen_of(in_port(board::Kind::Dongle), seen::tests::unread(), true);
+    let text = board_screen_of(in_port(board::Kind::Dongle), seen::testing::unread(), true);
     assert!(
         text.contains("The dongle's reply does not read, so the tool cannot tell which board it is; spare-dongle flash --board <board> rewrites its firmware."),
         "{text}"
@@ -3880,7 +3877,7 @@ fn a_followed_board_that_left_is_not_plugged_in() {
 fn on_other_protocol(image_start: u32) -> Seen {
     let mut identity = running().identity;
     identity.image_start = image_start;
-    seen::tests::spare_dongle(&running().board, Some(identity), seen::tests::OLDER)
+    seen::testing::spare_dongle(&running().board, Some(identity), seen::testing::OLDER)
 }
 
 #[test]
@@ -3914,7 +3911,7 @@ fn an_offer_too_wide_for_its_row_continues_under_its_column() {
         &[("AA", Protocol::Bluetooth)],
         vec![in_stock_bootloader("BB")],
     );
-    app.carried = Some(seen::tests::carried());
+    app.carried = Some(seen::testing::carried());
     app.poll();
     let rows: Vec<Vec<char>> = screen(&drawn(&mut app))
         .iter()
@@ -4031,7 +4028,7 @@ fn a_failed_listing_shows_on_a_dongles_live_view() {
 fn setting_up(found: board::Found, seen: Seen) -> (App<Fake>, Others, Flashes) {
     let others: Others = std::rc::Rc::new(std::cell::RefCell::new(vec![(found, seen)]));
     let (mut app, _, others, flashes) = boards_flashing(None, Plugged::default(), others);
-    app.carried = Some(seen::tests::carried());
+    app.carried = Some(seen::testing::carried());
     app.poll();
     (app, others, flashes)
 }
@@ -4045,7 +4042,7 @@ fn a_board_in_its_bootloader_offers_setup_on_enter() {
     let (found, seen) = stock_bootloader();
     let (mut app, _, _) = setting_up(found, seen);
     assert!(footer(&mut app).contains("enter"), "{}", footer(&mut app));
-    let (mut unread, _, _) = setting_up(in_port(board::Kind::Dongle), seen::tests::unread());
+    let (mut unread, _, _) = setting_up(in_port(board::Kind::Dongle), seen::testing::unread());
     assert!(!footer(&mut unread).contains("enter"));
 }
 
@@ -4198,7 +4195,7 @@ fn live_dongle(runs: Option<Running>) -> (App<Fake>, Flashes) {
     if let Some(runs) = runs {
         flashes.borrow_mut().running.insert("AA".into(), runs);
     }
-    app.carried = Some(seen::tests::carried());
+    app.carried = Some(seen::testing::carried());
     app.poll();
     assert!(app.session_mut().is_some());
     (app, flashes)
@@ -4222,7 +4219,7 @@ fn a_dongle_behind_shows_its_update_in_the_dongle_box_title() {
 #[test]
 fn each_part_behind_is_named_with_its_change() {
     let identity = running().identity;
-    let carried = seen::tests::carried();
+    let carried = seen::testing::carried();
     assert_eq!(
         update_parts(
             Some(&identity),
@@ -4306,7 +4303,7 @@ fn an_update_trusts_the_board_the_firmware_names() {
 
 /// A dongle whose firmware gives no version, on an older diagnostic protocol.
 fn before_versions() -> Seen {
-    seen::tests::spare_dongle(&running().board, None, seen::tests::OLDER)
+    seen::testing::spare_dongle(&running().board, None, seen::testing::OLDER)
 }
 
 fn older_dongle(serial: &str) -> (board::Found, Seen) {
@@ -4323,11 +4320,11 @@ fn a_dongle_the_tool_cannot_work_with_opens_a_box_over_the_list() {
     identity.firmware_version = [0, 15, 0];
     identity.image_start = 0x26000;
     let same_version =
-        seen::tests::spare_dongle(&running().board, Some(identity), seen::tests::OLDER);
-    let too_new = seen::tests::spare_dongle(
+        seen::testing::spare_dongle(&running().board, Some(identity), seen::testing::OLDER);
+    let too_new = seen::testing::spare_dongle(
         &running().board,
         Some(running().identity),
-        seen::tests::NEWER,
+        seen::testing::NEWER,
     );
     for (seen, carried, said) in [
         (
@@ -4363,7 +4360,7 @@ fn a_dongle_the_tool_cannot_work_with_opens_a_box_over_the_list() {
         ),
     ] {
         let (mut app, _, _) = boards_in(None, &[], vec![(in_port(board::Kind::Dongle), seen)]);
-        app.carried = carried.then(seen::tests::carried);
+        app.carried = carried.then(seen::testing::carried);
         app.poll();
         assert_eq!(boxed(&mut app).join(" "), said);
         assert!(drawn_text(&mut app).contains("┌ Boards "));
@@ -4381,7 +4378,7 @@ fn opening_an_older_dongle_asks_over_the_list_and_a_cancel_stays_on_its_row() {
         &[("AA", Protocol::Nuphy)],
         vec![older_dongle("BB")],
     );
-    app.carried = Some(seen::tests::carried());
+    app.carried = Some(seen::testing::carried());
     app.poll();
     assert!(!boxed(&mut app).is_empty());
     assert!(app.handle(KeyCode::Esc).is_none());
@@ -4441,9 +4438,9 @@ fn the_list_colors_the_version_by_whether_it_is_up_to_date() {
             firmware_version,
             ..running().identity
         });
-        let seen = seen::tests::spare_dongle(&running().board, identity, speaks);
+        let seen = seen::testing::spare_dongle(&running().board, identity, speaks);
         let (mut app, _, _) = boards_in(None, &[], vec![(in_port(board::Kind::Dongle), seen)]);
-        app.carried = carried.then(seen::tests::carried);
+        app.carried = carried.then(seen::testing::carried);
         app.poll();
         app.back_to_list();
         let terminal = drawn(&mut app);
@@ -4458,8 +4455,8 @@ fn the_list_colors_the_version_by_whether_it_is_up_to_date() {
     assert_eq!(version_color(Some([0, 16, 0]), true), Color::Reset);
     assert_eq!(version_color(Some([0, 14, 0]), false), Color::Reset);
     let same = Some([0, 15, 0]);
-    assert_eq!(color_of(same, seen::tests::OLDER, true), Color::Yellow);
-    assert_eq!(color_of(same, seen::tests::NEWER, true), Color::Reset);
+    assert_eq!(color_of(same, seen::testing::OLDER, true), Color::Yellow);
+    assert_eq!(color_of(same, seen::testing::NEWER, true), Color::Reset);
 }
 
 #[test]
@@ -4501,7 +4498,7 @@ fn a_question_ends_when_the_board_leaves_the_state_it_was_asked_in() {
     let (found, seen) = stock_bootloader();
     let others: Others = std::rc::Rc::new(std::cell::RefCell::new(vec![(found, seen)]));
     let (mut app, plugged, others, _) = boards_flashing(None, Plugged::default(), others);
-    app.carried = Some(seen::tests::carried());
+    app.carried = Some(seen::testing::carried());
     app.poll();
     app.handle(KeyCode::Enter);
     others.borrow_mut().clear();

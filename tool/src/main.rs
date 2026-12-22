@@ -1,18 +1,7 @@
-mod board;
-mod bootloader;
 mod cli;
-mod convert;
-mod dfu;
-mod dongle;
-mod flashing;
 mod format;
-mod images;
 mod platform;
-mod sdfu;
-mod seen;
-mod slip;
 mod style;
-mod uf2;
 mod view;
 
 use anyhow::Result;
@@ -20,6 +9,7 @@ use clap::{Parser, Subcommand};
 use diagclient::{PRODUCT, TOOL, device, protocol};
 
 use protocol::{Action, Protocol, ZephyrBoard};
+use spare_dongle_host::{board, convert, dfu, dongle, flashing, images, seen, uf2};
 
 #[derive(Parser)]
 #[command(version, about)]

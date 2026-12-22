@@ -14,9 +14,9 @@ pub use diagclient::words::{
     device_address, device_name, device_title, duration, event_address, firmware_facts,
     firmware_version, hex, joined, last_packet, latency, link_health, name_parts, pairing,
     pairing_how, pairing_open, pairing_picked, params_short, params_text, passkey_entry,
-    passkey_progress, passkey_prompt, plain, protocol_security, read_version, reset_by,
-    reset_causes, shown_name, slot_connection, slot_health, slot_state, sole_pairs_in, state_name,
-    tenths_ms, unifying_kind, uptime, usb_state, version, waiting_device, waits_for_passkey,
+    passkey_progress, passkey_prompt, plain, protocol_security, reset_by, reset_causes, shown_name,
+    slot_connection, slot_health, slot_state, sole_pairs_in, state_name, tenths_ms, unifying_kind,
+    uptime, usb_state, version, waiting_device, waits_for_passkey,
 };
 
 pub fn action_question(action: Action) -> Vec<(String, Tone)> {

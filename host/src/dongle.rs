@@ -79,7 +79,7 @@ pub fn dongles(api: &hidapi::HidApi) -> impl Iterator<Item = &hidapi::DeviceInfo
 }
 
 /// The node the dongle with `serial` is opened through, while it is found.
-pub fn path_of(serial: &str) -> Result<Option<String>> {
+pub(crate) fn path_of(serial: &str) -> Result<Option<String>> {
     let api = hidapi::HidApi::new().context("starting hidapi")?;
     Ok(dongles(&api)
         .find(|d| d.serial_number() == Some(serial))
@@ -113,7 +113,7 @@ pub fn open_unchecked(serial: Option<&str>) -> Result<Device<HidTransport>> {
         }
     };
     if let Ok(path) = info.path().to_str() {
-        crate::platform::wait_for_access(path)?;
+        crate::access::wait_for_access(path)?;
     }
     let device = info.open_device(&api).context("opening the dongle")?;
     let path = info.path().to_owned();

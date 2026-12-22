@@ -7,7 +7,7 @@ stream=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 status=0
-SPARE_DONGLE_IMAGES=$stream cargo test --locked -p spare-dongle \
+SPARE_DONGLE_IMAGES=$stream cargo test --locked -p spare-dongle-host \
   images::tests::the_embedded_images_are_complete -- --ignored --exact > "$log" 2>&1 || status=$?
 cat "$log"
 [ "$status" -eq 0 ] || exit "$status"

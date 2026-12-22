@@ -1,6 +1,5 @@
 //! Moving a HOLYIOT from Nordic's USB DFU bootloader to SpareDongle's, with the bootloader
-//! fork's installer. The board comes back with another serial, so the tool counts it as a new
-//! board.
+//! fork's installer. The board comes back with another serial.
 
 use std::time::{Duration, Instant};
 
@@ -261,13 +260,27 @@ fn appeared_nordic(before: &[String], now: &[Found]) -> Option<board::Board> {
     })
 }
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    use super::*;
+    use crate::uf2::{NRF52840_FAMILY, testing::block};
+
+    pub(super) fn image_at(addr: u32) -> uf2::Image {
+        uf2::image(&block(addr, &[1; 256], NRF52840_FAMILY)).unwrap()
+    }
+
+    pub fn installer() -> Installer {
+        Installer::from_image(image_at(0x1000), INSTALLER).unwrap()
+    }
+}
+
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
+    use super::testing::image_at;
     use super::*;
     use crate::board::{Runs, Unnamed};
     use crate::protocol::HOLYIOT;
     use crate::protocol::testing::running;
-    use crate::uf2::{NRF52840_FAMILY, tests::block};
 
     fn found(serial: &str, kind: Kind) -> Found {
         Found {
@@ -355,14 +368,6 @@ pub(crate) mod tests {
         assert_eq!(w.end(&[nordic("OLD")]), Converted::Refused("OLD".into()));
         assert_eq!(w.end(&[]), Converted::NotBack);
         assert_eq!(w.end(&[dongle("OTHER")]), Converted::NotBack);
-    }
-
-    fn image_at(addr: u32) -> uf2::Image {
-        uf2::image(&block(addr, &[1; 256], NRF52840_FAMILY)).unwrap()
-    }
-
-    pub(crate) fn installer() -> Installer {
-        Installer::from_image(image_at(0x1000), INSTALLER).unwrap()
     }
 
     #[test]

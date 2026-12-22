@@ -457,8 +457,7 @@ fn reachable(b: &board::Board) -> bool {
     }
 }
 
-/// A board the tool may not open is listed as `no-access` with no name, since only opening it
-/// names it.
+/// Only opening a dongle names it.
 fn board_line(
     b: &board::Board,
     reachable: bool,
@@ -469,7 +468,7 @@ fn board_line(
     } else {
         (board::Which::Unknown, "no-access".into())
     };
-    Ok(board::listing(&b.serial, &which, &running))
+    Ok(format!("{} {} {running}", b.serial, which.listed()))
 }
 
 pub fn protocol(serial: Option<&str>, set: Option<Protocol>) -> Result<()> {
@@ -1081,16 +1080,16 @@ mod tests {
             unreachable!()
         };
         let files = flashing::Files::new(
-            flashing::tests::image(),
+            flashing::testing::image(),
             None,
-            flashing::tests::named(&chosen),
+            flashing::testing::named(&chosen),
         )
         .unwrap();
         assert_eq!(
             flashing::plan(
                 files,
-                flashing::tests::a_board(),
-                flashing::tests::running(&HOLYIOT)
+                flashing::testing::a_board(),
+                flashing::testing::running(&HOLYIOT)
             )
             .err()
             .unwrap()
@@ -1141,7 +1140,7 @@ mod tests {
             std::env::temp_dir().join(format!("spare-dongle-installer-{}.uf2", std::process::id()));
         std::fs::write(
             &file,
-            crate::uf2::tests::block(0x1000, &[1; 256], crate::uf2::NRF52840_FAMILY),
+            crate::uf2::testing::block(0x1000, &[1; 256], crate::uf2::NRF52840_FAMILY),
         )
         .unwrap();
         let no_images = || -> Result<Option<&'static images::Images>> {

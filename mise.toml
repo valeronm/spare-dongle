@@ -12,7 +12,7 @@ NCS_VERSION = "v3.4.2"
 NCS_DIR = "{{ env.NCS_ROOT }}/{{ env.NCS_VERSION }}"
 BOARD = "promicro_nrf52840/nrf52840/uf2"
 FIRMWARE_BUILD = "{{ config_root }}/build/app"
-# Each entry's name before the first `/` must be a board in the tool's table of known boards.
+# Each entry's name before the first `/` must be a board in `host`'s table of known boards.
 RELEASE_BOARDS = "promicro_nrf52840/nrf52840/uf2 supermini_nrf52840 holyiot_nrf52840_usb"
 _.python.venv = { path = ".venv", create = true }
 
@@ -77,7 +77,7 @@ depends = ["bundle"]
 run = 'SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz" cargo install --locked --path tool'
 
 [tasks.test]
-description = "Run the firmware modules' tests on the host and the tool's tests"
+description = "Run the firmware modules' tests on the host and the Rust crates' tests"
 run = [
 	"cmake -S tests -B build/tests -G Ninja",
 	"cmake --build build/tests",

@@ -1295,11 +1295,22 @@ dependencies = [
  "crossterm",
  "diagclient",
  "diagwire",
+ "libc",
+ "ratatui",
+ "spare-dongle-host",
+]
+
+[[package]]
+name = "spare-dongle-host"
+version = "0.15.0"
+dependencies = [
+ "anyhow",
+ "diagclient",
+ "diagwire",
  "hidapi",
  "libc",
  "lzma-rs",
  "nusb",
- "ratatui",
  "serialport",
  "sha2",
  "tar",

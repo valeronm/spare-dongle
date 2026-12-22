@@ -29,11 +29,7 @@ pub struct Images {
 }
 
 fn firmware_name(board: &ZephyrBoard) -> String {
-    format!(
-        "{}-{}-{board}.uf2",
-        env!("CARGO_PKG_NAME"),
-        env!("CARGO_PKG_VERSION")
-    )
+    format!("{}-{}-{board}.uf2", crate::TOOL, env!("CARGO_PKG_VERSION"))
 }
 
 impl Images {
@@ -80,7 +76,7 @@ impl Images {
 
     #[cfg(test)]
     pub fn check(&self) -> Result<()> {
-        use crate::format::version;
+        use crate::words::version;
         use crate::{board, bootloader, uf2};
         use anyhow::ensure;
 
@@ -114,7 +110,7 @@ impl Images {
 mod tests {
     use super::*;
     use crate::protocol::{HOLYIOT, PRO_MICRO, SUPERMINI, ZephyrBoard};
-    use crate::uf2::{NRF52840_FAMILY, tests::block};
+    use crate::uf2::{NRF52840_FAMILY, testing::block};
 
     const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -153,7 +149,7 @@ mod tests {
     }
 
     fn this_version() -> [u8; 3] {
-        crate::format::read_version(VERSION).unwrap()
+        crate::words::read_version(VERSION).unwrap()
     }
 
     #[test]
