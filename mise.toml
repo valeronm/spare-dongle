@@ -86,6 +86,28 @@ run = [
 	"cargo build",
 ]
 
+[tasks.app]
+description = "Build and start the desktop app, carrying the firmware of build/images.tar.xz when that file exists"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -f build/images.tar.xz ]; then
+	export SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz"
+fi
+cargo run -p spare-dongle-app
+'''
+
+[tasks.test-app]
+description = "Run the desktop app's tests, which need GTK 4 and libadwaita"
+run = "cargo test -p spare-dongle-app"
+
+[tasks.lint-app]
+description = "Check the desktop app's lints, which needs GTK 4 and libadwaita, and its menu entry, which needs desktop-file-utils"
+run = [
+	"cargo clippy -p spare-dongle-app --all-targets -- -D warnings",
+	"desktop-file-validate app/data/io.github.valeronm.SpareDongle.desktop",
+]
+
 [tasks.lint]
 description = "Check the tool's formatting and lints, for Windows too, the scripts, the HID++ channel's boundary and macOS's /dev/tty reader"
 run = [

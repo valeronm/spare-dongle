@@ -12,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    env:
+    env: &mise-homes
       # rustup's homes default to ~/.rustup and ~/.cargo, outside the mise data directory that
       # mise-action caches.
       MISE_RUSTUP_HOME: /home/runner/.local/share/mise/rustup
@@ -26,6 +26,22 @@ jobs:
       - run: mise run lint
       - run: mise run test
 
+  app:
+    # The oldest GTK 4 and libadwaita the app supports are this runner's own packages.
+    runs-on: ubuntu-24.04
+    env: *mise-homes
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev desktop-file-utils
+      - uses: jdx/mise-action@v5
+        with:
+          cache_key_prefix: mise-rustup-app-v1
+      - uses: Swatinem/rust-cache@v2
+      - run: mise run lint-app
+      - run: mise run test-app
+
   tool-windows:
     runs-on: windows-latest
     defaults:
@@ -33,7 +49,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      # Only the Linux job uses mise.toml's other tools, for the firmware and the script checks.
+      # mise.toml's tools besides Rust build the firmware and check the scripts, neither of which
+      # this job does.
       - run: |
           rust=$(tools/rust-version.sh)
           rustup toolchain install "$rust" --profile minimal

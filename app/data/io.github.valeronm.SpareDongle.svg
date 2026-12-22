@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="body" x1="34" y1="0" x2="94" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3584e4"/>
+      <stop offset="0.12" stop-color="#62a0ea"/>
+      <stop offset="0.3" stop-color="#3584e4"/>
+      <stop offset="0.88" stop-color="#3584e4"/>
+      <stop offset="1" stop-color="#1c71d8"/>
+    </linearGradient>
+    <linearGradient id="plug" x1="44" y1="0" x2="84" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c0bfbc"/>
+      <stop offset="0.18" stop-color="#f6f5f4"/>
+      <stop offset="0.5" stop-color="#deddda"/>
+      <stop offset="1" stop-color="#c0bfbc"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="#3584e4" stroke-width="9" stroke-linecap="round">
+    <path d="M 48.7 37.1 A 20 20 0 0 1 79.3 37.1"/>
+    <path d="M 36.4 26.9 A 36 36 0 0 1 91.6 26.9"/>
+  </g>
+  <rect x="44" y="90" width="40" height="34" rx="4" fill="#9a9996"/>
+  <rect x="44" y="90" width="40" height="30" rx="3" fill="url(#plug)"/>
+  <g fill="#5e5c64">
+    <rect x="51" y="105" width="9" height="8" rx="1"/>
+    <rect x="68" y="105" width="9" height="8" rx="1"/>
+  </g>
+  <rect x="34" y="54" width="60" height="46" rx="12" fill="#1a5fb4"/>
+  <rect x="34" y="50" width="60" height="45" rx="12" fill="url(#body)"/>
+  <rect x="54" y="62" width="20" height="7" rx="3.5" fill="#99c1f1"/>
+</svg>

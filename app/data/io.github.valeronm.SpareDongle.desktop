@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SpareDongle
+Comment=Set up your dongle and pair your keyboard and mouse
+Exec=spare-dongle-app
+Icon=io.github.valeronm.SpareDongle
+Terminal=false
+StartupNotify=true
+Categories=Settings;HardwareSettings;
+Keywords=dongle;receiver;keyboard;mouse;pair;battery;bluetooth;unifying;nuphy;
