@@ -446,6 +446,11 @@ bool unifying_session_open_pairing(struct unifying_session *s, uint64_t now_ms)
 	return unifying_pairing_open(&s->pairing, now_ms);
 }
 
+bool unifying_session_open_pairing_at_start(struct unifying_session *s, uint64_t now_ms)
+{
+	return !unifying_has_device(&s->pairing) && unifying_session_open_pairing(s, now_ms);
+}
+
 static void mark_heard(struct unifying_session *s, uint8_t place, int8_t rssi, uint64_t now_ms,
 		       struct unifying_frame_out *out)
 {

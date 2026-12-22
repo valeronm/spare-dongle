@@ -329,8 +329,7 @@ static void serve_diag(const struct diag_request *req, uint64_t now_ms)
 		break;
 	case DIAG_COMMAND_PAIR:
 		link_open_pairing(&link, now_ms);
-		printk("pairing open for %u s\n", DIAG_PAIR_WINDOW_MS / 1000);
-		core_log_pairing_opened();
+		core_log_pairing_opened(DIAG_PAIR_WINDOW_MS);
 		diag_reply(req, NULL, 0, DIAG_AFTER_NONE);
 		break;
 	default:
@@ -397,6 +396,9 @@ FUNC_NORETURN void nuphy_run(int store_err)
 	core_start_radio(&rc);
 	printk("spare-dongle id %02x%02x%02x%02x %s, store %d, reset cause 0x%x\n", id[0], id[1],
 	       id[2], id[3], link.own_known ? "paired" : "never paired", store_err, core_reset_cause());
+	if (store_err == 0 && link_open_pairing_at_start(&link, (uint64_t)k_uptime_get())) {
+		core_log_pairing_opened(DIAG_PAIR_WINDOW_MS);
+	}
 
 	for (;;) {
 		struct rx_item item;

@@ -750,8 +750,7 @@ static enum diag_error open_pairing(uint64_t now_ms)
 		return DIAG_ERROR_RADIO;
 	}
 	btpair_open_to_pick(&pair, now_ms);
-	core_log_pairing_opened();
-	printk("pairing open for %u s\n", DIAG_PICK_WINDOW_MS / 1000);
+	core_log_pairing_opened(DIAG_PICK_WINDOW_MS);
 	return 0;
 }
 

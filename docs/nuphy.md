@@ -37,7 +37,7 @@ not checked.
 | Wakes a suspended PC | on the keyboard's hello or any key | the same | ⚪ |
 | Tells the keyboard the PC suspended | yes | yes | ⚪ |
 | **Pairing** | | | |
-| Pairing opens | 30 s after plugging in | on request from the tool | 🔴 |
+| Pairing opens | 30 s after plugging in | on request from the tool, and for 30 s at start with nothing paired | 🔴 |
 | Forgets a device | no: a new pairing replaces the keyboard | yes, with the tool | 🟢 |
 | **Use** | | | |
 | Boot menus | yes | yes | ⚪ |
@@ -91,7 +91,7 @@ Both lose a packet that fails NuPhy's checksum ([Channels and delivery](#channel
 |---|---|---|---|
 | Keystroke encryption | none | none | ⚪ |
 | Who can type | anyone sending to the dongle's address | the same | ⚪ |
-| A new keyboard's pair request | answered for 30 s after plugging in | answered only while pairing is opened from the tool | 🟢 |
+| A new keyboard's pair request | answered for 30 s after plugging in | answered while pairing is opened from the tool, or for 30 s at start with nothing paired | 🟢 |
 | A pair request reusing the dongle's ID | answered at any time | ignored | 🟢 |
 | A frame restarting the dongle into its bootloader | obeyed | ignored | 🟢 |
 | Firmware | NuPhy-signed only | any image, see [Firmware updates](../README.md#firmware-updates) | 🔴 |

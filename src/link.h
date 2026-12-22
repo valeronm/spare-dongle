@@ -126,6 +126,8 @@ void link_replies_dropped(struct link *l, uint64_t now_ms);
 void link_set_host_leds(struct link *l, uint8_t leds);
 void link_set_host_suspended(struct link *l, bool suspended);
 void link_open_pairing(struct link *l, uint64_t now_ms);
+/* Opens pairing only while no keyboard is paired; returns whether it did. */
+bool link_open_pairing_at_start(struct link *l, uint64_t now_ms);
 /* True past the window's time while a keyboard pairs. */
 bool link_pairing_open(const struct link *l, uint64_t now_ms);
 /* The window is DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */

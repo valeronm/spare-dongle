@@ -126,7 +126,7 @@ void core_log_address(uint8_t slot, enum device_kind kind, struct diag_detail d,
 		      const uint8_t addr[DIAG_ADDR_LEN]);
 /* Logs an event about the dongle itself, of no slot and no device. */
 void core_log_dongle(struct diag_detail d);
-void core_log_pairing_opened(void);
+void core_log_pairing_opened(uint32_t window_ms);
 /* cause is a HISTORY_FORGOTTEN_* value. */
 void core_log_keyboard_forgotten(enum device_kind kind, const uint8_t addr[DIAG_ADDR_LEN],
 				 uint8_t cause);

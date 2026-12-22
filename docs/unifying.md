@@ -35,7 +35,7 @@ side was not checked.
 | Wakes a suspended PC | on any key or mouse movement | the same | ⚪ |
 | Tells the keyboard the PC suspended | no: the link carries no such message | the same | ⚪ |
 | **Pairing** | | | |
-| Pairing opens | on request from Logitech Options or Solaar | on request from the tool or a patched Solaar | ⚪ |
+| Pairing opens | on request from Logitech Options or Solaar | on request from the tool or a patched Solaar, and for 30 s at start with nothing paired | 🟢 |
 | Forgets a device | with Logitech Options or Solaar | yes, with the tool or a patched Solaar | ⚪ |
 | **Use** | | | |
 | Boot menus | yes | yes | ⚪ |
@@ -125,6 +125,7 @@ Unifying receiver refuses some[^rqr-10].
 | Unencrypted pointer reports | accepted[^mousejack-mice] | accepted on the address of a paired mouse, trackball or touchpad | ⚪ |
 | Replayed keystrokes (KeyJack, CVE-2019-13053) | refused until 23 replays flush its cache[^keyjack-fix][^mengs-2] | refused until a forged connect frame | ⚪ |
 | Key derived from a recorded pairing (CVE-2019-13052) | not fixed[^mengs-1][^logi-advisory] | not fixed | ⚪ |
+| A new device's pair request | answered while Logitech Options or Solaar has pairing open | answered while pairing is opened from the tool or a patched Solaar, or for 30 s at start with nothing paired | 🔴 |
 | Pairing while pairing is closed (forced pairing) | refused on RQR12[^forced] | refused | ⚪ |
 | Keyboard keys sent by a paired mouse | some refused[^rqr-10] | typed when encrypted | 🔴 |
 | Link key read over USB (CVE-2019-13055) | refused on RQR24[^rqr-10][^logi-advisory] | no command returns it | ⚪ |

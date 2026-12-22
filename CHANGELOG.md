@@ -12,6 +12,8 @@
 ### Changed
 
 - The diagnostic protocol is now 11, so the 0.15.0 tool and earlier can only `flash` new firmware.
+- In NuPhy and Unifying mode a dongle with nothing paired in that mode opens pairing for 30
+  seconds when it starts, so a first keyboard or mouse pairs without the tool.
 - A Unifying dongle no longer uses channel 32, where the M720 Triathlon's pointer moves in jerks, and
   `move 32` is refused.
 - In Unifying mode a device paired again replaces its earlier pairing, which stayed listed until it

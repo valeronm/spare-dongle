@@ -153,6 +153,32 @@ static void test_never_paired_idle_with_pairing_open_stays_on_channel_2(void)
 	}
 }
 
+static void test_a_never_paired_dongle_opens_pairing_at_start(void)
+{
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+
+	init(NULL);
+	CHECK(link_open_pairing_at_start(&l, 0));
+	deliver(&request, 0, DIAG_PAIR_WINDOW_MS - 1);
+	CHECK(out.start_survey);
+}
+
+static void test_pairing_opened_at_start_closes_after_its_window(void)
+{
+	init(NULL);
+	link_open_pairing_at_start(&l, 0);
+	tick(DIAG_PAIR_WINDOW_MS);
+	CHECK(out.window_closed);
+	CHECK(!link_pairing_open(&l, DIAG_PAIR_WINDOW_MS));
+}
+
+static void test_a_paired_dongle_keeps_pairing_closed_at_start(void)
+{
+	init(home);
+	CHECK(!link_open_pairing_at_start(&l, 0));
+	CHECK(!link_pairing_open(&l, 0));
+}
+
 static void test_paired_idle_with_pairing_open_alternates_home_with_channel_2(void)
 {
 	init_open(home);
@@ -1331,5 +1357,8 @@ int main(void)
 	RUN(test_a_never_paired_dongle_lists_the_fixed_channels);
 	RUN(test_a_paired_dongle_waits_on_home_while_pairing_is_closed);
 	RUN(test_a_lost_link_waits_on_home_once_pairing_has_closed);
+	RUN(test_a_never_paired_dongle_opens_pairing_at_start);
+	RUN(test_pairing_opened_at_start_closes_after_its_window);
+	RUN(test_a_paired_dongle_keeps_pairing_closed_at_start);
 	return TEST_EXIT();
 }

@@ -1913,7 +1913,7 @@ static void test_an_led_frame_not_queued_stays_due(void)
 	check_due(&led, 0x02);
 }
 
-static void session_paired(struct unifying_session *s)
+static void session_paired_in(struct unifying_session *s, uint8_t place)
 {
 	struct unifying_pairing done = open_pairing();
 	uint8_t record[UNIFYING_RECORD_LEN];
@@ -1921,7 +1921,33 @@ static void session_paired(struct unifying_session *s)
 	pair_fully(&done);
 	unifying_record_of(&done, 0, record);
 	unifying_session_init(s, &receiver);
-	unifying_session_restore(s, 0, record);
+	unifying_session_restore(s, place, record);
+}
+
+static void session_paired(struct unifying_session *s)
+{
+	session_paired_in(s, 0);
+}
+
+static void test_a_session_with_nothing_stored_opens_pairing_at_start(void)
+{
+	struct unifying_session s;
+
+	unifying_session_init(&s, &receiver);
+	CHECK(unifying_session_open_pairing_at_start(&s, 0));
+	CHECK(unifying_pairing_window_open(&s.pairing, DIAG_PAIR_WINDOW_MS - 1));
+	CHECK(!unifying_pairing_window_open(&s.pairing, DIAG_PAIR_WINDOW_MS));
+}
+
+static void test_a_session_with_a_device_in_any_place_keeps_pairing_closed_at_start(void)
+{
+	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
+		struct unifying_session s;
+
+		session_paired_in(&s, place);
+		CHECK(!unifying_session_open_pairing_at_start(&s, 0));
+		CHECK(!unifying_pairing_window_open(&s.pairing, 0));
+	}
 }
 
 static void test_a_session_without_a_record_is_not_paired(void)
@@ -5340,5 +5366,7 @@ int main(void)
 	RUN(test_a_hidpp_reply_from_a_place_reaches_the_host_under_its_number);
 	RUN(test_dropped_frames_are_judged_by_their_own_pipes_count);
 	RUN(test_a_host_request_goes_to_its_own_keyboard_and_its_reply_comes_back);
+	RUN(test_a_session_with_nothing_stored_opens_pairing_at_start);
+	RUN(test_a_session_with_a_device_in_any_place_keeps_pairing_closed_at_start);
 	return TEST_EXIT();
 }

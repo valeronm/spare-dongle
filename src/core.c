@@ -338,8 +338,9 @@ void core_log_dongle(struct diag_detail d)
 	core_log(DEVICE_NO_SLOT, DEVICE_NO_KIND, d);
 }
 
-void core_log_pairing_opened(void)
+void core_log_pairing_opened(uint32_t window_ms)
 {
+	printk("pairing open for %u s\n", window_ms / 1000);
 	core_log_dongle((struct diag_detail){.tag = DIAG_DETAIL_PAIRING_OPENED});
 }
 

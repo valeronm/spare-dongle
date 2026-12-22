@@ -312,6 +312,8 @@ void unifying_session_replies_dropped(struct unifying_session *s,
 
 /* False when every place is stored. */
 bool unifying_session_open_pairing(struct unifying_session *s, uint64_t now_ms);
+/* Opens pairing only while no device is stored; returns whether it did. */
+bool unifying_session_open_pairing_at_start(struct unifying_session *s, uint64_t now_ms);
 
 /* The kind of the place's stored device; DEVICE_KIND_KEYBOARD for an empty place. */
 enum device_kind unifying_session_kind(const struct unifying_session *s, uint8_t place);

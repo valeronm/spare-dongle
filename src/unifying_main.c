@@ -474,8 +474,7 @@ static bool open_pairing(uint64_t now)
 	if (!unifying_session_open_pairing(&session, now)) {
 		return false;
 	}
-	printk("pairing open for %u s\n", DIAG_PAIR_WINDOW_MS / 1000);
-	core_log_pairing_opened();
+	core_log_pairing_opened(DIAG_PAIR_WINDOW_MS);
 	return true;
 }
 
@@ -593,6 +592,10 @@ FUNC_NORETURN void unifying_run(int store_err)
 	core_start_radio(&rc);
 	listen(unifying_listen_pipes(&session.pairing));
 	print_hex("unifying receiver, base address", receiver.base, sizeof(receiver.base));
+	if (store_err == 0 &&
+	    unifying_session_open_pairing_at_start(&session, (uint64_t)k_uptime_get())) {
+		core_log_pairing_opened(DIAG_PAIR_WINDOW_MS);
+	}
 
 	for (;;) {
 		struct unifying_frame_out frame_out;

@@ -348,6 +348,15 @@ void link_open_pairing(struct link *l, uint64_t now_ms)
 	pairwin_open(&l->window, DIAG_PAIR_WINDOW_MS, now_ms);
 }
 
+bool link_open_pairing_at_start(struct link *l, uint64_t now_ms)
+{
+	if (l->own_known) {
+		return false;
+	}
+	link_open_pairing(l, now_ms);
+	return true;
+}
+
 void link_window_status(const struct link *l, uint64_t now_ms, struct diag_status *st)
 {
 	pairwin_status(&l->window, attempting(l), now_ms, st);

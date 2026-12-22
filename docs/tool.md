@@ -61,7 +61,8 @@ was set, by the dongle or by another program such as Solaar, whenever that chang
 
 - `pair` opens pairing for 30 seconds. A Unifying dongle that stores six devices refuses it, for a
   device paired again too, until one is forgotten. A device paired again replaces its old entry once
-  it connects.
+  it connects. In NuPhy and Unifying mode a dongle with nothing paired in that mode also opens
+  pairing by itself, for the same 30 seconds, each time it starts.
 - `move <channel>` moves the link to one of its channels, until the dongle moves it again
   or restarts.
 - `protocol` shows the protocol the dongle runs; `protocol nuphy`, `unifying` or `bluetooth`
