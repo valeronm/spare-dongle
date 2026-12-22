@@ -969,7 +969,7 @@ fn protocol_style(seen: &Seen) -> Style {
         .map_or(Style::new(), |p| tone_style(Tone::Protocol(p)))
 }
 
-/// A blank line parts the dongles that open from the boards below them.
+/// Where some boards open and others do not, each group stands under a heading.
 ///
 /// An offer wider than what its row leaves at `width` continues on lines of its own, under its
 /// column, breaking only between its parts.
@@ -1002,6 +1002,9 @@ pub(super) fn list_lines(
             .unwrap_or(0)
     };
     let widths = [widest(0), widest(1), widest(2), widest(3)];
+    let opening = rows.partition_point(Row::opens);
+    let grouped = opening > 0 && opening < rows.len();
+    let heading = |text| Line::styled(text, Style::new().add_modifier(Modifier::DIM));
     cells
         .iter()
         .enumerate()
@@ -1033,14 +1036,19 @@ pub(super) fn list_lines(
                 Span::raw(gap),
                 Span::raw(first),
             ]);
-            let parts_groups = i > 0 && rows[i - 1].opens() && !row.opens();
-            parts_groups
-                .then(Line::default)
+            let above = match i {
+                0 if grouped => vec![heading(" Ready to open")],
+                _ if grouped && i == opening => vec![
+                    Line::default(),
+                    heading(" Cannot be opened by the tool as is"),
+                ],
+                _ => Vec::new(),
+            };
+            let board = [row_line]
                 .into_iter()
-                .chain([row_line])
                 .chain(parts.map(|p| Line::from(format!("{:indent$}{p}", ""))))
-                .map(|line| line.style(style))
-                .collect::<Vec<_>>()
+                .map(|line| line.style(style));
+            above.into_iter().chain(board).collect::<Vec<_>>()
         })
         .collect()
 }

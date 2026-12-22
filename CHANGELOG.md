@@ -18,8 +18,8 @@
   was forgotten, so a device paired from two of its Easy-Switch keys keeps only the later pairing.
 - The live view opens a dongle whose firmware is too old or too new for the tool as a box over the
   board list, which asks to update firmware that is too old, in place of a screen of its own.
-- The board list shows the dongles the live view opens first and every other board in a group below
-  them.
+- The board list shows the dongles the live view opens first and every other board below them, and
+  where it has both, each group is under a heading that says whether the tool can open its boards.
 - In the live view `tab` steps only through the dongles it opens, and the place in the title counts
   only those; any other board opens from the board list.
 - The live view's title shows the board's name, as `HOLYIOT`, also with one dongle plugged in, and

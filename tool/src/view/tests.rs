@@ -3458,7 +3458,7 @@ fn a_dongle_whose_reply_does_not_read_shows_its_board_screen() {
 }
 
 #[test]
-fn the_list_shows_the_dongles_it_opens_above_the_other_boards() {
+fn the_list_shows_the_dongles_it_opens_above_the_other_boards_under_headings() {
     let (mut app, _, _) = boards_in(
         None,
         &[("CC", Protocol::Bluetooth), ("DD", Protocol::Nuphy)],
@@ -3466,39 +3466,41 @@ fn the_list_shows_the_dongles_it_opens_above_the_other_boards() {
     );
     app.poll();
     let listed = |app: &mut App<Fake>| -> Vec<String> {
-        screen(&drawn(app))[1..=6]
+        screen(&drawn(app))[1..=8]
             .iter()
             .map(|r| r.trim_matches(['│', ' ']).to_string())
             .collect()
     };
     let rows = listed(&mut app);
+    assert_eq!(rows[0], "Ready to open", "{rows:?}");
     assert!(
-        rows[0].starts_with("▸ 1 ") && rows[0].contains("Bluetooth"),
+        rows[1].starts_with("▸ 1 ") && rows[1].contains("Bluetooth"),
         "{rows:?}"
     );
     assert!(
-        rows[1].starts_with("2 ") && rows[1].contains("NuPhy"),
+        rows[2].starts_with("2 ") && rows[2].contains("NuPhy"),
         "{rows:?}"
     );
-    assert_eq!(rows[2], "", "{rows:?}");
+    assert_eq!(rows[3], "", "{rows:?}");
+    assert_eq!(rows[4], "Cannot be opened by the tool as is", "{rows:?}");
     assert!(
-        rows[3].starts_with("3 ") && rows[3].contains("bootloader"),
+        rows[5].starts_with("3 ") && rows[5].contains("bootloader"),
         "{rows:?}"
     );
     assert!(
-        rows[4].starts_with("4 ") && rows[4].contains("older"),
+        rows[6].starts_with("4 ") && rows[6].contains("older"),
         "{rows:?}"
     );
-    assert_eq!(rows[5], "", "{rows:?}");
+    assert_eq!(rows[7], "", "{rows:?}");
     app.handle(KeyCode::Down);
     app.handle(KeyCode::Down);
-    assert!(listed(&mut app)[3].starts_with("▸ 3 "));
+    assert!(listed(&mut app)[5].starts_with("▸ 3 "));
     app.handle(KeyCode::Up);
-    assert!(listed(&mut app)[1].starts_with("▸ 2 "));
+    assert!(listed(&mut app)[2].starts_with("▸ 2 "));
 }
 
 #[test]
-fn a_list_of_one_group_has_no_gap() {
+fn a_list_of_one_group_has_no_headings() {
     for (dongles, others) in [
         (
             vec![("AA", Protocol::Nuphy), ("BB", Protocol::Nuphy)],
@@ -3919,7 +3921,7 @@ fn an_offer_too_wide_for_its_row_continues_under_its_column() {
     assert!(next.starts_with("bootloader update"), "{next:?}");
     let below = text(&rows[at + 1][..column]);
     assert!(below.trim_matches(['│', ' ']).is_empty(), "{below:?}");
-    assert!(text(&rows[at + 3]).contains("2  Pro Micro/SuperMini"));
+    assert!(text(&rows[at + 4]).contains("2  Pro Micro/SuperMini"));
 }
 
 /// The boards of `dongles`, whose listing fails while the returned flag is set.
