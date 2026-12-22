@@ -14,7 +14,6 @@
 #define REPORT_ENCRYPTED_KEYBOARD 0x13
 #define REPORT_LEDS 0x0e
 #define FINAL_LEN 10
-#define WINDOW_HOLDER 0
 #define FIRST_OCTET 0x07
 
 const uint8_t unifying_pairing_address[UNIFYING_ADDRESS_LEN] = {0xbb, 0x0a, 0xdc, 0xa5, 0x75};
@@ -157,13 +156,16 @@ void unifying_pairing_close(struct unifying_pairing *p)
 
 bool unifying_pairing_end_attempt(struct unifying_pairing *p)
 {
+	if (!unifying_pairing_attempting(p)) {
+		return false;
+	}
 	p->attempt = (struct unifying_attempt){0};
-	return pairwin_end_attempt(&p->window, WINDOW_HOLDER);
+	return pairwin_close(&p->window);
 }
 
 bool unifying_pairing_ran_out(struct unifying_pairing *p, uint64_t now_ms)
 {
-	return pairwin_ran_out(&p->window, now_ms);
+	return pairwin_ran_out(&p->window, unifying_pairing_attempting(p), now_ms);
 }
 
 uint8_t unifying_listen_pipes(const struct unifying_pairing *p)
@@ -221,13 +223,13 @@ uint8_t unifying_earlier_pairings(const struct unifying_pairing *p, uint8_t plac
 
 bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms)
 {
-	return pairwin_is_open(&p->window, now_ms);
+	return pairwin_is_open(&p->window, unifying_pairing_attempting(p), now_ms);
 }
 
 void unifying_pairing_status(const struct unifying_pairing *p, uint64_t now_ms,
 			     struct diag_status *st)
 {
-	pairwin_status(&p->window, now_ms, st);
+	pairwin_status(&p->window, unifying_pairing_attempting(p), now_ms, st);
 }
 
 uint8_t unifying_sweep_channel(struct unifying_sweep *s, const struct unifying_pairing *p,
@@ -351,7 +353,6 @@ static size_t start(struct unifying_attempt *a, const struct unifying_receiver *
 		    uint8_t *reply, enum unifying_rx_event *event)
 {
 	if (!(frame[14] & CAP_UNIFYING) || !type_pairs(frame[13])) {
-		*a = (struct unifying_attempt){0};
 		*event = UNIFYING_RX_REFUSED;
 		return 0;
 	}
@@ -380,16 +381,11 @@ size_t unifying_pairing_rx(struct unifying_pairing *p, const struct unifying_rec
 	if (step == 1) {
 		bool repeat = unifying_pairing_attempting(p) && frame[0] == a->id;
 		uint8_t place = first_place(p, false);
-		size_t len;
 
 		if (!unifying_pairing_window_open(p, now_ms) || repeat || place == UNIFYING_NO_PLACE) {
 			return 0;
 		}
-		len = start(a, r, place, nonce, frame, now_ms, reply, event);
-		if (unifying_pairing_attempting(p)) {
-			pairwin_hold(&p->window, WINDOW_HOLDER, now_ms);
-		}
-		return len;
+		return start(a, r, place, nonce, frame, now_ms, reply, event);
 	}
 	if (step == 2 && a->state == UNIFYING_ANSWERED_1 && frame[0] == a->id) {
 		memcpy(a->device_nonce, &frame[3], UNIFYING_NONCE_LEN);

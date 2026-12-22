@@ -418,13 +418,14 @@ void unifying_session_forget(struct unifying_session *s, uint8_t place,
 	place_reset(s, place);
 	if (!unifying_has_device(&s->pairing)) {
 		struct unifying_receiver r = s->receiver;
-		struct pairwin window = s->pairing.window;
+		struct pairwin window;
 		uint8_t leds = s->leds;
 
+		out->window_closed = unifying_pairing_end_attempt(&s->pairing);
+		window = s->pairing.window;
 		unifying_session_init(s, &r);
 		s->pairing.window = window;
 		s->leds = leds;
-		out->window_closed = unifying_pairing_end_attempt(&s->pairing);
 	}
 	out->set_channel = s->channel != channel;
 	out->channel = s->channel;

@@ -10,13 +10,15 @@
 #include "pairwin.h"
 
 struct btpair {
-	/* A device holding it open waits for its passkey. */
 	struct pairwin window;
 	struct btseen seen;
 	bool has_pick;
 	/* Holds the picked device from the pick until the window opens again. */
 	struct diag_heard picked;
 	struct {
+		/* Set only while the window is open. */
+		bool awaited;
+		uint8_t slot;
 		uint32_t value;
 		bool clicked;
 		uint8_t entered;
@@ -51,8 +53,8 @@ void btpair_close(struct btpair *p);
 bool btpair_ran_out(struct btpair *p, uint64_t now_ms);
 /* Closes the window and tells the policy. */
 void btpair_paired(struct btpair *p, struct btpolicy *policy, uint8_t slot);
-/* Closes the window when the picked device refused or a device held it for its passkey; returns
- * whether it closed an open window. */
+/* Closes the window when the picked device refused or the device in slot waits for its passkey;
+ * returns whether it closed an open window. */
 bool btpair_attempt_failed(struct btpair *p, uint8_t slot, bool refused, uint64_t now_ms);
 /* Fills the status's pairing window, passkey, entered clicks and device name. */
 void btpair_status(const struct btpair *p, uint64_t now_ms, struct diag_status *st);

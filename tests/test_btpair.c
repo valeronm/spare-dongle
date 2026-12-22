@@ -275,6 +275,39 @@ static void a_clicked_passkey_holds_the_window_and_counts_the_clicks(void)
 	CHECK_EQ(status(10 * DIAG_PICK_WINDOW_MS).pairing_window, DIAG_WINDOW_CLOSED);
 }
 
+static void a_window_opened_again_no_longer_waits_for_the_passkey(void)
+{
+	start();
+	btpair_open_to_pick(&pair, 0);
+	CHECK(btpair_passkey_awaited(&pair, 0, 623, true, "MX Master 3S", 100));
+	btpair_open_to_pick(&pair, 1000);
+	CHECK_EQ(status(1000).pairing_window, DIAG_WINDOW_PICKING);
+	CHECK(!btpair_keypress(&pair, 0, BTPOLICY_KEY_ENTERED));
+	CHECK(!btpair_attempt_failed(&pair, 0, false, 1000));
+	CHECK(btpair_is_open(&pair, 1000));
+	CHECK(btpair_ran_out(&pair, 1000 + DIAG_PICK_WINDOW_MS));
+}
+
+static void a_closed_window_no_longer_waits_for_the_passkey(void)
+{
+	start();
+	btpair_open_to_pick(&pair, 0);
+	CHECK(btpair_passkey_awaited(&pair, 0, 623, true, "MX Master 3S", 100));
+	btpair_close(&pair);
+	CHECK_EQ(status(200).pairing_window, DIAG_WINDOW_CLOSED);
+	CHECK(!btpair_keypress(&pair, 0, BTPOLICY_KEY_ENTERED));
+	CHECK(!btpair_attempt_failed(&pair, 0, false, 200));
+}
+
+static void a_passkey_does_not_hold_a_window_that_has_run_out(void)
+{
+	start();
+	btpair_open_to_pick(&pair, 0);
+	CHECK(!btpair_passkey_awaited(&pair, 0, 623, true, "MX Master 3S", DIAG_PICK_WINDOW_MS));
+	CHECK(!btpair_is_open(&pair, DIAG_PICK_WINDOW_MS));
+	CHECK(btpair_ran_out(&pair, DIAG_PICK_WINDOW_MS));
+}
+
 static void a_window_counts_its_seconds_left_until_a_passkey_holds_it(void)
 {
 	struct btpolicy_advert keyboard = new_keyboard(1);
@@ -423,6 +456,9 @@ int main(void)
 	RUN(only_a_device_heard_while_picking_can_be_picked);
 	RUN(a_window_that_runs_out_reads_closed_and_forgets_the_pick);
 	RUN(a_clicked_passkey_holds_the_window_and_counts_the_clicks);
+	RUN(a_window_opened_again_no_longer_waits_for_the_passkey);
+	RUN(a_closed_window_no_longer_waits_for_the_passkey);
+	RUN(a_passkey_does_not_hold_a_window_that_has_run_out);
 	RUN(a_window_counts_its_seconds_left_until_a_passkey_holds_it);
 	RUN(the_pick_holds_while_the_picked_device_waits_for_its_passkey);
 	RUN(a_typed_passkey_counts_no_keypresses);

@@ -63,6 +63,10 @@
   it is, where it started pairing over, in Bluetooth mode with a new passkey.
 - For a dongle whose firmware is too old or too new, the tool says so and what to update, where it
   compared diagnostic protocol numbers.
+- In Unifying mode a device the dongle refuses no longer cuts off another device's pairing in progress
+  or leaves pairing open with no time limit.
+- In NuPhy and Unifying mode, opening pairing again while a device pairs no longer leaves pairing open
+  after that pairing fails, which in Unifying mode the events already showed as closed.
 - In Unifying mode the events no longer give an earlier device's events the name of the device paired
   in its place later.
 

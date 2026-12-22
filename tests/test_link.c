@@ -1156,6 +1156,44 @@ static void test_pairing_running_out_mid_attempt_is_reported_when_the_attempt_en
 	CHECK(out.pairing_expired);
 }
 
+static void test_pairing_opened_again_mid_attempt_closes_when_the_attempt_ends(void)
+{
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+
+	init_open(home);
+	deliver(&request, 0, 1000);
+	survey(surveyed, 1500);
+	open_pairing(1600);
+	CHECK_EQ(window_at(1600).pairing_window, DIAG_WINDOW_PAIRING);
+	tick(2500);
+	CHECK(out.pairing_expired);
+	CHECK(out.window_closed);
+	CHECK(!link_pairing_open(&l, 2500));
+	tick(1600 + DIAG_PAIR_WINDOW_MS);
+	CHECK(!out.window_closed);
+}
+
+static void test_forgetting_mid_attempt_closes_pairing(void)
+{
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+
+	init_open(home);
+	deliver(&request, 0, 1000);
+	link_forget(&l, 1100, &out);
+	CHECK(out.window_closed);
+	CHECK(!link_pairing_open(&l, 1100));
+}
+
+static void test_a_keyboard_going_quiet_leaves_pairing_open(void)
+{
+	init_open(home);
+	message(NUPHY_MSG_KEEPALIVE, 1, 10);
+	tick(1010);
+	CHECK(out.lost);
+	CHECK(!out.window_closed);
+	CHECK(link_pairing_open(&l, 1010));
+}
+
 static void test_a_pairing_with_no_confirm_expires(void)
 {
 	pairing_times_out_after_a_survey();
@@ -1227,6 +1265,9 @@ int main(void)
 	RUN(test_the_led_shows_pairing_while_it_is_open);
 	RUN(test_pairing_running_out_is_reported_once);
 	RUN(test_pairing_running_out_mid_attempt_is_reported_when_the_attempt_ends);
+	RUN(test_pairing_opened_again_mid_attempt_closes_when_the_attempt_ends);
+	RUN(test_forgetting_mid_attempt_closes_pairing);
+	RUN(test_a_keyboard_going_quiet_leaves_pairing_open);
 	RUN(test_a_pairing_with_no_confirm_expires);
 	RUN(test_the_paired_keyboard_sends_its_name_on_pipe_1);
 	RUN(test_a_confirmed_pairing_forgets_the_name);

@@ -56,10 +56,19 @@ static uint8_t idle_channel(const struct link *l)
 	return l->own_known ? l->home : CHAN_PAIRING;
 }
 
+static bool attempting(const struct link *l)
+{
+	return l->state == LINK_STATE_SURVEY || l->state == LINK_STATE_PAIRING || l->state == LINK_STATE_CONFIRMED;
+}
+
+static bool close_after_attempt(struct link *l)
+{
+	return attempting(l) && pairwin_close(&l->window);
+}
+
 static void go_idle(struct link *l, uint64_t now_ms, struct link_out *out)
 {
-	/* A keyboard holds the window only while it pairs. */
-	out->window_closed |= pairwin_end_attempt(&l->window, 0);
+	out->window_closed |= close_after_attempt(l);
 	l->state = LINK_STATE_IDLE;
 	l->suspends_sent = 0;
 	l->slot_start_ms = now_ms;
@@ -113,8 +122,8 @@ void link_forget(struct link *l, uint64_t now_ms, struct link_out *out)
 	}
 	l->host_leds = kept.host_leds;
 	l->host_suspended = kept.host_suspended;
+	out->window_closed |= close_after_attempt(&kept);
 	l->window = kept.window;
-	out->window_closed |= pairwin_end_attempt(&l->window, 0);
 }
 
 void link_record_of(const struct link *l, struct link_record *out)
@@ -137,11 +146,6 @@ static void offer(struct link *l, struct link_out *out)
 	reply_pairing(l, out);
 }
 
-static bool attempting(const struct link *l)
-{
-	return l->state == LINK_STATE_SURVEY || l->state == LINK_STATE_PAIRING || l->state == LINK_STATE_CONFIRMED;
-}
-
 static void on_pairing_message(struct link *l, const struct nuphy_msg *m, uint64_t now_ms,
 			       struct link_out *out)
 {
@@ -156,8 +160,7 @@ static void on_pairing_message(struct link *l, const struct nuphy_msg *m, uint64
 		l->last_rx_ms = now_ms;
 	}
 	if (m->tag == NUPHY_MSG_PAIR_REQUEST) {
-		if (l->state == LINK_STATE_IDLE &&
-		    pairwin_hold(&l->window, 0, now_ms)) {
+		if (l->state == LINK_STATE_IDLE && link_pairing_open(l, now_ms)) {
 			memcpy(l->requester_id, ids->keyboard, NUPHY_ID_LEN);
 			l->last_rx_ms = now_ms;
 			if (next_offer_ready(l, now_ms)) {
@@ -317,7 +320,7 @@ void link_tick(struct link *l, uint64_t now_ms, struct link_out *out)
 	case LINK_STATE_SURVEY:
 		break;
 	}
-	out->window_closed |= pairwin_ran_out(&l->window, now_ms);
+	out->window_closed |= pairwin_ran_out(&l->window, attempting(l), now_ms);
 }
 
 void link_replies_dropped(struct link *l, uint64_t now_ms)
@@ -345,12 +348,12 @@ void link_open_pairing(struct link *l, uint64_t now_ms)
 
 void link_window_status(const struct link *l, uint64_t now_ms, struct diag_status *st)
 {
-	pairwin_status(&l->window, now_ms, st);
+	pairwin_status(&l->window, attempting(l), now_ms, st);
 }
 
 bool link_pairing_open(const struct link *l, uint64_t now_ms)
 {
-	return pairwin_is_open(&l->window, now_ms);
+	return pairwin_is_open(&l->window, attempting(l), now_ms);
 }
 
 bool link_channels_allowed(const uint8_t channels[LINK_OWN_CHANNELS])

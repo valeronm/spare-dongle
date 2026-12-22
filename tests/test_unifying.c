@@ -579,6 +579,22 @@ static void test_the_window_stays_open_while_an_attempt_outlasts_it(void)
 	CHECK(!unifying_pairing_window_open(&p, 29990 + UNIFYING_PAIRING_TIMEOUT_MS + 1));
 }
 
+static void test_a_refused_request_leaves_the_attempt_and_its_window(void)
+{
+	struct unifying_pairing p = open_pairing();
+	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
+	enum unifying_rx_event ev;
+
+	request_1(f, 0xe1, 0x05);
+	feed(&p, f, sizeof(f), 0, reply);
+	request_1(f, 0xe8, 0x01);
+	CHECK_EQ(feed_ev(&p, f, sizeof(f), 10, reply, &ev), 0);
+	CHECK_EQ(ev, UNIFYING_RX_REFUSED);
+	CHECK_EQ(window_of(&p, 10).pairing_window, DIAG_WINDOW_PAIRING);
+	CHECK(unifying_pairing_expired(&p, UNIFYING_PAIRING_TIMEOUT_MS + 1));
+	CHECK(!unifying_pairing_window_open(&p, UNIFYING_PAIRING_TIMEOUT_MS + 1));
+}
+
 static void test_a_closed_window_ends_the_attempt_it_held(void)
 {
 	struct unifying_pairing p = open_pairing();
@@ -697,7 +713,9 @@ static void test_a_refused_request_during_an_attempt_keeps_the_paired_device(voi
 	CHECK(unifying_has_device(&p));
 	CHECK_MEM(&p.devices[0], &d, sizeof(d));
 	request_3(f, 0x00);
-	CHECK_EQ(feed_ev(&p, f, sizeof(f), 1030, reply, &ev), 0);
+	CHECK_EQ(feed_ev(&p, f, sizeof(f), 1030, reply, &ev), 10);
+	CHECK_EQ(ev, UNIFYING_RX_PAIRED);
+	CHECK(p.stored[1]);
 	CHECK_MEM(&p.devices[0], &d, sizeof(d));
 }
 
@@ -3473,6 +3491,44 @@ static void test_a_window_is_reported_closed_when_the_attempt_it_outlasted_expir
 	CHECK(!tick.window_closed);
 }
 
+static void test_a_window_opened_again_during_an_attempt_closes_when_it_expires(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct tick_result tick;
+	uint8_t f[UNIFYING_FRAME_MAX];
+	uint64_t expiry = 1000 + UNIFYING_PAIRING_TIMEOUT_MS + 1;
+
+	session_paired(&s);
+	unifying_session_open_pairing(&s, 0);
+	request_1(f, 0xe1, 0x05);
+	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 1000, nonce, NULL, &out);
+	unifying_session_open_pairing(&s, 1010);
+	CHECK_EQ(window_of(&s.pairing, 1010).pairing_window, DIAG_WINDOW_PAIRING);
+	tick_unqueued(&s, expiry, &tick);
+	CHECK(tick.attempt_expired);
+	CHECK(tick.window_closed);
+	CHECK(!unifying_pairing_window_open(&s.pairing, expiry));
+	tick_unqueued(&s, 1010 + DIAG_PAIR_WINDOW_MS, &tick);
+	CHECK(!tick.window_closed);
+}
+
+static void test_forgetting_the_last_device_mid_attempt_closes_pairing(void)
+{
+	struct unifying_session s;
+	struct unifying_frame_out out;
+	struct unifying_forget_out forgotten;
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	session_paired(&s);
+	unifying_session_open_pairing(&s, 0);
+	request_1(f, 0xe1, 0x05);
+	unifying_session_frame(&s, UNIFYING_PIPE_PAIRING, f, sizeof(f), 0, 1000, nonce, NULL, &out);
+	unifying_session_forget(&s, 0, &forgotten);
+	CHECK(forgotten.window_closed);
+	CHECK(!unifying_pairing_window_open(&s.pairing, 1000));
+}
+
 static void test_pairing_stays_open_when_the_keyboard_is_heard(void)
 {
 	struct unifying_session s;
@@ -5007,6 +5063,7 @@ int main(void)
 	RUN(test_request_1_before_pairing_opens_is_ignored);
 	RUN(test_the_window_runs_30_s_from_opening);
 	RUN(test_the_window_stays_open_while_an_attempt_outlasts_it);
+	RUN(test_a_refused_request_leaves_the_attempt_and_its_window);
 	RUN(test_a_closed_window_ends_the_attempt_it_held);
 	RUN(test_pairing_closes_the_window);
 	RUN(test_a_paired_dongle_holds_its_channel_with_pairing_closed_or_open);
@@ -5164,6 +5221,8 @@ int main(void)
 	RUN(test_an_expired_attempt_reports_the_step_it_reached);
 	RUN(test_a_window_is_not_reported_closed_while_an_attempt_finishes);
 	RUN(test_a_window_is_reported_closed_when_the_attempt_it_outlasted_expires);
+	RUN(test_a_window_opened_again_during_an_attempt_closes_when_it_expires);
+	RUN(test_forgetting_the_last_device_mid_attempt_closes_pairing);
 	RUN(test_pairing_stays_open_when_the_keyboard_is_heard);
 	RUN(test_a_session_with_no_keyboard_closes_pairing_after_30_s);
 	RUN(test_silence_after_pairing_another_keyboard_counts_from_its_last_frame);

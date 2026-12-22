@@ -39,7 +39,7 @@ struct link_out {
 	/* Nonzero when this packet ended a gap. */
 	uint32_t gap_ms;
 	uint8_t gap_channel;
-	/* Pairing ran out with nothing paired, once any attempt in progress had ended. */
+	/* Pairing closed with nothing paired: its time ran out or an attempt ended unpaired. */
 	bool window_closed;
 	/* A pair reply went unconfirmed. */
 	bool pairing_expired;
@@ -123,7 +123,7 @@ void link_replies_dropped(struct link *l, uint64_t now_ms);
 void link_set_host_leds(struct link *l, uint8_t leds);
 void link_set_host_suspended(struct link *l, bool suspended);
 void link_open_pairing(struct link *l, uint64_t now_ms);
-/* True past the window's time while a keyboard holds it open. */
+/* True past the window's time while a keyboard pairs. */
 bool link_pairing_open(const struct link *l, uint64_t now_ms);
 /* The window is DIAG_WINDOW_PAIRING while a keyboard pairs, even past the window's time. */
 void link_window_status(const struct link *l, uint64_t now_ms, struct diag_status *st);

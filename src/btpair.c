@@ -7,7 +7,6 @@ enum btpair_state {
 	/* The new devices heard are listed until the user picks one. */
 	BTPAIR_PICKING,
 	BTPAIR_PICKED,
-	/* A device waits for its passkey and holds the window open until its attempt ends. */
 	BTPAIR_PASSKEY,
 };
 
@@ -19,16 +18,17 @@ void btpair_init(struct btpair *p)
 void btpair_open_to_pick(struct btpair *p, uint64_t now_ms)
 {
 	pairwin_open(&p->window, DIAG_PICK_WINDOW_MS, now_ms);
+	p->passkey.awaited = false;
 	p->has_pick = false;
 	btseen_clear(&p->seen);
 }
 
 static enum btpair_state btpair_state(const struct btpair *p, uint64_t now_ms)
 {
-	if (!pairwin_is_open(&p->window, now_ms)) {
+	if (!pairwin_is_open(&p->window, p->passkey.awaited, now_ms)) {
 		return BTPAIR_CLOSED;
 	}
-	if (pairwin_holder(&p->window) != DEVICE_NO_SLOT) {
+	if (p->passkey.awaited) {
 		return BTPAIR_PASSKEY;
 	}
 	return p->has_pick ? BTPAIR_PICKED : BTPAIR_PICKING;
@@ -108,9 +108,11 @@ bool btpair_pick_sole(struct btpair *p, uint64_t now_ms)
 bool btpair_passkey_awaited(struct btpair *p, uint8_t slot, uint32_t passkey, bool clicked,
 			    const char *name, uint64_t now_ms)
 {
-	if (!pairwin_hold(&p->window, slot, now_ms)) {
+	if (!btpair_is_open(p, now_ms)) {
 		return false;
 	}
+	p->passkey.awaited = true;
+	p->passkey.slot = slot;
 	p->passkey.value = passkey;
 	p->passkey.clicked = clicked;
 	p->passkey.entered = 0;
@@ -135,9 +137,14 @@ static uint8_t entered(uint8_t n, enum btpolicy_keypress keypress)
 	}
 }
 
+static bool awaits_passkey(const struct btpair *p, uint8_t slot)
+{
+	return p->passkey.awaited && p->passkey.slot == slot;
+}
+
 bool btpair_keypress(struct btpair *p, uint8_t slot, enum btpolicy_keypress keypress)
 {
-	if (pairwin_holder(&p->window) != slot || !p->passkey.clicked) {
+	if (!awaits_passkey(p, slot) || !p->passkey.clicked) {
 		return false;
 	}
 	p->passkey.entered = entered(p->passkey.entered, keypress);
@@ -146,12 +153,13 @@ bool btpair_keypress(struct btpair *p, uint8_t slot, enum btpolicy_keypress keyp
 
 void btpair_close(struct btpair *p)
 {
+	p->passkey.awaited = false;
 	pairwin_close(&p->window);
 }
 
 bool btpair_ran_out(struct btpair *p, uint64_t now_ms)
 {
-	return pairwin_ran_out(&p->window, now_ms);
+	return pairwin_ran_out(&p->window, p->passkey.awaited, now_ms);
 }
 
 void btpair_paired(struct btpair *p, struct btpolicy *policy, uint8_t slot)
@@ -162,11 +170,11 @@ void btpair_paired(struct btpair *p, struct btpolicy *policy, uint8_t slot)
 
 bool btpair_attempt_failed(struct btpair *p, uint8_t slot, bool refused, uint64_t now_ms)
 {
-	if (refused && pairwin_is_open(&p->window, now_ms)) {
+	if (awaits_passkey(p, slot) || (refused && btpair_is_open(p, now_ms))) {
 		btpair_close(p);
 		return true;
 	}
-	return pairwin_end_attempt(&p->window, slot);
+	return false;
 }
 
 void btpair_status(const struct btpair *p, uint64_t now_ms, struct diag_status *st)
@@ -177,7 +185,7 @@ void btpair_status(const struct btpair *p, uint64_t now_ms, struct diag_status *
 	st->passkey = 0;
 	st->passkey_entered = 0;
 	st->sole_left_s = 0;
-	pairwin_status(&p->window, now_ms, st);
+	pairwin_status(&p->window, p->passkey.awaited, now_ms, st);
 	memset(st->pairing_name, 0, sizeof(st->pairing_name));
 	switch (btpair_state(p, now_ms)) {
 	case BTPAIR_CLOSED:

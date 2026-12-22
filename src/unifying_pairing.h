@@ -111,10 +111,10 @@ uint8_t unifying_octet_place(uint8_t octet);
  * what the frame did.
  * nonce is copied in when Request 1 starts an attempt, so it must be one no earlier attempt used.
  * A repeat of an answered request gets 0, since ESB keeps its reply queued until the device moves
- * on. A Request 1 from anything but a Unifying-compatible keyboard, mouse, trackball or touchpad
- * discards any attempt in progress. Request 1 starts an attempt on the lowest empty place and is
- * ignored when none is empty; Request 3 stores the device there. A Request 1 is ignored while the
- * window is closed; Requests 2 and 3 are not.
+ * on. Request 1 is ignored while the window is closed or no place is empty; Requests 2 and 3 are
+ * taken with the window closed. A Request 1 from anything but a Unifying-compatible keyboard,
+ * mouse, trackball or touchpad is refused and leaves any attempt in progress as it was. Any other
+ * starts an attempt on the lowest empty place, and Request 3 stores the device there.
  */
 size_t unifying_pairing_rx(struct unifying_pairing *p, const struct unifying_receiver *r,
 			   const uint8_t nonce[UNIFYING_NONCE_LEN], const struct unifying_frame *f,
@@ -137,13 +137,14 @@ uint8_t unifying_sweep_channel(struct unifying_sweep *s, const struct unifying_p
 /* False, with the window left closed, when every place is stored. */
 bool unifying_pairing_open(struct unifying_pairing *p, uint64_t now_ms);
 
-/* Closes the window and drops an attempt it held. */
+/* Closes the window and drops a running attempt. */
 void unifying_pairing_close(struct unifying_pairing *p);
-/* Drops the attempt, closing the window it held; returns whether it closed one. */
+/* Drops a running attempt and closes its window, and does nothing when none runs; returns whether
+ * it closed an open window. */
 bool unifying_pairing_end_attempt(struct unifying_pairing *p);
 /* Returns true once when a window that was open has passed its length, and closes it. */
 bool unifying_pairing_ran_out(struct unifying_pairing *p, uint64_t now_ms);
-/* The window is open, or an attempt holds it past its time. */
+/* True past the window's time while a device pairs. */
 bool unifying_pairing_window_open(const struct unifying_pairing *p, uint64_t now_ms);
 /* The window is DIAG_WINDOW_PAIRING while a device pairs, even past the window's time. */
 void unifying_pairing_status(const struct unifying_pairing *p, uint64_t now_ms,
