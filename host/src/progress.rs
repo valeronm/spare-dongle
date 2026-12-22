@@ -40,18 +40,18 @@ struct Sent {
 /// What a run is doing and how long it has left, from the times its stages are expected to take
 /// and, once a tenth of the image is sent, from the speed of the upload. Times count from the
 /// run's start.
-pub(super) struct Timeline {
+pub struct Timeline {
     stages: Vec<Expected>,
     at: usize,
     entered: Duration,
     sent: Option<Sent>,
     drive_expected: bool,
-    /// A stage's overrun must not move the bar, even after the run has left that stage.
+    /// A stage's overrun must not move `percent`, even after the run has left that stage.
     late: Duration,
     percent: u8,
 }
 
-pub(super) struct Shown {
+pub struct Shown {
     pub percent: u8,
     pub doing: &'static str,
     pub left: Duration,
@@ -213,7 +213,7 @@ impl Timeline {
     }
 }
 
-pub(super) fn left_text(left: Duration) -> String {
+pub fn left_text(left: Duration) -> String {
     match left.as_secs_f64().round() as u64 {
         0 => "almost done".into(),
         secs => format!("about {secs} s left"),

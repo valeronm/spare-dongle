@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use diagclient::{PRODUCT, TOOL, device, protocol};
 
 use protocol::{Action, Protocol, ZephyrBoard};
-use spare_dongle_host::{board, convert, dfu, dongle, flashing, images, seen, uf2};
+use spare_dongle_host::{board, convert, dongle, flashing, images, seen, uf2};
 
 #[derive(Parser)]
 #[command(version, about)]

@@ -8,13 +8,13 @@ use ratatui::{
 };
 
 use super::draw::{BOLD, padded, toned};
-use super::progress::{Shown, left_text};
 use super::{TAB_HINT, sections};
 use crate::format::{
     Tone, action_question, board_facts, firmware_facts, forget_question, reset_causes,
     switch_question, version,
 };
 use crate::protocol::{Action, Protocol, ProtocolInfo as _, Running, Status, StoredDevice};
+use spare_dongle_host::progress::{Shown, left_text};
 
 #[derive(Clone)]
 pub(super) enum Prompt {

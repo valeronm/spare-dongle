@@ -26,6 +26,50 @@ pub fn udev_command() -> String {
     format!("{} udev", crate::TOOL)
 }
 
+pub struct UdevCommand {
+    pub argv: Vec<String>,
+    pub input: Option<&'static str>,
+}
+
+/// To be run as root, in order.
+pub fn udev_install_commands() -> [UdevCommand; 3] {
+    let command = |args: &[&str], input| UdevCommand {
+        argv: args.iter().map(|a| a.to_string()).collect(),
+        input,
+    };
+    let rules = format!("/etc/udev/rules.d/70-{}.rules", crate::TOOL);
+    [
+        command(&["tee", &rules], Some(UDEV_RULE)),
+        command(&["udevadm", "control", "--reload"], None),
+        command(
+            &[
+                "udevadm",
+                "trigger",
+                "--subsystem-match=hidraw",
+                "--subsystem-match=tty",
+            ],
+            None,
+        ),
+    ]
+}
+
+/// `udev_install_commands` as one command, for a program that asks for root once.
+pub fn udev_install_script() -> UdevCommand {
+    let script = udev_install_commands()
+        .map(|c| {
+            let line = c.argv.join(" ");
+            match c.input {
+                Some(_) => format!("{line} > /dev/null"),
+                None => line,
+            }
+        })
+        .join(" && ");
+    UdevCommand {
+        argv: vec!["sh".into(), "-c".into(), script],
+        input: Some(UDEV_RULE),
+    }
+}
+
 /// The device node at `path` cannot be opened for reading and writing.
 #[derive(Debug)]
 pub struct NoAccess {
@@ -109,5 +153,49 @@ mod tests {
         let err = err.unwrap_err().to_string();
         assert!(err.contains(path), "{err}");
         assert!(err.contains("run spare-dongle udev"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod udev_tests {
+    use super::*;
+
+    #[test]
+    fn the_rule_goes_into_udevs_rules_first() {
+        let [write, ..] = udev_install_commands();
+        assert_eq!(
+            write.argv,
+            ["tee", "/etc/udev/rules.d/70-spare-dongle.rules"]
+        );
+        assert_eq!(write.input, Some(UDEV_RULE));
+    }
+
+    #[test]
+    fn the_script_stops_at_the_first_command_that_fails() {
+        let script = udev_install_script();
+        assert_eq!(
+            script.argv,
+            [
+                "sh",
+                "-c",
+                "tee /etc/udev/rules.d/70-spare-dongle.rules > /dev/null \
+                 && udevadm control --reload \
+                 && udevadm trigger --subsystem-match=hidraw --subsystem-match=tty"
+            ]
+        );
+        assert_eq!(script.input, Some(UDEV_RULE));
+    }
+
+    #[test]
+    fn no_argument_needs_quoting_in_the_script() {
+        for arg in udev_install_commands().iter().flat_map(|c| &c.argv) {
+            assert!(
+                !arg.is_empty()
+                    && arg
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "/._=-".contains(c)),
+                "{arg}"
+            );
+        }
     }
 }

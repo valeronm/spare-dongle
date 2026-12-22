@@ -16,6 +16,7 @@ use crate::seen::Speaks;
 use crate::style::BOLT_COLOR;
 use chrono::{DateTime, Local, TimeZone};
 use ratatui::{Terminal, backend::TestBackend};
+use spare_dongle_host::progress;
 
 fn update_parts(
     identity: Option<&crate::protocol::Identity>,

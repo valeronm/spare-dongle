@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use spare_dongle_host::access::UDEV_RULE;
+use spare_dongle_host::access::udev_install_commands;
 
 /// Rust starts with SIGPIPE ignored, which turns a closed output pipe into a println! panic.
 #[cfg(unix)]
@@ -12,27 +12,11 @@ pub fn restore_sigpipe() {
 #[cfg(not(unix))]
 pub fn restore_sigpipe() {}
 
-/// The commands that install the rule, as their arguments and what each reads on stdin.
 fn udev_argv() -> [(Vec<String>, Option<&'static str>); 3] {
-    let args = |args: &[&str]| args.iter().map(|a| a.to_string()).collect();
-    let tool = crate::TOOL;
-    [
-        (
-            args(&["sudo", "tee", &format!("/etc/udev/rules.d/70-{tool}.rules")]),
-            Some(UDEV_RULE),
-        ),
-        (args(&["sudo", "udevadm", "control", "--reload"]), None),
-        (
-            args(&[
-                "sudo",
-                "udevadm",
-                "trigger",
-                "--subsystem-match=hidraw",
-                "--subsystem-match=tty",
-            ]),
-            None,
-        ),
-    ]
+    udev_install_commands().map(|c| {
+        let argv = std::iter::once("sudo".to_string()).chain(c.argv).collect();
+        (argv, c.input)
+    })
 }
 
 /// Runs the commands that install the rule, in the terminal so that sudo can ask for the
@@ -63,6 +47,7 @@ pub fn install_udev_rule() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use spare_dongle_host::access::UDEV_RULE;
 
     #[test]
     fn sudo_writes_the_rule_into_udevs_rules_with_tee() {

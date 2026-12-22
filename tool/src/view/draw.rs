@@ -1252,7 +1252,7 @@ pub(super) fn draw_progress(
     behind: &Buffer,
     title: &str,
     changes: &[String],
-    shown: &super::progress::Shown,
+    shown: &spare_dongle_host::progress::Shown,
 ) {
     for at in f.area().intersection(behind.area).positions() {
         f.buffer_mut()[at] = behind[at].clone();

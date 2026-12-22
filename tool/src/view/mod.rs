@@ -14,14 +14,13 @@ use ratatui::{
 mod draw;
 mod history;
 mod modal;
-mod progress;
 #[cfg(test)]
 mod tests;
 
 use draw::*;
 use history::*;
 use modal::*;
-use progress::Timeline;
+use spare_dongle_host::progress::Timeline;
 
 use crate::device::{Device, Lost, Transport};
 use crate::format::{
