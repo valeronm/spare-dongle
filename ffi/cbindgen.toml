@@ -14,6 +14,7 @@ extra_bindings = ["diagwire", "report", "hidmap", "hidkeys", "nuphy"]
 include = [
   "Command", "Entry", "ErrorCode", "Protocol", "DeviceKind", "Window", "Charging", "Loader",
   "EventType", "Divert", "Wheel", "Refused", "Forgotten", "Up", "Moved", "Phy", "ImageIdent",
+  "CrashReason",
 ]
 
 [export.rename]
@@ -48,6 +49,7 @@ include = [
 "Wheel" = "history_wheel"
 "Refused" = "history_refused"
 "Forgotten" = "history_forgotten"
+"CrashReason" = "crash_reason"
 "Up" = "history_up"
 "Moved" = "history_moved"
 "DeviceKind" = "device_kind"

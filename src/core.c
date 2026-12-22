@@ -276,6 +276,8 @@ bool core_take_radio_noise(struct noise_tally *t, int *home)
 
 void core_start_history(const struct core_loop *l)
 {
+	struct crash crash;
+
 	loop = l;
 	for (int s = 0; s < DEVICE_SLOTS; s++) {
 		last_input_ms[s] = -1;
@@ -284,6 +286,13 @@ void core_start_history(const struct core_loop *l)
 	log_event(DEVICE_NO_SLOT, DEVICE_NO_KIND,
 		  (struct diag_detail){.tag = DIAG_DETAIL_BOOT,
 				       .BOOT = {.reset_cause = boot_reset_cause}});
+	if (boot_take_crash(&crash)) {
+		printk("crashed before this boot: reason %u at 0x%08x\n", crash.reason, crash.pc);
+		log_event(DEVICE_NO_SLOT, DEVICE_NO_KIND,
+			  (struct diag_detail){
+				  .tag = DIAG_DETAIL_CRASH,
+				  .CRASH = {.reason = crash.reason, .pc = crash.pc}});
+	}
 }
 
 void core_count(enum core_counter c)

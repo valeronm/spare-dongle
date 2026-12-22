@@ -9,6 +9,7 @@ set(SPARE_DONGLE_PORTABLE_SOURCES
   ${_portable_src}/btseen.c
   ${_portable_src}/chanpick.c
   ${_portable_src}/chanwatch.c
+  ${_portable_src}/crash.c
   ${_portable_src}/hidchan.c
   ${_portable_src}/hidpp.c
   ${_portable_src}/history.c

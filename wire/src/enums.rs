@@ -247,6 +247,7 @@ pub enum EventType {
     KeyboardForgotten,
     /// 0x1c is unassigned.
     BtNotForgotten = 0x1d,
+    Crash,
 }
 
 codes!(EventType {
@@ -278,6 +279,7 @@ codes!(EventType {
     BtPasskeyAwaited,
     KeyboardForgotten,
     BtNotForgotten,
+    Crash,
 });
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -322,6 +324,30 @@ pub enum Refused {
 }
 
 codes!(Refused { ByKeyboard });
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CrashReason {
+    Other,
+    MemoryFault,
+    BusFault,
+    UsageFault,
+    StackOverflow,
+    UnhandledInterrupt,
+    Oops,
+    Panic,
+}
+
+codes!(CrashReason {
+    Other,
+    MemoryFault,
+    BusFault,
+    UsageFault,
+    StackOverflow,
+    UnhandledInterrupt,
+    Oops,
+    Panic,
+});
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]

@@ -20,8 +20,8 @@ pub use codec::{
     encode_noise, encode_watch,
 };
 pub use enums::{
-    Charging, Command, DeviceKind, Divert, Entry, ErrorCode, EventType, Forgotten, Loader, Moved,
-    Phy, Protocol, Refused, Up, Wheel, Window,
+    Charging, Command, CrashReason, DeviceKind, Divert, Entry, ErrorCode, EventType, Forgotten,
+    Loader, Moved, Phy, Protocol, Refused, Up, Wheel, Window,
 };
 pub use event::{Detail, EVENT_ADDR_LEN, Event, since_input_s};
 pub use frame::{
@@ -40,7 +40,7 @@ pub use image::{
 /// `Status`, `Bootloader` and `Board`, the code of `UnknownCommand`, this version as a status's
 /// first byte, `Board`'s format 1, 2 and 3 replies, and the first format of an image's
 /// `ImageIdent`.
-pub const VERSION: u8 = 10;
+pub const VERSION: u8 = 11;
 pub const REPORT_LEN: usize = 64;
 pub const HEADER_LEN: usize = 4;
 pub const CHUNK: usize = REPORT_LEN - HEADER_LEN;

@@ -1,3 +1,4 @@
+#include <zephyr/fatal.h>
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/reboot.h>
@@ -44,6 +45,46 @@ static int start_healthy_timer(void)
 }
 
 SYS_INIT(start_healthy_timer, APPLICATION, 0);
+
+static volatile struct crash_trace *const crash_trace =
+	(volatile struct crash_trace *)DT_REG_ADDR(DT_NODELABEL(crash_trace));
+BUILD_ASSERT(sizeof(struct crash_trace) <= DT_REG_SIZE(DT_NODELABEL(crash_trace)));
+
+static enum crash_reason reason_of(unsigned int zephyr_reason)
+{
+	switch (zephyr_reason) {
+	case K_ERR_ARM_MEM_GENERIC ... K_ERR_ARM_MEM_FP_LAZY_STATE_PRESERVATION:
+		return CRASH_REASON_MEMORY_FAULT;
+	case K_ERR_ARM_BUS_GENERIC ... K_ERR_ARM_BUS_FP_LAZY_STATE_PRESERVATION:
+		return CRASH_REASON_BUS_FAULT;
+	case K_ERR_STACK_CHK_FAIL:
+	case K_ERR_ARM_USAGE_STACK_OVERFLOW:
+		return CRASH_REASON_STACK_OVERFLOW;
+	case K_ERR_ARM_USAGE_GENERIC ... K_ERR_ARM_USAGE_UNALIGNED_ACCESS:
+	case K_ERR_ARM_USAGE_NO_COPROCESSOR ... K_ERR_ARM_USAGE_UNDEFINED_INSTRUCTION:
+		return CRASH_REASON_USAGE_FAULT;
+	case K_ERR_SPURIOUS_IRQ:
+		return CRASH_REASON_UNHANDLED_INTERRUPT;
+	case K_ERR_KERNEL_OOPS:
+		return CRASH_REASON_OOPS;
+	case K_ERR_KERNEL_PANIC:
+		return CRASH_REASON_PANIC;
+	default:
+		return CRASH_REASON_OTHER;
+	}
+}
+
+void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
+{
+	crash_keep(crash_trace, reason_of(reason), esf ? esf->basic.pc : 0);
+	/* A crash before the watchdog starts would otherwise hang the board. */
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
+bool boot_take_crash(struct crash *out)
+{
+	return crash_take(crash_trace, out);
+}
 
 void boot_restart(void)
 {

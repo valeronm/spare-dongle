@@ -47,8 +47,15 @@
 	 * bootloader counts the firmware's starts. */
 	boot_count: memory@2003ff00 {
 		compatible = "zephyr,memory-region";
-		reg = <0x2003ff00 0x100>;
+		reg = <0x2003ff00 0x10>;
 		zephyr,memory-region = "BOOT_COUNT";
+	};
+
+	/* SpareDongle's bootloader leaves this RAM alone; a stock one can overwrite it. */
+	crash_trace: memory@2003ff10 {
+		compatible = "zephyr,memory-region";
+		reg = <0x2003ff10 0xf0>;
+		zephyr,memory-region = "CRASH_TRACE";
 	};
 };
 

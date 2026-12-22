@@ -6,9 +6,12 @@
 
 - Unifying mode pairs mice, trackballs and touchpads beside keyboards, up to six devices in all, and
   scrolls in high resolution with a Logitech mouse that can; only the M720 Triathlon was tested.
+- The events show a crash of the dongle's firmware, with its reason and the address of the code, after
+  the restart it causes; a stock bootloader can lose it.
 
 ### Changed
 
+- The diagnostic protocol is now 11, so the 0.15.0 tool and earlier can only `flash` new firmware.
 - A Unifying dongle no longer uses channel 32, where the M720 Triathlon's pointer moves in jerks, and
   `move 32` is refused.
 - In Unifying mode a device paired again replaces its earlier pairing, which stayed listed until it

@@ -36,6 +36,7 @@ fn numbers_match_fixtures() {
     assert_eq!(numbers(&Divert::ALL), fixture("divert-outcomes.hex"));
     assert_eq!(numbers(&Wheel::ALL), fixture("wheel-outcomes.hex"));
     assert_eq!(numbers(&Forgotten::ALL), fixture("forget-causes.hex"));
+    assert_eq!(numbers(&CrashReason::ALL), fixture("crash-reasons.hex"));
     assert_eq!(numbers(&Window::ALL), fixture("windows.hex"));
     assert_eq!(
         [BUSY_DBM as u8, STRONG_DBM as u8].to_vec(),
@@ -647,6 +648,10 @@ fn every_detail() -> Vec<Detail> {
             cause: Forgotten::PairedAgain as u8,
         },
         Detail::BtNotForgotten { addr },
+        Detail::Crash {
+            reason: CrashReason::StackOverflow as u8,
+            pc: 0x0003_a1c4,
+        },
     ]
 }
 

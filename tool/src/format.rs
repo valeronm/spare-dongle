@@ -5,9 +5,9 @@ use crate::flashing::Flashing;
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, AddrParts, AskedParams, AwaitedPasskey, BUSY_DBM, Battery, Bootloader, ChargeState,
-    Detail, DeviceKind, Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice, Latency, Link,
-    LinkParams, Moved, Noise, Pairing, PairingWindow, PasskeyEntry, Phy, Protocol, Running,
-    STRONG_DBM, Slot, SoftDevice, Status, StoredDevice, Up, Watch, Wheel, bucket_floor,
+    CrashReason, Detail, DeviceKind, Divert, EVENT_ADDR_LEN, Event, Forgotten, HeardDevice,
+    Latency, Link, LinkParams, Moved, Noise, Pairing, PairingWindow, PasskeyEntry, Phy, Protocol,
+    Running, STRONG_DBM, Slot, SoftDevice, Status, StoredDevice, Up, Watch, Wheel, bucket_floor,
 };
 
 fn plain(text: impl Into<String>) -> (String, Tone) {
@@ -943,6 +943,19 @@ pub fn reset_causes(bits: u32) -> String {
     }
 }
 
+fn crash_reason(code: u8) -> &'static str {
+    match CrashReason::from_code(code) {
+        Some(CrashReason::MemoryFault) => "memory fault",
+        Some(CrashReason::BusFault) => "bus fault",
+        Some(CrashReason::UsageFault) => "usage fault",
+        Some(CrashReason::StackOverflow) => "stack overflow",
+        Some(CrashReason::UnhandledInterrupt) => "unhandled interrupt",
+        Some(CrashReason::Oops) => "kernel oops",
+        Some(CrashReason::Panic) => "kernel panic",
+        Some(CrashReason::Other) | None => "unknown error",
+    }
+}
+
 pub fn reset_by(bits: u32) -> String {
     format!("reset by {}", reset_causes(bits))
 }
@@ -1199,6 +1212,12 @@ fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
     match e.detail {
         Ok(Detail::Boot { reset_cause }) => {
             format!("booted, {}", reset_by(reset_cause))
+        }
+        Ok(Detail::Crash { reason, pc }) => {
+            format!(
+                "crashed before this boot: {} at {pc:#010x}",
+                crash_reason(reason)
+            )
         }
         Ok(Detail::Paired {
             own: [a, b, c],
@@ -1757,7 +1776,7 @@ mod tests {
     #[test]
     fn a_flash_of_firmware_in_a_newer_protocol_says_to_update_the_tool() {
         assert_eq!(
-            flashed(Err(read_status(&status_in_protocol(11))
+            flashed(Err(read_status(&status_in_protocol(diagwire::VERSION + 1))
                 .unwrap()
                 .unwrap_err())),
             "flashed; the dongle's firmware is too new for this tool; update spare-dongle to use it"
@@ -1785,6 +1804,21 @@ mod tests {
         assert_eq!(
             event_address(&got),
             address(addr[1..].iter().rev().copied())
+        );
+    }
+
+    #[test]
+    fn tells_a_crash_with_its_reason_and_address() {
+        let s = status_of(Protocol::Bluetooth);
+        let crash =
+            |reason| describe_event(&event(EventType::Crash, reason, 0, 0, 0x0003_a1c4), &s, &[]);
+        assert_eq!(
+            crash(CrashReason::MemoryFault as u8),
+            "crashed before this boot: memory fault at 0x0003a1c4"
+        );
+        assert_eq!(
+            crash(200),
+            "crashed before this boot: unknown error at 0x0003a1c4"
         );
     }
 

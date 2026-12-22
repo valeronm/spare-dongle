@@ -6,9 +6,9 @@
   `src/protocol.*`, `src/pairwin.*`, `src/unifying.*`, `src/unifying_pairing.*`, `src/chanwatch.*`,
   `src/hidmap.*`, `src/hidkeys.*`, `src/hidpp.*`, `src/hidpp_transport.h`, `src/hidchan.*`,
   `src/btpolicy.*`, `src/btpair.*`, `src/hostpair.*`, `src/receiver.*`, `src/btlist.*`,
-  `src/rcvtable.*`, `src/btseen.*`, `src/bootinfo.*`, `src/blink.*`, `src/radiogap.*`,
-  `src/survey.*`, `src/chanmove.h` and `src/device.h` include only the C standard library, each
-  other and the header `ffi` generates.
+  `src/rcvtable.*`, `src/btseen.*`, `src/bootinfo.*`, `src/blink.*`, `src/crash.*`,
+  `src/radiogap.*`, `src/survey.*`, `src/chanmove.h` and `src/device.h` include only the C
+  standard library, each other and the header `ffi` generates.
   Their tests build them with the host compiler, where no Zephyr, nrfx or ESB header exists.
 - The `hidmap`, `hidkeys` and `nuphy` crates read the report map, the input reports and the radio
   frames of any device in range, and a panic restarts the board, so they answer every input with a

@@ -134,6 +134,13 @@ pub enum Detail {
     BtNotForgotten {
         addr: [u8; EVENT_ADDR_LEN],
     },
+    /// The crash that led to the restart before this boot.
+    Crash {
+        /// A `CrashReason`.
+        reason: u8,
+        /// 0 when the crash left no exception frame.
+        pc: u32,
+    },
 }
 
 /// A negative `elapsed_ms` means no input since boot; it and values past `u16::MAX` seconds return
@@ -190,6 +197,7 @@ impl Detail {
             D::BtPasskeyAwaited { .. } => T::BtPasskeyAwaited,
             D::KeyboardForgotten { .. } => T::KeyboardForgotten,
             D::BtNotForgotten { .. } => T::BtNotForgotten,
+            D::Crash { .. } => T::Crash,
         }
     }
 
@@ -281,6 +289,7 @@ impl Detail {
                 control,
             } => (outcome, diverted, refused, control.into()),
             D::WheelSet { outcome, steps } => (outcome, steps, 0, 0),
+            D::Crash { reason, pc } => (reason, 0, 0, pc),
         };
         Event {
             r#type: self.event_type() as u8,
@@ -388,6 +397,10 @@ impl Detail {
             },
             T::BtNotForgotten => D::BtNotForgotten {
                 addr: unpack_addr(e),
+            },
+            T::Crash => D::Crash {
+                reason: e.a,
+                pc: e.value,
             },
         })
     }
