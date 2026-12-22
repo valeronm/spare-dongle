@@ -69,6 +69,7 @@ static bool close_after_attempt(struct link *l)
 static void go_idle(struct link *l, uint64_t now_ms, struct link_out *out)
 {
 	out->window_closed |= close_after_attempt(l);
+	out->release_keys = true;
 	l->state = LINK_STATE_IDLE;
 	l->suspends_sent = 0;
 	l->slot_start_ms = now_ms;
@@ -238,6 +239,7 @@ bool link_on_message(struct link *l, const struct nuphy_msg *m, uint8_t pipe, ui
 	case LINK_STATE_CONFIRMED:
 		/* This packet's ACK carried the status queued on entering this state. */
 		pairwin_close(&l->window);
+		out->release_keys = true;
 		move_home(l, now_ms, out);
 		break;
 	case LINK_STATE_MOVING_HOME:

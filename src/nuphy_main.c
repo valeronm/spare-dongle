@@ -86,6 +86,9 @@ static void apply(const struct link_out *out, uint64_t now_ms)
 						    .store_err = err}});
 		}
 	}
+	if (out->release_keys) {
+		drop_keys();
+	}
 	if (out->lost) {
 		uint32_t gap = (uint32_t)MIN(now_ms - link.last_rx_ms, UINT32_MAX);
 
@@ -98,7 +101,6 @@ static void apply(const struct link_out *out, uint64_t now_ms)
 							    .gap_ms = gap}});
 		link_down_ms = now_ms;
 		link_was_lost = true;
-		drop_keys();
 	}
 	if (out->up) {
 		uint8_t kind = link_was_lost ? HISTORY_UP_AGAIN : HISTORY_UP_FIRST;
@@ -310,7 +312,6 @@ static void forget_keyboard(const struct diag_request *req, uint64_t now_ms)
 	}
 	link_forget(&link, now_ms, &out);
 	apply(&out, now_ms);
-	drop_keys();
 	core_keyboard_forgotten(req, 0);
 }
 

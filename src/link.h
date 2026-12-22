@@ -33,6 +33,9 @@ struct link_out {
 	/* The paired keyboard sent a name other than the one in the record. */
 	bool save_name;
 	bool lost;
+	/* The link went idle or a pairing succeeded: the paired keyboard may have gone silent
+	 * unnoticed, leaving keys held. */
+	bool release_keys;
 	bool up;
 	bool moved;
 	uint8_t moved_from;

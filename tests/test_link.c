@@ -1173,6 +1173,48 @@ static void test_pairing_opened_again_mid_attempt_closes_when_the_attempt_ends(v
 	CHECK(!out.window_closed);
 }
 
+static void test_a_failed_pairing_releases_the_keys_pressed_during_it(void)
+{
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+
+	init_open(home);
+	deliver(&request, 0, 1000);
+	survey(surveyed, 1500);
+	message(NUPHY_MSG_KEEPALIVE, 1, 1600);
+	CHECK(accepted);
+	CHECK(!out.release_keys);
+	tick(2500);
+	CHECK(out.pairing_expired);
+	CHECK(out.release_keys);
+	tick(2510);
+	CHECK(!out.release_keys);
+}
+
+static void test_a_failed_survey_releases_the_keys_pressed_during_it(void)
+{
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+
+	init_open(home);
+	deliver(&request, 0, 1000);
+	survey_failed(1500);
+	CHECK(out.release_keys);
+}
+
+static void test_a_pairing_that_succeeds_releases_the_earlier_keyboards_keys(void)
+{
+	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
+	struct nuphy_msg confirm = pairing(NUPHY_MSG_PAIR_CONFIRM, dongle_id);
+
+	init_open(home);
+	deliver(&request, 0, 1000);
+	survey(surveyed, 1500);
+	deliver(&confirm, 0, 1540);
+	message(NUPHY_MSG_KEEPALIVE, 1, 1580);
+	CHECK(out.release_keys);
+	message(NUPHY_MSG_KEEPALIVE, 1, 1620);
+	CHECK(!out.release_keys);
+}
+
 static void test_forgetting_mid_attempt_closes_pairing(void)
 {
 	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
@@ -1266,6 +1308,9 @@ int main(void)
 	RUN(test_pairing_running_out_is_reported_once);
 	RUN(test_pairing_running_out_mid_attempt_is_reported_when_the_attempt_ends);
 	RUN(test_pairing_opened_again_mid_attempt_closes_when_the_attempt_ends);
+	RUN(test_a_failed_pairing_releases_the_keys_pressed_during_it);
+	RUN(test_a_failed_survey_releases_the_keys_pressed_during_it);
+	RUN(test_a_pairing_that_succeeds_releases_the_earlier_keyboards_keys);
 	RUN(test_forgetting_mid_attempt_closes_pairing);
 	RUN(test_a_keyboard_going_quiet_leaves_pairing_open);
 	RUN(test_a_pairing_with_no_confirm_expires);
