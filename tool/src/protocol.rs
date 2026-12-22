@@ -1113,12 +1113,14 @@ impl Watch {
 
 pub fn decode_watch(payload: &[u8]) -> Result<Watch> {
     let (head, channels) = diagwire::decode_watch(payload)?;
+    let mut channels = channels.collect::<Result<Vec<WatchChannel>, _>>()?;
+    channels.sort_unstable_by_key(|c| c.channel);
     Ok(Watch {
         home: present(head.home),
         threshold: present(head.threshold),
         paused: head.paused,
         hold_left_ms: head.hold_left_ms,
-        channels: channels.collect::<Result<_, _>>()?,
+        channels,
     })
 }
 
@@ -2104,6 +2106,18 @@ pub(crate) mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_watch_lists_its_channels_by_number() {
+        let mut payload = vec![78, 2, 0, 0, 0, 0, 0, 3];
+        for channel in [16, 78, 42] {
+            payload.extend([channel, 1, 0, 0]);
+            payload.extend([0; 4 * NOISE_BUCKETS]);
+        }
+        let w = decode_watch(&payload).unwrap();
+        let listed: Vec<u8> = w.channels.iter().map(|c| c.channel).collect();
+        assert_eq!(listed, [16, 42, 78]);
     }
 
     #[test]

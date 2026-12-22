@@ -55,6 +55,8 @@
   from.
 - `moves` and the live view's channel chart count the noise on the channel in use on the same scale as
   on the others, so its counts are smaller and very rare noise on it shows as 0.0%.
+- `moves` and the live view's channel chart list the channels by number, where the paired NuPhy
+  keyboard's own channels came last.
 - A stored NuPhy or Unifying device's address shows only its values in color, not their labels.
 - The tool writes every key in lowercase, as `enter` and `home`.
 
