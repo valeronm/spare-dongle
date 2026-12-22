@@ -50,6 +50,8 @@
 - The live view highlights every key it takes in one color, also `enter` on a board's screen, `esc`
   and the numbers in the pairing box, and the numbers of the stored devices and of the boards to pick
   from.
+- `moves` and the live view's channel chart count the noise on the channel in use on the same scale as
+  on the others, so its counts are smaller and very rare noise on it shows as 0.0%.
 - A stored NuPhy or Unifying device's address shows only its values in color, not their labels.
 - The tool writes every key in lowercase, as `enter` and `home`.
 
@@ -67,6 +69,8 @@
   or leaves pairing open with no time limit.
 - In NuPhy and Unifying mode, opening pairing again while a device pairs no longer leaves pairing open
   after that pairing fails, which in Unifying mode the events already showed as closed.
+- In NuPhy and Unifying mode the dongle no longer moves back to a channel it left while quiet that has
+  since become noisy.
 - In NuPhy mode a key pressed on the paired keyboard while another one pairs is no longer held down
   when that keyboard goes silent.
 - In Unifying mode the events no longer give an earlier device's events the name of the device paired

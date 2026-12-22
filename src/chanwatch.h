@@ -27,6 +27,9 @@ struct chanwatch {
 	uint8_t channels[CHANWATCH_MAX];
 	float weight[CHANWATCH_MAX][NOISE_BUCKETS];
 	size_t count;
+	/* Readings on heard_channel since the last round. */
+	struct noise_tally heard;
+	uint8_t heard_channel;
 	uint64_t decayed_ms;
 	uint64_t hold_until_ms;
 	bool move_waiting;
@@ -43,7 +46,9 @@ bool chanwatch_set_channels(struct chanwatch *w, const uint8_t *channels, size_t
  * skipped, since a scan of the home channel reads the keyboard's own packets as noise. */
 void chanwatch_round(struct chanwatch *w, const int8_t *dbm, uint8_t home, uint64_t now_ms);
 
-/* Adds readings taken between keyboard packets on home. */
+/* Adds readings taken between keyboard packets on home. Those of one round count together as one
+ * reading, as a scan takes of every other channel: thousands a second would otherwise outweigh, for
+ * tens of minutes after a move, everything scanned on the channel the move left. */
 void chanwatch_home(struct chanwatch *w, uint8_t home, const struct noise_tally *t);
 
 /* When a channel is clearly quieter than home counting readings in threshold_bucket and louder,

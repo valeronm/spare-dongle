@@ -107,10 +107,10 @@ static void test_a_second_move_waits_for_the_hold(void)
 	with_home(&w, &noisy);
 	CHECK(rounds_until_move(&w, CHANWATCH_MIN_SAMPLES, 0, 0, &m));
 	CHECK_EQ(m.to, 8);
-	chanwatch_home(&w, 8, &now_noisy);
 	for (int i = 0; i < 2000; i++) {
 		int8_t dbm[2] = {-95, 0};
 
+		chanwatch_home(&w, 8, &now_noisy);
 		chanwatch_round(&w, dbm, 8, 0);
 	}
 	CHECK(!decide(&w, 8, -70, CHANWATCH_HOLD_MS - 1, &m));
@@ -161,6 +161,46 @@ static void test_noise_older_than_the_decay_time_stops_counting(void)
 	chanwatch_home(&w, 5, &home);
 	CHECK(rounds_until_move(&w, CHANWATCH_MIN_SAMPLES - 1, 0, CHANWATCH_DECAY_MS, &m));
 	CHECK_EQ(m.to, 8);
+}
+
+static void test_a_channel_left_quiet_reads_noisy_once_it_is_jammed(void)
+{
+	struct chanwatch w = {0};
+	struct noise_tally quiet = home_noise(0, 500);
+	uint8_t threshold = chanwatch_threshold_bucket(-70);
+	uint64_t now = 0;
+
+	chanwatch_set_channels(&w, two, 2, 0);
+	for (; now < 20 * 60000; now += 250) {
+		chanwatch_home(&w, 5, &quiet);
+		chanwatch_round(&w, (const int8_t[]){0, -95}, 5, now);
+	}
+	for (uint64_t end = now + CHANWATCH_DECAY_MS; now < end; now += 250) {
+		chanwatch_home(&w, 8, &quiet);
+		chanwatch_round(&w, (const int8_t[]){-60, 0}, 8, now);
+	}
+	CHECK(chanwatch_share(&w, 0, threshold) > 0.6f);
+}
+
+static void test_home_readings_count_as_one_round_whatever_their_number(void)
+{
+	struct chanwatch w = {0};
+	struct noise_tally none = {0};
+	struct noise_tally few = home_noise(1, 2);
+	struct noise_tally many = home_noise(0, 2000);
+
+	chanwatch_set_channels(&w, two, 2, 0);
+	chanwatch_home(&w, 5, &none);
+	chanwatch_round(&w, (const int8_t[]){0, -95}, 5, 0);
+	chanwatch_home(&w, 5, &few);
+	chanwatch_round(&w, (const int8_t[]){0, -95}, 5, 0);
+	for (int i = 0; i < 10; i++) {
+		chanwatch_home(&w, 5, &many);
+	}
+	chanwatch_round(&w, (const int8_t[]){0, -95}, 5, 0);
+	CHECK_EQ(chanwatch_share_hundredths(
+			 chanwatch_share(&w, 0, chanwatch_threshold_bucket(-70))),
+		 2500);
 }
 
 static void test_no_decision_off_the_candidate_list(void)
@@ -297,6 +337,8 @@ int main(void)
 	RUN(test_a_requested_move_starts_the_hold);
 	RUN(test_only_noise_near_the_keyboard_signal_counts);
 	RUN(test_noise_older_than_the_decay_time_stops_counting);
+	RUN(test_a_channel_left_quiet_reads_noisy_once_it_is_jammed);
+	RUN(test_home_readings_count_as_one_round_whatever_their_number);
 	RUN(test_no_decision_off_the_candidate_list);
 	RUN(test_the_same_channels_keep_the_noise_heard);
 	RUN(test_other_channels_drop_the_noise_heard);

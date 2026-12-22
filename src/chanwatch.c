@@ -58,9 +58,22 @@ static void decay(struct chanwatch *w, uint64_t now_ms)
 	w->decayed_ms = now_ms;
 }
 
+static void count_heard(struct chanwatch *w)
+{
+	int i = index_of(w, w->heard_channel);
+
+	if (i >= 0 && w->heard.readings > 0) {
+		for (int b = 0; b < NOISE_BUCKETS; b++) {
+			w->weight[i][b] += (float)w->heard.buckets[b] / (float)w->heard.readings;
+		}
+	}
+	w->heard = (struct noise_tally){0};
+}
+
 void chanwatch_round(struct chanwatch *w, const int8_t *dbm, uint8_t home, uint64_t now_ms)
 {
 	decay(w, now_ms);
+	count_heard(w);
 	for (size_t i = 0; i < w->count; i++) {
 		if (w->channels[i] != home) {
 			w->weight[i][diag_noise_bucket(dbm[i])] += 1.0f;
@@ -70,14 +83,11 @@ void chanwatch_round(struct chanwatch *w, const int8_t *dbm, uint8_t home, uint6
 
 void chanwatch_home(struct chanwatch *w, uint8_t home, const struct noise_tally *t)
 {
-	int i = index_of(w, home);
-
-	if (i < 0) {
-		return;
+	if (home != w->heard_channel) {
+		count_heard(w);
+		w->heard_channel = home;
 	}
-	for (int b = 0; b < NOISE_BUCKETS; b++) {
-		w->weight[i][b] += (float)t->buckets[b];
-	}
+	noise_merge(&w->heard, t);
 }
 
 static float sum_from(const float *weight, uint8_t from)
@@ -166,8 +176,8 @@ void chanwatch_decide(struct chanwatch *w, uint8_t home, uint8_t threshold_bucke
 	gap = limit - best_share;
 	/*
 	 * The candidate's Wilson upper bound at 3 standard deviations must lie below limit: the
-	 * best of many candidates reads low by luck. Home's readings far outnumber a candidate's,
-	 * so home's share is taken as exact.
+	 * best of many candidates reads low by luck. Home's weight for each round averages hundreds
+	 * of readings, so home's share is taken as exact.
 	 */
 	if (gap <= 0.0f || best_n * gap * gap <= 9.0f * limit * (1.0f - limit)) {
 		return;
