@@ -294,9 +294,9 @@ struct App<T: Transport = device::HidTransport> {
     flashed: Option<Flashed>,
 }
 
-struct Run {
+struct ProgressBox {
     title: String,
-    what: Vec<String>,
+    changes: Vec<String>,
     timeline: Timeline,
 }
 
@@ -461,13 +461,13 @@ impl<T: Transport> App<T> {
                     last_poll = None;
                 }
                 Some(Outcome::Flash(plan)) => {
-                    let run = self.flash_run(&plan);
-                    self.with_progress(terminal, run, |app, report| app.flash(*plan, report))?;
+                    let progress = self.flash_box(&plan);
+                    self.with_progress(terminal, progress, |app, report| app.flash(*plan, report))?;
                     last_poll = None;
                 }
                 Some(Outcome::Convert(conversion)) => {
-                    let run = self.convert_run(&conversion);
-                    self.with_progress(terminal, run, |app, report| {
+                    let progress = self.convert_box(&conversion);
+                    self.with_progress(terminal, progress, |app, report| {
                         app.convert(*conversion, report);
                     })?;
                     last_poll = None;
@@ -486,10 +486,10 @@ impl<T: Transport> App<T> {
     fn with_progress(
         &mut self,
         terminal: &mut DefaultTerminal,
-        run: Run,
+        progress: ProgressBox,
         work: impl FnOnce(&mut Self, &mut dyn FnMut(Option<flashing::Step>)),
     ) -> Result<()> {
-        self.in_box(terminal, run, work)?;
+        self.in_box(terminal, progress, work)?;
         // Keys pressed while it ran are queued; none of them was meant for what the screen shows
         // now.
         while event::poll(Duration::ZERO)? {
@@ -501,7 +501,7 @@ impl<T: Transport> App<T> {
     fn in_box<B: Backend<Error: std::error::Error + Send + Sync + 'static>>(
         &mut self,
         terminal: &mut Terminal<B>,
-        mut run: Run,
+        mut progress: ProgressBox,
         work: impl FnOnce(&mut Self, &mut dyn FnMut(Option<flashing::Step>)),
     ) -> Result<()> {
         let behind = terminal.draw(|f| self.draw_behind(f))?.buffer.clone();
@@ -510,15 +510,15 @@ impl<T: Transport> App<T> {
         let mut draw = |step: Option<flashing::Step>| {
             let now = started.elapsed();
             if let Some(step) = step {
-                run.timeline.step(&step, now);
+                progress.timeline.step(&step, now);
             }
             if drawn.is_some_and(|at| now - at < REDRAW) {
                 return Ok(());
             }
             drawn = Some(now);
-            let shown = run.timeline.at(now);
+            let shown = progress.timeline.at(now);
             terminal
-                .draw(|f| draw_progress(f, &behind, &run.title, &run.what, &shown))
+                .draw(|f| draw_progress(f, &behind, &progress.title, &progress.changes, &shown))
                 .map(drop)
         };
         draw(None)?;
@@ -528,10 +528,10 @@ impl<T: Transport> App<T> {
         Ok(())
     }
 
-    fn flash_run(&self, plan: &flashing::Plan) -> Run {
+    fn flash_box(&self, plan: &flashing::Plan) -> ProgressBox {
         let flashing = plan.files().flashing();
         let to = flashing.release.as_ref().map(|r| r.version);
-        let (doing, what) = match (plan.runs(), to, &self.carried) {
+        let (doing, changes) = match (plan.runs(), to, &self.carried) {
             (board::Runs::SpareDongle { identity, .. }, Some(to), Some(carried)) => {
                 let behind = match identity {
                     _ if flashing.bootloader.is_none() => seen::Behind::Firmware(to),
@@ -552,17 +552,17 @@ impl<T: Transport> App<T> {
             Some(release) => board::display_name(&release.board).to_string(),
             None => self.name_of(plan.board()),
         };
-        Run {
+        ProgressBox {
             title: format!("{doing} {name}"),
-            what: what.iter().map(|part| sentence(part)).collect(),
+            changes: changes.iter().map(|part| sentence(part)).collect(),
             timeline: Timeline::new(&plan.work()),
         }
     }
 
-    fn convert_run(&self, conversion: &convert::Conversion) -> Run {
-        Run {
+    fn convert_box(&self, conversion: &convert::Conversion) -> ProgressBox {
+        ProgressBox {
             title: format!("Converting {}", self.name_of(conversion.board())),
-            what: Vec::new(),
+            changes: Vec::new(),
             timeline: Timeline::new(&conversion.work()),
         }
     }

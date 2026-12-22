@@ -128,7 +128,12 @@ impl Modal {
 }
 
 /// As wide as a box gets on a terminal `width` wide.
-pub(super) fn progress_modal(title: &str, what: &[String], shown: &Shown, width: usize) -> Modal {
+pub(super) fn progress_modal(
+    title: &str,
+    changes: &[String],
+    shown: &Shown,
+    width: usize,
+) -> Modal {
     let inner = text_width(width);
     let percent = format!("  {:>2}%", shown.percent);
     let cells = inner.saturating_sub(percent.len());
@@ -146,7 +151,7 @@ pub(super) fn progress_modal(title: &str, what: &[String], shown: &Shown, width:
         vec![Line::from(shown.doing), Line::from(left)]
     };
     let body = sections([
-        what.iter().map(|part| paragraph(part)).collect(),
+        changes.iter().map(|part| paragraph(part)).collect(),
         vec![vec![bar], doing],
         vec![paragraph("Leave the board plugged in until this finishes.")],
     ]);

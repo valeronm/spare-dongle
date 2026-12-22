@@ -1251,14 +1251,14 @@ pub(super) fn draw_progress(
     f: &mut Frame,
     behind: &Buffer,
     title: &str,
-    what: &[String],
+    changes: &[String],
     shown: &super::progress::Shown,
 ) {
     for at in f.area().intersection(behind.area).positions() {
         f.buffer_mut()[at] = behind[at].clone();
     }
     let width = usize::from(f.area().width);
-    draw_modal(f, progress_modal(title, what, shown, width));
+    draw_modal(f, progress_modal(title, changes, shown, width));
 }
 
 /// `failure`, then what the board needs, then what the screen asks.
