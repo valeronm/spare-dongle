@@ -75,11 +75,10 @@ fn wait_for_access_within(path: &str, wait: Duration) -> Result<(), NoAccess> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_node_without_access_is_not_accessible() {
         use std::os::unix::fs::PermissionsExt;
@@ -97,7 +96,6 @@ mod tests {
         assert!(accessible("/nonexistent/spare-dongle-node"));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_node_without_access_names_the_udev_command() {
         use std::os::unix::fs::PermissionsExt;
