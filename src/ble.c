@@ -19,7 +19,9 @@
 #include "core.h"
 #include "store.h"
 
-K_MSGQ_DEFINE(ble_events, sizeof(struct ble_event), 17, 4);
+/* Losing a connect, a disconnect or a report map read can leave a device setting up for good. */
+#define EVENTS_FOR_LINKS 16
+K_MSGQ_DEFINE(ble_events, sizeof(struct ble_event), 17 + EVENTS_FOR_LINKS, 4);
 K_SEM_DEFINE(ble_woken, 0, 1);
 
 #define UUID_LOGITECH 0xfd72
@@ -108,7 +110,14 @@ static struct link *link_of_conn(const struct bt_conn *conn)
 
 static void put_event(const struct ble_event *ev)
 {
-	if (k_msgq_put(&ble_events, ev, K_NO_WAIT) != 0) {
+	uint32_t kept = ev->type == BLE_ADVERT || ev->type == BLE_REPORT ? EVENTS_FOR_LINKS : 0;
+	bool put;
+
+	k_sched_lock();
+	put = k_msgq_num_free_get(&ble_events) > kept &&
+	      k_msgq_put(&ble_events, ev, K_NO_WAIT) == 0;
+	k_sched_unlock();
+	if (!put) {
 		core_count_dropped();
 		printk("bluetooth event dropped\n");
 	}

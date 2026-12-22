@@ -73,6 +73,8 @@
   dongle took it for a keyboard and forgot it.
 - In Bluetooth mode a new device that sends its name apart from its first advert is listed with that
   name, and Solaar pairs it.
+- In Bluetooth mode a burst of input or of devices nearby can no longer keep every device from
+  connecting until the dongle restarts.
 - In NuPhy and Unifying mode the dongle no longer moves back to a channel it left while quiet that has
   since become noisy.
 - In NuPhy mode a key pressed on the paired keyboard while another one pairs is no longer held down
