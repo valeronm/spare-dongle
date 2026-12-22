@@ -404,6 +404,21 @@ static void test_a_drop_before_the_request_went_out_keeps_nothing_from_the_host(
 	CHECK(rx(&c, host_request(0x05, 1)).for_host);
 }
 
+static void test_a_drop_of_a_host_request_handed_over_keeps_its_answer_from_the_host(void)
+{
+	struct hidchan c;
+	struct hidpp_msg h = host_request(0x05, 1);
+	struct hidpp_msg m;
+	struct hidpp_msg unanswered;
+
+	hidchan_init(&c, DEVICE_KIND_KEYBOARD, RETRY);
+	CHECK_EQ(from_host(&c, &h, 0), HIDCHAN_ACCEPTED);
+	CHECK(hidchan_next(&c, DEVICE, 0, &m));
+	CHECK(hidchan_drop(&c, &unanswered));
+	hidchan_taken(&c, 10);
+	CHECK(!rx(&c, host_request(0x05, 1)).for_host);
+}
+
 static void test_a_late_answer_does_not_free_the_channel_for_another_request_out(void)
 {
 	struct hidchan c;
@@ -460,6 +475,7 @@ int main(void)
 	RUN(test_only_the_dropped_requests_answer_is_kept_from_the_host);
 	RUN(test_an_answer_to_the_same_request_sent_again_reaches_the_host);
 	RUN(test_a_drop_before_the_request_went_out_keeps_nothing_from_the_host);
+	RUN(test_a_drop_of_a_host_request_handed_over_keeps_its_answer_from_the_host);
 	RUN(test_a_late_answer_does_not_free_the_channel_for_another_request_out);
 	RUN(test_replies_to_the_dongles_own_requests_stay_in_it);
 	return TEST_EXIT();

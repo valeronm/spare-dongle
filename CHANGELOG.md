@@ -92,6 +92,7 @@
   the next pairing.
 - In Unifying mode a mouse that connects while it moves can no longer miss its battery level or high
   resolution scrolling because the dongle gave up too soon.
+- In Unifying mode Solaar no longer gets an answer to a request it was already told had failed.
 - In Unifying mode the events no longer give an earlier device's events the name of the device paired
   in its place later.
 

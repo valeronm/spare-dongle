@@ -116,7 +116,8 @@ bool hidchan_drop(struct hidchan *c, struct hidpp_msg *unanswered)
 	if (held) {
 		*unanswered = c->host;
 	}
-	if (c->host_state == HIDCHAN_HOST_OUT) {
+	/* A host request handed to the transport can still reach the device. */
+	if (c->host_state == HIDCHAN_HOST_OUT || c->handed == HIDCHAN_HOST) {
 		c->has_abandoned = true;
 		c->abandoned = request_of(&c->host);
 	}
