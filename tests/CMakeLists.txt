@@ -4,6 +4,8 @@ project(spare_dongle_tests C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 add_compile_options(-Wall -Wextra -Werror)
+add_compile_options(-g -fsanitize=address,undefined -fno-sanitize-recover=all)
+add_link_options(-fsanitize=address,undefined)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../src)
 enable_testing()
 
