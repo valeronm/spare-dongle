@@ -1,6 +1,6 @@
 [package]
 name = "spare-dongle"
-version = "0.15.0"
+version.workspace = true
 edition = "2024"
 license = "MIT"
 description = "Flash and inspect the SpareDongle firmware"

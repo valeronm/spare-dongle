@@ -13,7 +13,7 @@ zephyr_compile_options(
   -ffile-prefix-map=${CMAKE_SOURCE_DIR}=CMAKE_SOURCE_DIR
   -ffile-prefix-map=${CMAKE_BINARY_DIR}=CMAKE_BINARY_DIR)
 
-set(manifest ${CMAKE_CURRENT_SOURCE_DIR}/tool/Cargo.toml)
+set(manifest ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${manifest})
 file(STRINGS ${manifest} version_line REGEX "^version = \"[0-9]+\\.[0-9]+\\.[0-9]+\"$" LIMIT_COUNT 1)
 if(NOT version_line MATCHES "([0-9]+)\\.([0-9]+)\\.([0-9]+)")

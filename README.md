@@ -224,7 +224,7 @@ Each protocol page's On air section describes the link beyond what the code show
 [NuPhy](docs/nuphy.md#on-air), [Unifying](docs/unifying.md#on-air),
 [Bluetooth](docs/bluetooth.md#on-air) and [Logi Bolt](docs/bolt.md#on-air).
 
-A release is built when a `v<version>` tag is pushed. Set the version in `tool/Cargo.toml`, which
+A release is built when a `v<version>` tag is pushed. Set the version in `Cargo.toml`, which
 the firmware reads too, add its section to `CHANGELOG.md`, commit, and push the tag. The release
 fails when the tag, the version and the changelog disagree.
 
