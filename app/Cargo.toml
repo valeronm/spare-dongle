@@ -1,0 +1,23 @@
+[package]
+name = "spare-dongle-app"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+anyhow = "1"
+async-channel = "2"
+diagclient = { path = "../client" }
+diagwire = { path = "../wire" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+spare-dongle-host = { path = "../host" }
+
+[dev-dependencies]
+diagclient = { path = "../client", features = ["testing"] }
+spare-dongle-host = { path = "../host", features = ["testing"] }
+
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"

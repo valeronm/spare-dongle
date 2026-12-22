@@ -113,9 +113,8 @@ impl Which {
         self.names().join(",")
     }
 
-    pub fn named(&self) -> String {
-        let names: Vec<_> = self.boards().into_iter().filter_map(name).collect();
-        names.join("/")
+    pub fn named(&self) -> Vec<&'static str> {
+        self.boards().into_iter().filter_map(name).collect()
     }
 
     pub fn prose(&self) -> String {
@@ -688,7 +687,7 @@ mod tests {
         assert_eq!(name(&HOLYIOT), Some("HOLYIOT"));
         assert_eq!(
             Which::Family(Loader::Adafruit).named(),
-            "Pro Micro/SuperMini"
+            ["Pro Micro", "SuperMini"]
         );
     }
 

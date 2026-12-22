@@ -162,6 +162,7 @@ impl Timeline {
                 });
             }
             (Step::UploadDone | Step::Converting, _) => self.enter(Stage::End, now),
+            (Step::Found | Step::RestartedAs { .. }, _) => {}
             (Step::UploadingAgain, _) => {
                 self.enter(Stage::Open, now);
                 for stage in &mut self.stages {

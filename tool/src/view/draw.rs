@@ -48,9 +48,6 @@ const DONGLE_COLUMN: u16 = 36;
 const PROTOCOL_COLUMN: u16 = 41;
 const COLUMN_GAP: u16 = 1;
 pub(super) const SEPARATOR: &str = "   ";
-/// A link that averaged -70 dBm had no gaps, and gaps followed packets at -78 dBm or weaker.
-pub(super) const SIGNAL_GOOD_DBM: i8 = -70;
-pub(super) const SIGNAL_WEAK_DBM: i8 = -78;
 pub(super) const CLOCK: &str = "%H:%M:%S";
 
 /// Wide enough for `latency` beside its widest scale (`99.9 ms`).
@@ -222,9 +219,9 @@ pub(super) fn kind_icon(kind: DeviceKind) -> Option<char> {
 }
 
 pub(super) fn signal_color(dbm: i8) -> Color {
-    match dbm {
-        SIGNAL_GOOD_DBM.. => Color::Green,
-        SIGNAL_WEAK_DBM.. => Color::Yellow,
+    match diagclient::words::signal_bars(dbm) {
+        3.. => Color::Green,
+        2 => Color::Yellow,
         _ => Color::Red,
     }
 }

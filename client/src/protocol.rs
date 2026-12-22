@@ -603,6 +603,14 @@ pub enum PasskeyEntry {
 }
 
 impl AwaitedPasskey {
+    /// The passkey as clicks, the first one first: true for the right button.
+    pub fn right_clicks(&self) -> impl Iterator<Item = bool> {
+        let passkey = self.passkey;
+        (0..diagwire::CLICK_PASSKEY_BITS)
+            .rev()
+            .map(move |bit| passkey >> bit & 1 == 1)
+    }
+
     /// Every click is in, and the device waits for both buttons.
     pub fn clicks_done(&self) -> bool {
         matches!(self.entry, PasskeyEntry::Clicked { entered }

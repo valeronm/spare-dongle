@@ -187,10 +187,16 @@ pub fn run(conversion: Conversion, report: &mut dyn FnMut(Step)) -> Result<Conve
         board,
         runs,
     } = conversion;
-    let board = flashing::refind(&board, &runs)?;
+    let board = flashing::refind(&board, &runs, report)?;
     let first_serial = board.serial.clone();
     let nordic = match board.kind {
-        Kind::Dongle => into_nordic(&board.serial)?,
+        Kind::Dongle => {
+            let nordic = into_nordic(&board.serial)?;
+            report(Step::RestartedAs {
+                serial: nordic.serial.clone(),
+            });
+            nordic
+        }
         _ => board,
     };
     let Kind::Bootloader(Shown::Nordic, port) = &nordic.kind else {

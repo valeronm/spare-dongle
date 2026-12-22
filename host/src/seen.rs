@@ -199,23 +199,24 @@ pub fn standing(seen: &Seen, carried: Option<&Carried>) -> Standing {
     }
 }
 
-/// Firmware older than the build's, and a bootloader other than its pinned release, are behind;
-/// firmware that names neither is behind in both.
+/// Firmware that names neither its version nor its bootloader is behind in both.
 fn behind(identity: Option<&Identity>, carried: &Carried) -> Standing {
     let firmware = version_against(identity, carried);
     if firmware.is_gt() {
         return Standing::Ahead;
     }
-    let (version, revision) = carried.bootloader;
-    let firmware_behind = firmware.is_lt();
-    let bootloader_behind =
-        identity.is_none_or(|i| i.bootloader != Bootloader::SpareDongle { version, revision });
-    match (firmware_behind, bootloader_behind) {
+    match (firmware.is_lt(), bootloader_behind(identity, carried)) {
         (false, false) => Standing::Current,
         (true, false) => Standing::Behind(Behind::Firmware(carried.firmware)),
         (false, true) => Standing::Behind(Behind::Bootloader),
         (true, true) => Standing::Behind(Behind::Both(carried.firmware)),
     }
+}
+
+/// Whether a dongle's bootloader is another than the build's; one it does not report is.
+pub fn bootloader_behind(identity: Option<&Identity>, carried: &Carried) -> bool {
+    let (version, revision) = carried.bootloader;
+    identity.is_none_or(|i| i.bootloader != Bootloader::SpareDongle { version, revision })
 }
 
 /// A dongle's firmware against the build's, by their diagnostic protocols where those differ, since
@@ -295,20 +296,27 @@ impl Row {
     /// Linux grants access a moment after a node appears, and again when the udev rule is
     /// installed with the board plugged in.
     fn read_again(&self) -> bool {
-        match &self.seen {
-            Seen::NoAccess => true,
-            Seen::Runs(Runs::Unread) => self.unread < UNREAD_READS,
-            _ => false,
-        }
+        self.seen == Seen::NoAccess || !self.settled()
+    }
+
+    /// False while a dongle whose reply did not read is still to be tried again.
+    pub fn settled(&self) -> bool {
+        self.seen != Seen::Runs(Runs::Unread) || self.unread >= UNREAD_READS
     }
 
     /// The name a buyer knows the board by, or each name it may have where its bootloader cannot
-    /// tell.
+    /// tell. Empty for an unknown board.
+    pub fn names(&self) -> Vec<&'static str> {
+        self.known_runs()
+            .map(|r| r.which().named())
+            .unwrap_or_default()
+    }
+
+    /// Its names in one text, short enough for a row.
     pub fn name(&self) -> String {
-        let named = self.known_runs().map(|r| r.which().named());
-        match named {
-            Some(named) if !named.is_empty() => named,
-            _ => "unknown board".into(),
+        match self.names().as_slice() {
+            [] => "unknown board".into(),
+            names => names.join("/"),
         }
     }
 

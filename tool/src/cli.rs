@@ -1010,7 +1010,7 @@ impl<W: Write> Printer<W> {
             self.shown_percent = None;
         }
         match step {
-            Step::DriveSettling | Step::Erasing => Ok(()),
+            Step::Found | Step::DriveSettling | Step::Erasing | Step::RestartedAs { .. } => Ok(()),
             Step::Uploading { done, total } => {
                 let percent = format::upload_percent(done, total);
                 if self.shown_percent == Some(percent) {
@@ -1190,6 +1190,7 @@ mod tests {
         let tag = "0.11.0-spare.1";
         let mut printer = Printer::new(Vec::new());
         for step in [
+            Step::Found,
             Step::InstallingBootloader { tag: tag.into() },
             Step::Erasing,
             Step::Uploading {

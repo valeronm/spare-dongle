@@ -141,15 +141,11 @@ fn passkey_entries(a: &AwaitedPasskey) -> Vec<String> {
     if a.entry == PasskeyEntry::Typed {
         return vec![format!("{:06}", a.passkey)];
     }
-    (0..diagwire::CLICK_PASSKEY_BITS)
-        .rev()
-        .map(|bit| {
-            let side = if a.passkey >> bit & 1 == 1 {
-                "right"
-            } else {
-                "left"
-            };
-            if bit == 0 {
+    a.right_clicks()
+        .zip((0..diagwire::CLICK_PASSKEY_BITS).rev())
+        .map(|(right, more)| {
+            let side = if right { "right" } else { "left" };
+            if more == 0 {
                 side.to_string()
             } else {
                 format!("{side},")
@@ -353,6 +349,31 @@ pub fn pairing(p: Pairing) -> String {
     let method = if p.secure { "secure" } else { "legacy" };
     let passkey = if p.passkey { "passkey" } else { "no passkey" };
     format!("{method}, {passkey}")
+}
+
+const SIGNAL_STRONG_DBM: i8 = -60;
+/// A link that averaged -70 dBm had no gaps, and gaps followed packets at -78 dBm or weaker.
+const SIGNAL_GOOD_DBM: i8 = -70;
+const SIGNAL_WEAK_DBM: i8 = -78;
+
+/// One to four.
+pub fn signal_bars(dbm: i8) -> u8 {
+    match dbm {
+        SIGNAL_STRONG_DBM.. => 4,
+        SIGNAL_GOOD_DBM.. => 3,
+        SIGNAL_WEAK_DBM.. => 2,
+        _ => 1,
+    }
+}
+
+pub fn signal_weak(dbm: i8) -> bool {
+    signal_bars(dbm) == 1
+}
+
+const BATTERY_LOW_PERCENT: u8 = 15;
+
+pub fn battery_low(percent: u8) -> bool {
+    percent <= BATTERY_LOW_PERCENT
 }
 
 pub fn battery(b: Battery) -> String {
@@ -582,6 +603,14 @@ mod tests {
         Commit, DeviceAddr, DeviceKind,
         testing::{running, status_of, unpaired},
     };
+
+    #[test]
+    fn bars_drop_at_each_limit_and_one_bar_is_weak() {
+        let bars = [-60, -61, -70, -71, -78, -79].map(signal_bars);
+        assert_eq!(bars, [4, 3, 3, 2, 2, 1]);
+        assert!(signal_weak(-79) && !signal_weak(-78));
+        assert!(battery_low(15) && !battery_low(16));
+    }
 
     #[test]
     fn link_params_read_in_milliseconds_and_seconds() {

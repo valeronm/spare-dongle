@@ -107,10 +107,16 @@ pub fn plan(files: Files, board: board::Board, runs: board::Runs) -> Result<Plan
     Ok(Plan { files, board, runs })
 }
 
-/// Finds `board` again by its serial and checks it still runs what it was checked against.
-pub(crate) fn refind(board: &board::Board, runs: &board::Runs) -> Result<board::Board> {
+/// Finds `board` again by its serial, checks it still runs what it was checked against and reports
+/// it found.
+pub(crate) fn refind(
+    board: &board::Board,
+    runs: &board::Runs,
+    report: &mut dyn FnMut(Step),
+) -> Result<board::Board> {
     let now = board::pick(board::find()?, Some(&board.serial))?;
     unchanged(runs, &board::runs_before_flash(&now)?)?;
+    report(Step::Found);
     Ok(now)
 }
 
@@ -150,6 +156,9 @@ pub fn carried_update(images: &images::Images, board: &ZephyrBoard) -> Result<bo
 
 /// Reported in the order the runner takes them.
 pub enum Step {
+    /// The board still runs what it was checked against. The run restarts and writes it only after
+    /// this step.
+    Found,
     InstallingBootloader {
         tag: String,
     },
@@ -167,6 +176,10 @@ pub enum Step {
     },
     /// The firmware's watchdog restarted the bootloader while it erased.
     UploadingAgain,
+    /// A dongle restarted for its conversion waits in Nordic's bootloader, under another serial.
+    RestartedAs {
+        serial: String,
+    },
     /// The installer runs, and the board has yet to come back as a new one.
     Converting,
 }
@@ -183,7 +196,7 @@ pub fn run(plan: Plan, report: &mut dyn FnMut(Step)) -> Result<Reached> {
         board,
         runs,
     } = plan;
-    let board = &refind(&board, &runs)?;
+    let board = &refind(&board, &runs, report)?;
     let (loader, port) = board::into_bootloader(board)?;
     check_fits(board::app_start(loader), image.loader)
         .context("the board stays in its bootloader until firmware built for it is flashed")?;
