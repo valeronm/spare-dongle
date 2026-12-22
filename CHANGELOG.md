@@ -102,6 +102,8 @@
 - In Unifying mode Solaar no longer gets an answer to a request it was already told had failed.
 - In Unifying mode the events no longer give an earlier device's events the name of the device paired
   in its place later.
+- The LED no longer flashes once as if nothing was paired each time a dongle with a paired device
+  starts.
 
 ## [0.15.0] - 2026-12-17
 

@@ -7,6 +7,8 @@
 #define BLINK_STEP_MS 50
 
 enum indicator_mode {
+	/* The stored devices are not known before the first blink_mode. */
+	IND_STARTING,
 	IND_UNPAIRED,
 	IND_PAIRING,
 	IND_PAIRED,

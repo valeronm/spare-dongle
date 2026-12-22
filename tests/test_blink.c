@@ -39,6 +39,11 @@ static void test_pairing_open_is_a_fast_blink(void)
 	}
 }
 
+static void test_a_dongle_still_starting_is_off(void)
+{
+	CHECK_EQ(lit_ms(IND_STARTING, 0, 5000), 0);
+}
+
 static void test_paired_is_off(void)
 {
 	CHECK_EQ(lit_ms(IND_PAIRED, 0, 5000), 0);
@@ -89,6 +94,7 @@ int main(void)
 {
 	RUN(test_nothing_paired_is_a_short_flash_every_second);
 	RUN(test_pairing_open_is_a_fast_blink);
+	RUN(test_a_dongle_still_starting_is_off);
 	RUN(test_paired_is_off);
 	RUN(test_a_suspended_pc_is_off);
 	RUN(test_a_failed_radio_is_three_flashes_every_two_seconds);

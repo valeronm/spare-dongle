@@ -22,6 +22,7 @@ bool blink_lit(enum indicator_mode mode, uint32_t step)
 		return step % 20 == 0;
 	case IND_PAIRING:
 		return step % 4 < 2;
+	case IND_STARTING:
 	case IND_PAIRED:
 	case IND_SLEEP:
 		return false;
