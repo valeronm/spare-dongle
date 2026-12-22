@@ -73,6 +73,8 @@
   since become noisy.
 - In NuPhy mode a key pressed on the paired keyboard while another one pairs is no longer held down
   when that keyboard goes silent.
+- In Unifying mode Solaar shows a device that paired while Solaar was closed, which stayed hidden until
+  the next pairing.
 - In Unifying mode the events no longer give an earlier device's events the name of the device paired
   in its place later.
 

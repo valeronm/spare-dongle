@@ -430,7 +430,19 @@ void receiver_acted(struct receiver *r, bool done, struct receiver_out *out)
 	r->action = RECEIVER_ACT_NONE;
 }
 
-void receiver_found(struct receiver *r, const struct receiver_found *f, struct receiver_out *out)
+void receiver_tick(struct receiver *r, uint64_t now_ms, struct receiver_out *out)
+{
+	*out = (struct receiver_out){0};
+	if (r->pairing != RECEIVER_FOUND || r->found.number == 0 ||
+	    now_ms - r->found_ms < DIAG_PAIR_WINDOW_MS) {
+		return;
+	}
+	push(out, discovery_notice(DISCOVERY_OFF, PAIRING_ERR_TIMEOUT));
+	r->pairing = RECEIVER_IDLE;
+}
+
+void receiver_found(struct receiver *r, const struct receiver_found *f, uint64_t now_ms,
+		    struct receiver_out *out)
 {
 	struct receiver_msg m = message(HIDPP_LONG_REPORT_ID, RECEIVER_INDEX, NOTICE_FOUND, 0);
 	size_t len = strnlen(f->name, RECEIVER_NAME_MAX);
@@ -440,6 +452,7 @@ void receiver_found(struct receiver *r, const struct receiver_found *f, struct r
 		return;
 	}
 	r->found = *f;
+	r->found_ms = now_ms;
 	r->pairing = RECEIVER_FOUND;
 	m.bytes[5] = FOUND_ADDRESS;
 	m.bytes[7] = bolt_kind(f->kind);

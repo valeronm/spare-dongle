@@ -105,6 +105,7 @@ struct receiver {
 	enum receiver_pairing pairing;
 	/* Set while pairing is RECEIVER_FOUND. */
 	struct receiver_found found;
+	uint64_t found_ms;
 	struct {
 		bool listed;
 		bool online;
@@ -134,7 +135,11 @@ enum receiver_action receiver_action(const struct receiver *r);
 /* Answers the action with whether the loop did it, which ends it. */
 void receiver_acted(struct receiver *r, bool done, struct receiver_out *out);
 /* Tells the host of the first device found while it discovers. */
-void receiver_found(struct receiver *r, const struct receiver_found *f, struct receiver_out *out);
+void receiver_found(struct receiver *r, const struct receiver_found *f, uint64_t now_ms,
+		    struct receiver_out *out);
+/* Ends the discovery once a found device with a number has waited DIAG_PAIR_WINDOW_MS for the host
+ * to pair it: that device is stored, and would stay hidden from the host. */
+void receiver_tick(struct receiver *r, uint64_t now_ms, struct receiver_out *out);
 /* Tells the host its discovery or pairing ended without a pairing. */
 void receiver_pairing_ended(struct receiver *r, struct receiver_out *out);
 /* Tells the host the passkey the pairing device waits for. */

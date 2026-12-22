@@ -523,11 +523,13 @@ static struct receiver_out discover(struct receiver *r, uint8_t action)
 	return ASK(r, &v, 0x10, 0xff, 0x80, 0xc0, 30, action, 0);
 }
 
+#define FOUND_AT 5000
+
 static struct receiver_out found(struct receiver *r, const struct receiver_found *f)
 {
 	struct receiver_out out;
 
-	receiver_found(r, f, &out);
+	receiver_found(r, f, FOUND_AT, &out);
 	return out;
 }
 
@@ -750,6 +752,46 @@ static void test_a_cancelled_discovery_releases_the_found_number(void)
 	v.devices[1] = (struct receiver_device){.listed = true, .kind = DEVICE_KIND_KEYBOARD};
 	receiver_sync(&r, &v, &out);
 	CHECK_EQ(out.count, 1);
+}
+
+static void test_a_found_device_the_host_never_pairs_is_shown_after_the_window(void)
+{
+	struct receiver r = {0};
+	struct receiver_view v = {0};
+	struct receiver_out out;
+
+	ASK(&r, &v, 0x10, 0xff, 0x80, 0x00, 0x00, 0x01, 0x00);
+	discover(&r, 0x01);
+	act(&r, true);
+	found(&r, &keyboard_found);
+	v.devices[1] = (struct receiver_device){.listed = true, .kind = DEVICE_KIND_KEYBOARD};
+	receiver_tick(&r, FOUND_AT + DIAG_PAIR_WINDOW_MS - 1, &out);
+	CHECK_EQ(out.count, 0);
+	receiver_sync(&r, &v, &out);
+	CHECK_EQ(out.count, 0);
+	receiver_tick(&r, FOUND_AT + DIAG_PAIR_WINDOW_MS, &out);
+	CHECK_EQ(out.count, 1);
+	CHECK_SHORT(&out.msgs[0], 0x10, 0xff, 0x53, 0x01, 0x01, 0, 0);
+	receiver_sync(&r, &v, &out);
+	CHECK_EQ(out.count, 1);
+	receiver_tick(&r, FOUND_AT + DIAG_PAIR_WINDOW_MS + 1, &out);
+	CHECK_EQ(out.count, 0);
+}
+
+static void test_a_find_without_a_number_waits_for_its_own_window(void)
+{
+	struct receiver r = {0};
+	struct receiver_found f = keyboard_found;
+	struct receiver_out out;
+
+	f.number = 0;
+	discover(&r, 0x01);
+	act(&r, true);
+	found(&r, &f);
+	receiver_tick(&r, FOUND_AT + DIAG_PAIR_WINDOW_MS, &out);
+	CHECK_EQ(out.count, 0);
+	pair(&r, f.addr);
+	CHECK_EQ(receiver_action(&r), RECEIVER_ACT_PAIR);
 }
 
 static struct receiver_view view_with_found_keyboard(void)
@@ -1071,6 +1113,8 @@ int main(void)
 	RUN(test_a_pair_with_nothing_found_is_an_invalid_value);
 	RUN(test_a_found_number_is_told_connected_only_after_its_pairing_ends);
 	RUN(test_a_cancelled_discovery_releases_the_found_number);
+	RUN(test_a_found_device_the_host_never_pairs_is_shown_after_the_window);
+	RUN(test_a_find_without_a_number_waits_for_its_own_window);
 	RUN(test_a_found_device_has_no_records_until_paired);
 	RUN(test_a_found_device_is_unknown_to_requests_until_paired);
 	RUN(test_a_found_devices_messages_are_dropped_until_paired);

@@ -617,7 +617,7 @@ void core_receiver_found(const struct receiver_found *f)
 {
 	static struct receiver_out out;
 
-	receiver_found(&receiver, f, &out);
+	receiver_found(&receiver, f, (uint64_t)k_uptime_get(), &out);
 	send_all(&out);
 }
 
@@ -653,6 +653,8 @@ static void poll_receiver(void)
 
 	receiver_view_now(&view);
 	if (!usb_suspended()) {
+		receiver_tick(&receiver, (uint64_t)k_uptime_get(), &out);
+		send_all(&out);
 		receiver_sync(&receiver, &view, &out);
 		send_all(&out);
 	}
