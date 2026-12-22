@@ -3851,6 +3851,42 @@ static void test_a_late_answer_to_a_request_dropped_at_silence_is_kept_from_the_
 	CHECK_EQ(out.for_host.number, 0);
 }
 
+static void set_keepalive(struct unifying_session *s, uint16_t ms, uint64_t now)
+{
+	struct unifying_frame_out out;
+	uint8_t f[sizeof(set_keep_alive_88)] = {0x00, 0x4f, 0x00, (uint8_t)(ms >> 8), (uint8_t)ms};
+
+	seal(f, sizeof(f));
+	session_feed(s, f, sizeof(f), now, &out);
+}
+
+static uint64_t ms_until_retry(uint16_t keepalive_ms)
+{
+	struct unifying_session s;
+	struct tick_result tick;
+	uint32_t frames[UNIFYING_PLACES] = {3};
+
+	session_heard(&s);
+	set_keepalive(&s, keepalive_ms, 15);
+	tick_queue(&s, 20, frames, &tick);
+	CHECK(hidpp_sent(&tick));
+	two_packets(frames, 0);
+	for (uint64_t now = 20; now < 10000; now++) {
+		tick_queue(&s, now, frames, &tick);
+		if (hidpp_sent(&tick)) {
+			return now - 20;
+		}
+	}
+	return UINT64_MAX;
+}
+
+static void test_a_request_is_sent_again_within_bounds_whatever_the_keep_alive(void)
+{
+	CHECK_EQ(ms_until_retry(1), 100);
+	CHECK_EQ(ms_until_retry(88), 176);
+	CHECK_EQ(ms_until_retry(UINT16_MAX), 2 * UNIFYING_KEEPALIVE_DEFAULT_MS);
+}
+
 static void test_another_place_and_a_silent_keyboard_refuse_host_requests(void)
 {
 	struct unifying_session s;
@@ -5239,6 +5275,7 @@ int main(void)
 	RUN(test_a_held_host_request_is_answered_when_its_keyboard_is_forgotten);
 	RUN(test_a_held_host_request_is_answered_when_the_keyboard_goes_silent);
 	RUN(test_a_late_answer_to_a_request_dropped_at_silence_is_kept_from_the_host);
+	RUN(test_a_request_is_sent_again_within_bounds_whatever_the_keep_alive);
 	RUN(test_another_place_and_a_silent_keyboard_refuse_host_requests);
 	RUN(test_the_view_lists_stored_places_with_the_heard_ones_online);
 	RUN(test_the_view_shows_a_name_byte_outside_ascii_as_a_question_mark);

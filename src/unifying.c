@@ -10,6 +10,8 @@
 #define REPORT_SET_KEEPALIVE 0x0f
 #define KEEPALIVE_LEN 5
 #define SET_KEEPALIVE_LEN 10
+#define RETRY_MIN_MS 100U
+#define RETRY_MAX_MS (2U * UNIFYING_KEEPALIVE_DEFAULT_MS)
 #define CONNECT_SHORT_LEN 10
 #define HIDPP_SHORT_FRAME_LEN 10
 
@@ -358,10 +360,17 @@ static bool quiet_too_long(const struct unifying_session *s, uint8_t place, uint
 	return now_ms - since >= 2 * (uint64_t)keepalive;
 }
 
-/* An idle keyboard takes a request only with its next keep-alive frame. */
+/* An idle keyboard takes a request only with its next keep-alive frame. A moving M720's keep-alive
+ * of 8 ms is shorter than a device needs to answer, and a forged one, sent in the clear, can set any
+ * value. */
 static uint32_t link_retry_ms(const struct unifying_link *l)
 {
-	return 2U * l->keepalive_ms;
+	uint32_t retry = 2U * l->keepalive_ms;
+
+	if (retry < RETRY_MIN_MS) {
+		return RETRY_MIN_MS;
+	}
+	return retry > RETRY_MAX_MS ? RETRY_MAX_MS : retry;
 }
 
 /* Hands a host request the channel holds to the caller, to be answered with an error. */

@@ -90,6 +90,8 @@
   dongle restarts.
 - In Unifying mode Solaar shows a device that paired while Solaar was closed, which stayed hidden until
   the next pairing.
+- In Unifying mode a mouse that connects while it moves can no longer miss its battery level or high
+  resolution scrolling because the dongle gave up too soon.
 - In Unifying mode the events no longer give an earlier device's events the name of the device paired
   in its place later.
 
