@@ -92,6 +92,8 @@
   the next pairing.
 - In Unifying mode a mouse that connects while it moves can no longer miss its battery level or high
   resolution scrolling because the dongle gave up too soon.
+- In Bluetooth mode Solaar shows that a pairing failed when the dongle refuses the device after it
+  paired, where it kept waiting.
 - In Unifying mode Solaar shows that pairing closed when the last device is forgotten during it.
 - In Unifying mode Solaar no longer gets an answer to a request it was already told had failed.
 - In Unifying mode the events no longer give an earlier device's events the name of the device paired

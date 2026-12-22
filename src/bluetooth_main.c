@@ -480,6 +480,7 @@ static void on_map_read(uint8_t slot)
 	if (result != HIDMAP_RESULT_OK) {
 		printk("bluetooth %s \"%s\" refused: report map %s\n", what, name,
 		       map_fault(result));
+		host_pairing_settled(slot, true);
 		if (result == HIDMAP_RESULT_NO_KEYBOARD || result == HIDMAP_RESULT_NO_POINTER) {
 			forget(slot, btpolicy_peer(&policy, slot), HISTORY_FORGOTTEN_UNUSABLE_MAP);
 		}
