@@ -532,6 +532,9 @@ impl<T: Transport> App<T> {
             (Screen::Board | Screen::Live, seen::Standing::Convert) if self.carried.is_some() => {
                 Offer::Convert
             }
+            (Screen::Misfit, seen::Standing::TooOld(to)) => {
+                Offer::Update(seen::Behind::Firmware(to))
+            }
             (Screen::Misfit | Screen::Live, seen::Standing::Behind(behind)) => {
                 Offer::Update(behind)
             }

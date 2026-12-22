@@ -4309,6 +4309,11 @@ fn older_dongle(serial: &str) -> (board::Found, Seen) {
 
 #[test]
 fn a_dongle_the_tool_cannot_work_with_opens_a_box_over_the_list() {
+    let mut identity = running().identity;
+    identity.firmware_version = [0, 15, 0];
+    identity.image_start = 0x26000;
+    let same_version =
+        seen::tests::spare_dongle(&running().board, Some(identity), seen::tests::OLDER);
     let too_new = seen::tests::spare_dongle(
         &running().board,
         Some(running().identity),
@@ -4326,6 +4331,12 @@ fn a_dongle_the_tool_cannot_work_with_opens_a_box_over_the_list() {
             true,
             "Update The dongle's firmware 0.12.0 is too old for this tool to work with.  \
              Update firmware 0.12.0 → 0.15.0?  y update  any other key cancels",
+        ),
+        (
+            same_version,
+            true,
+            "Update The dongle's firmware 0.15.0 is too old for this tool to work with.  \
+             Update firmware 0.15.0 → 0.15.0?  y update  any other key cancels",
         ),
         (
             on_other_protocol(0x26000),

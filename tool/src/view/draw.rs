@@ -969,7 +969,8 @@ fn protocol_style(seen: &Seen) -> Style {
         .map_or(Style::new(), |p| tone_style(Tone::Protocol(p)))
 }
 
-/// Where some boards open and others do not, each group stands under a heading.
+/// Where some boards open and others do not, each group stands under a heading. `rows` must list
+/// those that open first.
 ///
 /// An offer wider than what its row leaves at `width` continues on lines of its own, under its
 /// column, breaking only between its parts.
@@ -1152,6 +1153,7 @@ fn board_says(row: &Row, carried: Option<&Carried>, converts: bool) -> Vec<Said>
         | Standing::Current
         | Standing::Ahead
         | Standing::Behind(_)
+        | Standing::TooOld(_)
         | Standing::ToolBehind
         | Standing::Unknown => Vec::new(),
         Standing::CantTell => vec![prose(

@@ -127,6 +127,9 @@ pub enum Behind {
 pub enum Standing {
     Current,
     Behind(Behind),
+    /// Its diagnostic protocol is older though its firmware has the version the build carries,
+    /// since a development build keeps the released version number.
+    TooOld([u8; 3]),
     /// Its firmware is newer than the tool's.
     Ahead,
     /// It needs a newer spare-dongle.
@@ -148,6 +151,7 @@ impl Standing {
         match self {
             Standing::Current => one("up to date"),
             Standing::Behind(Behind::Firmware(to)) => vec![format!("update to {}", version(*to))],
+            Standing::TooOld(_) => vec!["firmware too old".into(), "update it".into()],
             Standing::Behind(Behind::Bootloader) => one("bootloader update available"),
             Standing::Behind(Behind::Both(to)) => vec![
                 format!("update to {}", version(*to)),
@@ -176,6 +180,11 @@ pub fn standing(seen: &Seen, carried: Option<&Carried>) -> Standing {
         } => match (speaks, carried) {
             (Speaks::Other(mismatch), _) if mismatch.tool_behind() => Standing::ToolBehind,
             (_, None) => Standing::Unknown,
+            (Speaks::Other(_), Some(carried))
+                if version_against(identity.as_ref(), carried).is_eq() =>
+            {
+                Standing::TooOld(carried.firmware)
+            }
             (Speaks::Other(_), Some(carried)) => {
                 Standing::Behind(Behind::Firmware(carried.firmware))
             }
@@ -463,6 +472,10 @@ pub(crate) mod tests {
         assert_eq!(
             says(&dongle([0, 12, 0], fork(1), OLDER)),
             "update to 0.15.0"
+        );
+        assert_eq!(
+            says(&dongle([0, 15, 0], fork(1), OLDER)),
+            "firmware too old, update it"
         );
         assert_eq!(
             says(&dongle([0, 16, 0], fork(1), NEWER)),
