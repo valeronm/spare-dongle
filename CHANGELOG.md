@@ -78,8 +78,8 @@
   dongle took it for a keyboard and forgot it.
 - In Bluetooth mode a new device that sends its name apart from its first advert is listed with that
   name, and Solaar pairs it.
-- A dongle whose USB fails to start restarts to try again, and with SpareDongle's bootloader waits for
-  new firmware after three failed starts.
+- A dongle whose USB fails to start, or in NuPhy and Unifying mode its radio, restarts to try again,
+  and with SpareDongle's bootloader waits for new firmware after three failed starts.
 - In Bluetooth mode a burst of input or of devices nearby can no longer keep every device from
   connecting until the dongle restarts.
 - In NuPhy and Unifying mode the dongle no longer moves back to a channel it left while quiet that has

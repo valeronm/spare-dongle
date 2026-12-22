@@ -80,7 +80,8 @@ struct rx_item {
 /* Starts USB, the report senders and the watchdog for the protocol this boot runs. */
 void core_start(enum protocol active, const struct bootinfo *boot, uint32_t reset_cause);
 uint32_t core_reset_cause(void);
-/* Blocks until the radio starts, retrying each second. */
+/* Blocks until the radio starts, retrying each second; the board restarts if it has not started by
+ * the time the boot count would be cleared. */
 void core_start_radio(const struct radio_config *rc);
 bool core_take_rx(struct rx_item *out, k_timeout_t wait);
 uint32_t core_rx_dropped(void);

@@ -123,12 +123,14 @@ void core_start_radio(const struct radio_config *rc)
 
 	while ((err = radio_start(rc, on_radio_rx)) != 0) {
 		radio_failed = true;
+		boot_set_failed(BOOT_RADIO, true);
 		core_show_state();
 		printk("radio start failed: %d\n", err);
 		k_sleep(K_SECONDS(1));
 		core_watchdog_feed();
 	}
 	radio_failed = false;
+	boot_set_failed(BOOT_RADIO, false);
 }
 
 bool core_take_rx(struct rx_item *out, k_timeout_t wait)
@@ -1019,7 +1021,7 @@ void core_start(enum protocol protocol, const struct bootinfo *boot, uint32_t re
 	err = usb_start(&usb_cb);
 	if (err) {
 		printk("usb start failed: %d\n", err);
-		boot_failed();
+		boot_set_failed(BOOT_USB, true);
 	}
 	k_thread_start(keyboard_tid);
 	k_thread_start(extra_tid);

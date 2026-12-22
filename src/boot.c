@@ -22,9 +22,9 @@ static void keep(uint32_t value)
 
 static atomic_t failed;
 
-void boot_failed(void)
+void boot_set_failed(enum boot_part part, bool has_failed)
 {
-	atomic_set(&failed, 1);
+	atomic_set_bit_to(&failed, part, has_failed);
 }
 
 static void healthy(struct k_work *work)

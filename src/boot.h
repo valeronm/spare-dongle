@@ -1,6 +1,7 @@
 #ifndef BOOT_H
 #define BOOT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <zephyr/toolchain.h>
 
@@ -10,9 +11,14 @@
 /* What the bootloader left behind. */
 void boot_read(struct bootinfo *out);
 
-/* Leaves the boot count holding this start, and restarts the board when the count would have been
- * cleared. */
-void boot_failed(void);
+enum boot_part {
+	BOOT_USB,
+	BOOT_RADIO,
+};
+
+/* While any part has failed, the boot count keeps this start, and the board restarts when the count
+ * would have been cleared. */
+void boot_set_failed(enum boot_part part, bool has_failed);
 
 /* Moves the crash that ended the last run to out; false when there was none. */
 bool boot_take_crash(struct crash *out);
