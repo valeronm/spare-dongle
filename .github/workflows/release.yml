@@ -24,11 +24,8 @@ jobs:
       - id: v
         run: |
           version=$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' tool/Cargo.toml | head -n1)
-          ncs=$(sed -n 's/^NCS_VERSION = "\(.*\)"$/\1/p' mise.toml)
-          rust=$(tools/rust-version.sh)
-          boards=$(sed -n 's/^RELEASE_BOARDS = "\(.*\)"$/\1/p' mise.toml)
-          if [ -z "$version" ] || [ -z "$ncs" ] || [ -z "$rust" ] || [ -z "$boards" ]; then
-            echo "::error::read version '$version' from tool/Cargo.toml, NCS_VERSION '$ncs', rust '$rust' and RELEASE_BOARDS '$boards' from mise.toml"
+          if [ -z "$version" ]; then
+            echo "::error::read no version from tool/Cargo.toml"
             exit 1
           fi
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
@@ -40,12 +37,8 @@ jobs:
             echo "::error::CHANGELOG.md has no notes for $version"
             exit 1
           fi
-          {
-            echo "version=$version"
-            echo "ncs=$ncs"
-            echo "rust=$rust"
-            echo "boards=$boards"
-          } >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          tools/firmware-versions.sh >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
           name: notes

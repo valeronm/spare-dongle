@@ -1,0 +1,41 @@
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      ncs: ${{ steps.v.outputs.ncs }}
+      rust: ${{ steps.v.outputs.rust }}
+      boards: ${{ steps.v.outputs.boards }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        run: tools/firmware-versions.sh >> "$GITHUB_OUTPUT"
+
+  # The boards share their sources and toolchain, so one board shows a break for nearly all of them.
+  build:
+    needs: versions
+    runs-on: ubuntu-latest
+    container: ghcr.io/nrfconnect/sdk-nrf-toolchain:${{ needs.versions.outputs.ncs }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      BOARDS: ${{ needs.versions.outputs.boards }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: spare-dongle
+      - uses: ./spare-dongle/.github/actions/ncs
+        with:
+          ncs: ${{ needs.versions.outputs.ncs }}
+          rust: ${{ needs.versions.outputs.rust }}
+      - run: BOARD="${BOARDS%% *}" spare-dongle/tools/build-firmware.sh ncs build/firmware
