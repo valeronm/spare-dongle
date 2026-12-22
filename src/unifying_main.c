@@ -241,6 +241,12 @@ static void send_unanswered(const struct unifying_host_msg *unanswered)
 	}
 }
 
+static void pairing_ended(void)
+{
+	core_log_pairing_closed();
+	core_receiver_pairing_ended();
+}
+
 static void apply_tick(const struct unifying_tick_out *out)
 {
 	if (out->listen) {
@@ -253,8 +259,7 @@ static void apply_tick(const struct unifying_tick_out *out)
 					     .PAIRING_TIMEOUT = {.step = out->expired_step}});
 	}
 	if (out->window_closed) {
-		core_log_pairing_closed();
-		core_receiver_pairing_ended();
+		pairing_ended();
 	}
 	if (out->set_channel) {
 		core_set_channel(out->channel);
@@ -424,7 +429,7 @@ static enum diag_error forget_place(uint8_t place, uint8_t cause,
 	*unanswered = out.unanswered;
 	core_log_keyboard_forgotten(kind, addr, cause);
 	if (out.window_closed) {
-		core_log_pairing_closed();
+		pairing_ended();
 	}
 	return radio_err != 0 || listen_err != 0 ? DIAG_ERROR_RADIO : 0;
 }
