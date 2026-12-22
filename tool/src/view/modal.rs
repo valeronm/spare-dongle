@@ -7,8 +7,9 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Padding, Paragraph},
 };
 
-use super::TAB_HINT;
 use super::draw::{BOLD, padded, toned};
+use super::progress::{Shown, left_text};
+use super::{TAB_HINT, sections};
 use crate::format::{
     Tone, action_question, board_facts, firmware_facts, forget_question, reset_causes,
     switch_question, version,
@@ -91,7 +92,7 @@ pub(super) fn protocol_choice(running: Protocol) -> Modal {
 
 #[derive(Clone)]
 pub(super) struct Modal {
-    pub(super) title: &'static str,
+    pub(super) title: String,
     /// Paragraphs of pieces; a line breaks only between pieces.
     pub(super) body: Vec<Vec<Line<'static>>>,
     /// Each key with what it does.
@@ -101,9 +102,9 @@ pub(super) struct Modal {
 }
 
 impl Modal {
-    pub(super) fn trouble(title: &'static str, text: &str, note: Option<&'static str>) -> Self {
+    pub(super) fn trouble(title: &str, text: &str, note: Option<&'static str>) -> Self {
         Modal {
-            title,
+            title: title.into(),
             body: vec![paragraph(text)],
             keys: Vec::new(),
             note,
@@ -112,18 +113,57 @@ impl Modal {
     }
 
     pub(super) fn question(
-        title: &'static str,
+        title: &str,
         body: Vec<Line<'static>>,
         keys: Vec<(String, String)>,
     ) -> Self {
         Modal {
-            title,
+            title: title.into(),
             body: vec![body],
             keys,
             note: Some("any other key cancels"),
             color: HINT_COLOR,
         }
     }
+}
+
+/// As wide as a box gets on a terminal `width` wide.
+pub(super) fn progress_modal(title: &str, what: &[String], shown: &Shown, width: usize) -> Modal {
+    let inner = text_width(width);
+    let percent = format!("  {:>2}%", shown.percent);
+    let cells = inner.saturating_sub(percent.len());
+    let full = cells * usize::from(shown.percent) / 100;
+    let bar = Line::from(vec![
+        Span::styled("█".repeat(full), Style::new().fg(HINT_COLOR)),
+        Span::raw("░".repeat(cells - full)),
+        Span::raw(percent),
+    ]);
+    let left = left_text(shown.left);
+    let gap = inner.saturating_sub(shown.doing.len() + left.len());
+    let doing = if gap > 0 {
+        vec![Line::from(format!("{}{:gap$}{left}", shown.doing, ""))]
+    } else {
+        vec![Line::from(shown.doing), Line::from(left)]
+    };
+    let body = sections([
+        what.iter().map(|part| paragraph(part)).collect(),
+        vec![vec![bar], doing],
+        vec![paragraph("Leave the board plugged in until this finishes.")],
+    ]);
+    Modal {
+        title: title.into(),
+        body,
+        keys: Vec::new(),
+        note: None,
+        color: HINT_COLOR,
+    }
+}
+
+/// The columns a box's borders and padding take.
+const FRAME: usize = 4;
+
+fn text_width(width: usize) -> usize {
+    MODAL_WIDTH.min(width).saturating_sub(FRAME)
 }
 
 pub(super) const MODAL_WIDTH: usize = 64;
@@ -148,7 +188,6 @@ pub(super) fn key_hints<K: Into<String>>(
 }
 
 pub(super) fn draw_modal(f: &mut Frame, m: Modal) {
-    const FRAME: usize = 4;
     let keys: Vec<Line<'static>> = m
         .keys
         .into_iter()
@@ -169,10 +208,9 @@ pub(super) fn draw_modal(f: &mut Frame, m: Modal) {
         .chain([unwrapped(&keys, "  ")])
         .max()
         .unwrap_or(0);
-    let width = (content + FRAME)
-        .min(MODAL_WIDTH)
-        .min(usize::from(f.area().width));
-    let inner = width.saturating_sub(FRAME).max(1);
+    let terminal = usize::from(f.area().width);
+    let inner = content.min(text_width(terminal)).max(1);
+    let width = (inner + FRAME).min(terminal);
     let mut lines: Vec<Line<'static>> = m
         .body
         .into_iter()
@@ -284,7 +322,7 @@ pub(super) fn info_modal(s: &Status, running: &Running, tab: bool) -> Modal {
         (Vec::new(), "any key closes")
     };
     Modal {
-        title: "Info",
+        title: "Info".into(),
         body,
         keys,
         note: Some(note),

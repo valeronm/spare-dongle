@@ -177,7 +177,7 @@ impl<T: Transport> Boards<T> for NoDongles {
     fn convert(
         &self,
         _conversion: crate::convert::Conversion,
-        _report: &mut dyn FnMut(flashing::Step),
+        _report: &mut dyn FnMut(Option<flashing::Step>),
     ) -> Result<crate::convert::Converted> {
         anyhow::bail!("no board")
     }
@@ -185,7 +185,7 @@ impl<T: Transport> Boards<T> for NoDongles {
     fn flash(
         &self,
         _plan: flashing::Plan,
-        _report: &mut dyn FnMut(flashing::Step),
+        _report: &mut dyn FnMut(Option<flashing::Step>),
     ) -> Result<flashing::Reached> {
         anyhow::bail!("no board")
     }
@@ -289,7 +289,7 @@ impl Boards<Fake> for FakeDongles {
     fn convert(
         &self,
         conversion: crate::convert::Conversion,
-        _report: &mut dyn FnMut(flashing::Step),
+        _report: &mut dyn FnMut(Option<flashing::Step>),
     ) -> Result<crate::convert::Converted> {
         use crate::convert::Converted;
         let serial = conversion.board().serial.clone();
@@ -334,7 +334,7 @@ impl Boards<Fake> for FakeDongles {
     fn flash(
         &self,
         plan: flashing::Plan,
-        _report: &mut dyn FnMut(flashing::Step),
+        _report: &mut dyn FnMut(Option<flashing::Step>),
     ) -> Result<flashing::Reached> {
         let serial = plan.board().serial.clone();
         let flashing = plan.files().flashing();
@@ -3948,7 +3948,7 @@ fn boards_failing_to_list(
         fn flash(
             &self,
             plan: flashing::Plan,
-            report: &mut dyn FnMut(flashing::Step),
+            report: &mut dyn FnMut(Option<flashing::Step>),
         ) -> Result<flashing::Reached> {
             self.1.flash(plan, report)
         }
@@ -3958,7 +3958,7 @@ fn boards_failing_to_list(
         fn convert(
             &self,
             conversion: crate::convert::Conversion,
-            report: &mut dyn FnMut(flashing::Step),
+            report: &mut dyn FnMut(Option<flashing::Step>),
         ) -> Result<crate::convert::Converted> {
             self.1.convert(conversion, report)
         }
@@ -4538,42 +4538,169 @@ fn a_failed_update_shows_the_runners_error_in_the_live_view() {
     assert!(text.contains("The upload broke off"), "{text}");
 }
 
-#[test]
-fn the_progress_opens_on_what_the_runner_does_first_with_the_board() {
-    assert_eq!(
-        progress_start(&board::Kind::Dongle),
-        "Restarting into the bootloader"
-    );
-    assert_eq!(
-        progress_start(&board::Kind::Factory("/dev/ttyACM0".into())),
-        "Restarting into the bootloader"
-    );
-    assert_eq!(
-        progress_start(&board::Kind::Bootloader(
-            board::Shown::Stock,
-            "/dev/ttyACM0".into()
-        )),
-        "Checking the board"
-    );
+fn progress_over(
+    app: &mut App<Fake>,
+    run: &Run,
+    percent: u8,
+    (width, height): (u16, u16),
+) -> Vec<String> {
+    let mut before = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    before.draw(|f| app.draw_behind(f)).unwrap();
+    let behind = before.backend().buffer().clone();
+    let shown = progress::Shown {
+        percent,
+        doing: "Restarting into the bootloader",
+        left: Duration::from_secs(10),
+    };
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|f| draw_progress(f, &behind, &run.title, &run.what, &shown))
+        .unwrap();
+    screen(&terminal)
+}
+
+fn update_run() -> (App<Fake>, Run) {
+    let (mut app, _) = live_dongle(None);
+    app.handle(KeyCode::Char('u'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    let run = app.flash_run(&plan);
+    (app, run)
 }
 
 #[test]
-fn the_progress_screen_words_each_step_as_the_command_line_does() {
+fn an_update_shows_its_bar_and_time_over_the_live_view() {
+    let (mut app, run) = update_run();
+    let rows = progress_over(&mut app, &run, 48, (80, 24));
+    let text = rows.join("\n");
+    for said in [
+        "┏ Updating Pro Micro ━",
+        "┃ Bootloader Adafruit 0.6.0 → SpareDongle 0.11.0 r1 ",
+        "┃ Firmware 0.12.0 → 0.15.0 ",
+        " 48%",
+        "about 10 s left ┃",
+        "┃ Restarting into the bootloader ",
+        "Leave the board plugged in until this finishes.",
+        "┌ SpareDongle 0.12.0",
+    ] {
+        assert!(text.contains(said), "{said} in {text}");
+    }
+    assert!(!text.contains("y update"), "{text}");
+}
+
+#[test]
+fn the_box_follows_the_runners_steps() {
     use flashing::Step;
-    assert_eq!(
-        progress(&Step::UploadingAgain),
-        "The bootloader restarted while it erased; uploading again"
-    );
-    assert_eq!(
-        progress(&Step::Uploading { done: 1, total: 2 }),
-        "Uploading  50%"
-    );
-    assert_eq!(
-        progress(&Step::InstallingBootloader {
-            tag: "0.11.0-spare.1"
-        }),
-        "Installing bootloader 0.11.0-spare.1"
-    );
+    let (mut app, run) = update_run();
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    app.in_box(&mut terminal, run, |_, report| {
+        report(Some(Step::UploadDone));
+        std::thread::sleep(REDRAW);
+        report(None);
+    })
+    .unwrap();
+    let text = screen(&terminal).join("\n");
+    assert!(text.contains("Waiting for the board to start"), "{text}");
+    assert!(text.contains("about 2 s left"), "{text}");
+}
+
+#[test]
+fn a_burst_of_upload_steps_is_not_drawn_step_by_step() {
+    let step = |done| Some(flashing::Step::Uploading { done, total: 500 });
+    let (mut app, run) = update_run();
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    app.in_box(&mut terminal, run, |_, report| {
+        (0..500).map(step).for_each(report);
+    })
+    .unwrap();
+    let frames = terminal.draw(|_| ()).unwrap().count;
+    assert!(frames < 100, "{frames}");
+}
+
+#[test]
+fn an_update_of_the_firmware_alone_names_no_bootloader() {
+    let (mut app, _) = live_dongle(None);
+    app.handle(KeyCode::Char('u'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('f')) else {
+        panic!("no flash");
+    };
+    assert_eq!(app.flash_run(&plan).what, ["Firmware 0.12.0 → 0.15.0"]);
+}
+
+#[test]
+fn the_bar_fills_by_its_percent() {
+    let (mut app, run) = update_run();
+    let mut cells = |percent| {
+        let text = progress_over(&mut app, &run, percent, (80, 24)).concat();
+        let count = |c| text.chars().filter(|&t| t == c).count();
+        (count('█'), count('░'))
+    };
+    let (_, whole) = cells(0);
+    assert!(whole > 40, "{whole}");
+    assert_eq!(cells(0).0, 0);
+    assert_eq!(cells(50), (whole / 2, whole - whole / 2));
+    assert!(cells(99).1 > 0);
+}
+
+#[test]
+fn the_progress_box_fits_a_narrow_terminal() {
+    let (mut app, run) = update_run();
+    let text = progress_over(&mut app, &run, 48, (36, 20)).join("\n");
+    for said in [
+        " 48% ┃",
+        "Restarting into the bootloader",
+        "about 10 s left",
+    ] {
+        assert!(text.contains(said), "{said} in {text}");
+    }
+}
+
+#[test]
+fn a_terminal_resized_during_a_flash_cuts_the_screen_behind() {
+    let (mut app, run) = update_run();
+    for size in [(60, 12), (120, 40), (10, 3)] {
+        let text = progress_over(&mut app, &run, 48, size).join("\n");
+        assert!(text.contains("━") || text.contains("┃"), "{text}");
+        assert_eq!(text.starts_with("┌ Spa"), size.1 > 3, "{text}");
+    }
+}
+
+#[test]
+fn a_misfit_dongles_update_runs_over_the_list_without_its_question() {
+    let (mut app, _, _) = setting_up(in_port(board::Kind::Dongle), before_versions());
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    let run = app.flash_run(&plan);
+    let text = progress_over(&mut app, &run, 1, (80, 24)).join("\n");
+    assert!(text.contains("┌ Boards "), "{text}");
+    assert!(text.contains("┏ Updating "), "{text}");
+    assert!(text.contains("irmware before 0.12.0 → 0.15.0"), "{text}");
+    assert!(!text.contains("too old"), "{text}");
+}
+
+#[test]
+fn a_setup_and_a_conversion_name_themselves() {
+    let (found, seen) = stock_bootloader();
+    let (mut app, _, _) = setting_up(found, seen);
+    app.handle(KeyCode::Enter);
+    app.handle(KeyCode::Char('2'));
+    let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no flash");
+    };
+    let run = app.flash_run(&plan);
+    assert_eq!(run.title, "Setting up SuperMini");
+    assert_eq!(run.what, ["Bootloader 0.11.0-spare.1", "Firmware 0.15.0"]);
+
+    let (mut app, _) = nordic_screen();
+    app.handle(KeyCode::Enter);
+    let Some(Outcome::Convert(conversion)) = app.handle(KeyCode::Char('y')) else {
+        panic!("no conversion");
+    };
+    let run = app.convert_run(&conversion);
+    assert_eq!(run.title, "Converting HOLYIOT");
+    assert!(run.what.is_empty());
 }
 
 /// The board screen's rows as one line, so wrapped prose reads whole.
@@ -4784,4 +4911,42 @@ fn a_conversion_that_cannot_be_planned_says_so_in_a_convert_box() {
     assert!(text.contains("carries no holyiot-installer.uf2"), "{text}");
     assert!(text.contains("Convert"), "{text}");
     assert!(!text.contains("Update"), "{text}");
+}
+
+#[test]
+fn steps_arrive_in_order_with_redraws_between() {
+    use flashing::Step;
+    let caller = std::thread::current().id();
+    let mut seen = Vec::new();
+    let ended = on_thread(
+        |report| {
+            report(Step::Erasing);
+            std::thread::sleep(REDRAW * 3);
+            report(Step::UploadDone);
+            7
+        },
+        &mut |step| {
+            assert_eq!(std::thread::current().id(), caller);
+            seen.push(match step {
+                None => "redraw",
+                Some(Step::Erasing) => "erasing",
+                Some(_) => "done",
+            });
+        },
+    );
+    assert_eq!(ended, 7);
+    seen.dedup();
+    assert_eq!(seen, ["erasing", "redraw", "done"]);
+}
+
+#[test]
+fn an_error_from_the_flash_thread_is_returned() {
+    let result: Result<()> = on_thread(|_| anyhow::bail!("the upload broke off"), &mut |_| ());
+    assert_eq!(result.unwrap_err().to_string(), "the upload broke off");
+}
+
+#[test]
+#[should_panic(expected = "boom")]
+fn a_panic_on_the_flash_thread_reaches_the_caller() {
+    on_thread(|_| panic!("boom"), &mut |_| ())
 }

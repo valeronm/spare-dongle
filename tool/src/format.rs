@@ -279,23 +279,6 @@ pub fn upload_percent(done: usize, total: usize) -> usize {
     done * 100 / total.max(1)
 }
 
-/// What a flash is doing at `step`, for the command line and the progress screen alike.
-pub fn flash_step(step: &crate::flashing::Step) -> String {
-    use crate::flashing::Step;
-    match step {
-        Step::InstallingBootloader { tag } => format!("installing bootloader {tag}"),
-        Step::Uploading { done, total } => {
-            format!("uploading {:3}%", upload_percent(*done, *total))
-        }
-        Step::UploadDone => "waiting for the board to start".into(),
-        Step::BootloaderInstalled { tag } => {
-            format!("bootloader {tag} installed; flashing the firmware")
-        }
-        Step::UploadingAgain => "the bootloader restarted while it erased; uploading again".into(),
-        Step::Converting => "converting; keep the board plugged in".into(),
-    }
-}
-
 pub fn sentence(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -1424,14 +1407,6 @@ mod tests {
 
     use super::*;
     use crate::uf2::Release;
-
-    #[test]
-    fn flash_step_words_the_conversion_wait() {
-        assert_eq!(
-            flash_step(&crate::flashing::Step::Converting),
-            "converting; keep the board plugged in"
-        );
-    }
 
     #[test]
     fn a_minutes_delay_at_the_most_its_field_holds_reads_as_over_it() {

@@ -50,6 +50,8 @@
   chart in the title of the events and, where it has room, in the chart's legend.
 - The live view shows an update, or the conversion to SpareDongle's bootloader, beside the version in
   its title, where each had a row of its own; `u` opens the details as before.
+- An update, a setup or a conversion started in the live view runs in a box over it, with a progress
+  bar and the time left for all of it, in place of two lines on an empty screen.
 - The live view highlights every key it takes in one color, also `enter` on a board's screen, `esc`
   and the numbers in the pairing box, and the numbers of the stored devices and of the boards to pick
   from.

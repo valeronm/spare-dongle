@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use ratatui::{
-    DefaultTerminal, Frame,
+    DefaultTerminal, Frame, Terminal,
+    backend::Backend,
     crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind},
     layout::{Constraint, Layout},
     style::{Color, Modifier, Style},
@@ -13,12 +14,14 @@ use ratatui::{
 mod draw;
 mod history;
 mod modal;
+mod progress;
 #[cfg(test)]
 mod tests;
 
 use draw::*;
 use history::*;
 use modal::*;
+use progress::Timeline;
 
 use crate::device::{self, Device, Lost, Transport};
 use crate::format::{
@@ -164,13 +167,13 @@ trait Boards<T: Transport> {
     fn flash(
         &self,
         plan: flashing::Plan,
-        report: &mut dyn FnMut(flashing::Step),
+        report: &mut dyn FnMut(Option<flashing::Step>),
     ) -> Result<flashing::Reached>;
     fn installer(&self) -> Result<convert::Installer>;
     fn convert(
         &self,
         conversion: convert::Conversion,
-        report: &mut dyn FnMut(flashing::Step),
+        report: &mut dyn FnMut(Option<flashing::Step>),
     ) -> Result<convert::Converted>;
 }
 
@@ -198,9 +201,9 @@ impl Boards<device::HidTransport> for Usb {
     fn flash(
         &self,
         plan: flashing::Plan,
-        report: &mut dyn FnMut(flashing::Step),
+        report: &mut dyn FnMut(Option<flashing::Step>),
     ) -> Result<flashing::Reached> {
-        flashing::run(plan, report)
+        on_thread(|report| flashing::run(plan, report), report)
     }
 
     fn installer(&self) -> Result<convert::Installer> {
@@ -210,10 +213,39 @@ impl Boards<device::HidTransport> for Usb {
     fn convert(
         &self,
         conversion: convert::Conversion,
-        report: &mut dyn FnMut(flashing::Step),
+        report: &mut dyn FnMut(Option<flashing::Step>),
     ) -> Result<convert::Converted> {
-        convert::run(conversion, report)
+        on_thread(|report| convert::run(conversion, report), report)
     }
+}
+
+const REDRAW: Duration = Duration::from_millis(100);
+
+/// `work` can block for seconds between steps, so `report` also gets `None` whenever `REDRAW`
+/// passes without one.
+fn on_thread<R: Send>(
+    work: impl FnOnce(&mut dyn FnMut(flashing::Step)) -> R + Send,
+    report: &mut dyn FnMut(Option<flashing::Step>),
+) -> R {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    std::thread::scope(|scope| {
+        let (steps, reported) = channel();
+        let worker = scope.spawn(move || {
+            work(&mut |step| {
+                let _ = steps.send(step);
+            })
+        });
+        loop {
+            match reported.recv_timeout(REDRAW) {
+                Ok(step) => report(Some(step)),
+                Err(RecvTimeoutError::Timeout) => report(None),
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        worker
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
 
 fn carried_images() -> Result<&'static images::Images> {
@@ -260,6 +292,12 @@ struct App<T: Transport = device::HidTransport> {
     failure: Option<Failure>,
     /// The board flashed last, until its live view opens.
     flashed: Option<Flashed>,
+}
+
+struct Run {
+    title: String,
+    what: Vec<String>,
+    timeline: Timeline,
 }
 
 struct Flashed {
@@ -423,13 +461,13 @@ impl<T: Transport> App<T> {
                     last_poll = None;
                 }
                 Some(Outcome::Flash(plan)) => {
-                    let board = plan.board().clone();
-                    self.with_progress(terminal, &board, |app, report| app.flash(*plan, report))?;
+                    let run = self.flash_run(&plan);
+                    self.with_progress(terminal, run, |app, report| app.flash(*plan, report))?;
                     last_poll = None;
                 }
                 Some(Outcome::Convert(conversion)) => {
-                    let board = conversion.board().clone();
-                    self.with_progress(terminal, &board, |app, report| {
+                    let run = self.convert_run(&conversion);
+                    self.with_progress(terminal, run, |app, report| {
                         app.convert(*conversion, report);
                     })?;
                     last_poll = None;
@@ -448,24 +486,90 @@ impl<T: Transport> App<T> {
     fn with_progress(
         &mut self,
         terminal: &mut DefaultTerminal,
-        board: &board::Board,
-        run: impl FnOnce(&mut Self, &mut dyn FnMut(flashing::Step)),
+        run: Run,
+        work: impl FnOnce(&mut Self, &mut dyn FnMut(Option<flashing::Step>)),
     ) -> Result<()> {
-        let name = self
-            .row(&board.serial)
-            .map_or(crate::PRODUCT.to_string(), Row::name);
-        let mut doing = progress_start(&board.kind);
-        terminal.draw(|f| draw_progress(f, &name, &doing))?;
-        run(self, &mut |step| {
-            doing = progress(&step);
-            let _ = terminal.draw(|f| draw_progress(f, &name, &doing));
-        });
+        self.in_box(terminal, run, work)?;
         // Keys pressed while it ran are queued; none of them was meant for what the screen shows
         // now.
         while event::poll(Duration::ZERO)? {
             event::read()?;
         }
         Ok(())
+    }
+
+    fn in_box<B: Backend<Error: std::error::Error + Send + Sync + 'static>>(
+        &mut self,
+        terminal: &mut Terminal<B>,
+        mut run: Run,
+        work: impl FnOnce(&mut Self, &mut dyn FnMut(Option<flashing::Step>)),
+    ) -> Result<()> {
+        let behind = terminal.draw(|f| self.draw_behind(f))?.buffer.clone();
+        let started = Instant::now();
+        let mut drawn: Option<Duration> = None;
+        let mut draw = |step: Option<flashing::Step>| {
+            let now = started.elapsed();
+            if let Some(step) = step {
+                run.timeline.step(&step, now);
+            }
+            if drawn.is_some_and(|at| now - at < REDRAW) {
+                return Ok(());
+            }
+            drawn = Some(now);
+            let shown = run.timeline.at(now);
+            terminal
+                .draw(|f| draw_progress(f, &behind, &run.title, &run.what, &shown))
+                .map(drop)
+        };
+        draw(None)?;
+        work(self, &mut |step| {
+            let _ = draw(step);
+        });
+        Ok(())
+    }
+
+    fn flash_run(&self, plan: &flashing::Plan) -> Run {
+        let flashing = plan.files().flashing();
+        let to = flashing.release.as_ref().map(|r| r.version);
+        let (doing, what) = match (plan.runs(), to, &self.carried) {
+            (board::Runs::SpareDongle { identity, .. }, Some(to), Some(carried)) => {
+                let behind = match identity {
+                    _ if flashing.bootloader.is_none() => seen::Behind::Firmware(to),
+                    Some(i) if i.firmware_version == to => seen::Behind::Bootloader,
+                    _ => seen::Behind::Both(to),
+                };
+                let parts = update_part_list(identity.as_ref(), behind, carried);
+                ("Updating", parts)
+            }
+            _ => {
+                let bootloader = flashing.bootloader.map(|tag| format!("bootloader {tag}"));
+                let firmware = to.map(|v| format!("firmware {}", crate::format::version(v)));
+                let parts = bootloader.into_iter().chain(firmware).collect();
+                ("Setting up", parts)
+            }
+        };
+        let name = match &flashing.release {
+            Some(release) => board::display_name(&release.board).to_string(),
+            None => self.name_of(plan.board()),
+        };
+        Run {
+            title: format!("{doing} {name}"),
+            what: what.iter().map(|part| sentence(part)).collect(),
+            timeline: Timeline::new(&plan.work()),
+        }
+    }
+
+    fn convert_run(&self, conversion: &convert::Conversion) -> Run {
+        Run {
+            title: format!("Converting {}", self.name_of(conversion.board())),
+            what: Vec::new(),
+            timeline: Timeline::new(&conversion.work()),
+        }
+    }
+
+    fn name_of(&self, board: &board::Board) -> String {
+        self.row(&board.serial)
+            .map_or(crate::PRODUCT.to_string(), Row::name)
     }
 
     /// Skips the reads only a full poll needs.
@@ -484,8 +588,7 @@ impl<T: Transport> App<T> {
             .retain(|r| r.found.serial.as_deref() != Some(serial));
     }
 
-    /// Runs `plan`, then follows its board into whatever it runs now.
-    fn flash(&mut self, plan: flashing::Plan, report: &mut dyn FnMut(flashing::Step)) {
+    fn flash(&mut self, plan: flashing::Plan, report: &mut dyn FnMut(Option<flashing::Step>)) {
         let serial = plan.board().serial.clone();
         self.before_restart(&serial);
         self.flashed = Some(Flashed {
@@ -500,7 +603,11 @@ impl<T: Transport> App<T> {
         };
     }
 
-    fn convert(&mut self, conversion: convert::Conversion, report: &mut dyn FnMut(flashing::Step)) {
+    fn convert(
+        &mut self,
+        conversion: convert::Conversion,
+        report: &mut dyn FnMut(Option<flashing::Step>),
+    ) {
         let serial = conversion.board().serial.clone();
         self.before_restart(&serial);
         self.failure = match self.boards.convert(conversion, report) {
@@ -743,7 +850,7 @@ impl<T: Transport> App<T> {
             _ => (NO_FIRMWARE.into(), Vec::new(), "any key closes"),
         };
         Some(Modal {
-            title: "Update",
+            title: "Update".into(),
             body: vec![
                 paragraph(&misfit(identity.as_ref(), mismatch)),
                 vec![Line::default()],
@@ -1303,7 +1410,7 @@ impl<T: Transport> Session<T> {
         };
         keys.push(("esc".into(), "hides".into()));
         Some(Modal {
-            title,
+            title: title.into(),
             body,
             keys,
             note: None,
@@ -1608,6 +1715,15 @@ impl<T: Transport> App<T> {
     }
 
     fn draw(&mut self, f: &mut Frame) {
+        self.draw_behind(f);
+        if self.screen() == Screen::Misfit
+            && let Some(modal) = self.misfit_modal()
+        {
+            draw_modal(f, modal);
+        }
+    }
+
+    fn draw_behind(&mut self, f: &mut Frame) {
         match self.screen() {
             Screen::Live => self.draw_live(f),
             screen => {
@@ -1631,11 +1747,6 @@ impl<T: Transport> App<T> {
                     );
                 }
                 f.render_widget(Paragraph::new(help), footer);
-                if screen == Screen::Misfit
-                    && let Some(modal) = self.misfit_modal()
-                {
-                    draw_modal(f, modal);
-                }
             }
         }
     }

@@ -22,6 +22,8 @@ const PAGE_SIZE: usize = 4096;
 const PACKETS_PER_PAGE: usize = PAGE_SIZE / DATA_SIZE;
 const PAGE_ERASE: Duration = Duration::from_micros(89_700);
 const PAGE_WRITE: Duration = Duration::from_micros(102_400);
+/// From sending a data packet to its acknowledgment, as measured on a SuperMini.
+const PACKET: Duration = Duration::from_millis(5);
 const ACK_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +116,13 @@ impl std::fmt::Display for LostWhileErasing {
     }
 }
 
-fn erase_time(len: usize) -> Duration {
+/// What an upload takes after its erase.
+pub fn write_time(len: usize) -> Duration {
+    let waits = PAGE_WRITE * (len.div_ceil(PAGE_SIZE) + 2) as u32 + PAGE_ERASE;
+    waits + PACKET * len.div_ceil(DATA_SIZE) as u32
+}
+
+pub fn erase_time(len: usize) -> Duration {
     (PAGE_ERASE * (len / PAGE_SIZE + 1) as u32).max(Duration::from_millis(500))
 }
 
@@ -361,5 +369,23 @@ pub(crate) mod tests {
         port.frames_left = Some(2);
         let err = upload_app(&mut port).unwrap_err();
         assert!(!err.is::<LostWhileErasing>(), "{err:#}");
+    }
+
+    #[test]
+    fn the_expected_times_are_the_waits_and_packets_of_an_upload() {
+        for len in [1, 512, 4096, 4097, 270_000] {
+            let mut waited = Duration::ZERO;
+            let mut port = FakeBootloader::new(|seq| Some((seq + 1) % 8));
+            upload(
+                &mut port,
+                Target::Application,
+                &vec![0; len],
+                &mut |d| waited += d,
+                &mut |_, _| (),
+            )
+            .unwrap();
+            let packets = PACKET * len.div_ceil(DATA_SIZE) as u32;
+            assert_eq!(erase_time(len) + write_time(len), waited + packets, "{len}");
+        }
     }
 }

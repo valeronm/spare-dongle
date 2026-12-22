@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use chrono::{DateTime, Duration as TimeDelta, Local};
 use ratatui::{
     Frame,
+    buffer::Buffer,
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     symbols,
@@ -15,12 +16,11 @@ use ratatui::{
 };
 
 use super::history::{History, SlotHistory, events_window};
-use super::modal::{flow, key_hint, key_span, words};
+use super::modal::{draw_modal, flow, key_hint, key_span, progress_modal, words};
 use super::{
     CHANNEL_DOWN_KEY, CHANNEL_UP_KEY, HISTORY_KEYS, Offer, PAIR_KEY, PROTOCOL_KEY, UPDATE_KEY,
 };
 use crate::board::{Runs, Shown};
-use crate::flashing;
 use crate::format::{
     ChannelRole, LinkHealth, TITLE_SEPARATOR, Tone, battery, bucket_label, channel_role,
     counted_share, describe_listed_event, device_lines, firmware_version, latency, link_health,
@@ -1246,35 +1246,19 @@ pub(super) fn update_part_list(
     }
 }
 
-/// What the runner does first with a board of `kind`, before it reports a step.
-pub(super) fn progress_start(kind: &crate::board::Kind) -> String {
-    match kind {
-        crate::board::Kind::Bootloader(..) => "Checking the board",
-        crate::board::Kind::Dongle | crate::board::Kind::Factory(_) => {
-            "Restarting into the bootloader"
-        }
+/// `behind` was drawn before the run, and the terminal may have been resized since.
+pub(super) fn draw_progress(
+    f: &mut Frame,
+    behind: &Buffer,
+    title: &str,
+    what: &[String],
+    shown: &super::progress::Shown,
+) {
+    for at in f.area().intersection(behind.area).positions() {
+        f.buffer_mut()[at] = behind[at].clone();
     }
-    .into()
-}
-
-/// What the runner is doing, as the progress screen shows it.
-pub(super) fn progress(step: &flashing::Step) -> String {
-    crate::format::sentence(&crate::format::flash_step(step))
-}
-
-/// The whole screen while a flash runs, which takes no keys.
-pub(super) fn draw_progress(f: &mut Frame, name: &str, doing: &str) {
-    f.render_widget(
-        Paragraph::new(vec![
-            indented(Line::from(doing.to_string())),
-            Line::default(),
-            indented(Line::from(
-                "Leave the board plugged in until this finishes.",
-            )),
-        ])
-        .block(Block::bordered().title(padded(name.to_string()))),
-        f.area(),
-    );
+    let width = usize::from(f.area().width);
+    draw_modal(f, progress_modal(title, what, shown, width));
 }
 
 /// `failure`, then what the board needs, then what the screen asks.

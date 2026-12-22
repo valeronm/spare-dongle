@@ -1011,17 +1011,29 @@ impl<W: Write> Printer<W> {
             self.shown_percent = None;
         }
         match step {
+            Step::DriveSettling | Step::Erasing => Ok(()),
             Step::Uploading { done, total } => {
                 let percent = format::upload_percent(done, total);
                 if self.shown_percent == Some(percent) {
                     return Ok(());
                 }
                 self.shown_percent = Some(percent);
-                write!(self.out, "\r{}", format::flash_step(&step))?;
+                write!(self.out, "\ruploading {percent:3}%")?;
                 self.out.flush()
             }
             Step::UploadDone => writeln!(self.out),
-            _ => writeln!(self.out, "{}", format::flash_step(&step)),
+            Step::InstallingBootloader { tag } => writeln!(self.out, "installing bootloader {tag}"),
+            Step::BootloaderInstalled { tag } => {
+                writeln!(
+                    self.out,
+                    "bootloader {tag} installed; flashing the firmware"
+                )
+            }
+            Step::UploadingAgain => writeln!(
+                self.out,
+                "the bootloader restarted while it erased; uploading again"
+            ),
+            Step::Converting => writeln!(self.out, "converting; keep the board plugged in"),
         }
     }
 }
@@ -1179,7 +1191,8 @@ mod tests {
         let tag = "0.11.0-spare.1";
         let mut printer = Printer::new(Vec::new());
         for step in [
-            Step::InstallingBootloader { tag },
+            Step::InstallingBootloader { tag: tag.into() },
+            Step::Erasing,
             Step::Uploading {
                 done: 0,
                 total: 100,
@@ -1197,17 +1210,21 @@ mod tests {
                 total: 100,
             },
             Step::UploadDone,
-            Step::BootloaderInstalled { tag },
+            Step::BootloaderInstalled { tag: tag.into() },
+            Step::Erasing,
             Step::Uploading {
                 done: 50,
                 total: 100,
             },
             Step::UploadingAgain,
+            Step::DriveSettling,
+            Step::Erasing,
             Step::Uploading {
                 done: 100,
                 total: 100,
             },
             Step::UploadDone,
+            Step::Converting,
         ] {
             printer.step(step).unwrap();
         }
@@ -1217,7 +1234,8 @@ mod tests {
              \ruploading   0%\ruploading   1%\ruploading 100%\n\
              bootloader 0.11.0-spare.1 installed; flashing the firmware\n\
              \ruploading  50%the bootloader restarted while it erased; uploading again\n\
-             \ruploading 100%\n"
+             \ruploading 100%\n\
+             converting; keep the board plugged in\n"
         );
     }
 

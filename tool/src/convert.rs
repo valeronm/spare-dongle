@@ -143,6 +143,13 @@ impl Conversion {
     pub fn runs(&self) -> &board::Runs {
         &self.runs
     }
+
+    pub fn work(&self) -> flashing::Work {
+        flashing::Work::Convert {
+            from: self.board.kind.state(),
+            installer: self.installer.image.bytes.len(),
+        }
+    }
 }
 
 pub fn conversion(

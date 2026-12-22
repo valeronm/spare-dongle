@@ -11,7 +11,7 @@ use crate::{bootloader, device, dfu, images, sdfu, uf2};
 /// The Adafruit bootloader stops answering if its drive is read during an upload, and the host
 /// scans the drive 1-2 s after the bootloader starts; a bootloader entered by hand, from older
 /// firmware or with no firmware shows its drive.
-const DRIVE_SETTLE: Duration = Duration::from_secs(3);
+pub const DRIVE_SETTLE: Duration = Duration::from_secs(3);
 
 pub struct Flashing<'a> {
     pub file: &'a str,
@@ -76,6 +76,29 @@ impl Plan {
     pub fn runs(&self) -> &board::Runs {
         &self.runs
     }
+
+    pub fn work(&self) -> Work {
+        Work::Flash {
+            from: self.board.kind.state(),
+            loader: self.files.image.loader,
+            firmware: self.files.image.bytes.len(),
+            bootloader: self.files.update.as_ref().map(|u| u.image.len()),
+        }
+    }
+}
+
+/// What a run has to do, as far as its time depends on it; sizes in bytes.
+pub enum Work {
+    Flash {
+        from: State,
+        loader: Loader,
+        firmware: usize,
+        bootloader: Option<usize>,
+    },
+    Convert {
+        from: State,
+        installer: usize,
+    },
 }
 
 pub fn plan(files: Files, board: board::Board, runs: board::Runs) -> Result<Plan> {
@@ -128,18 +151,21 @@ pub fn carried_update(images: &images::Images, board: &ZephyrBoard) -> Result<bo
 }
 
 /// Reported in the order the runner takes them.
-pub enum Step<'a> {
+pub enum Step {
     InstallingBootloader {
-        tag: &'a str,
+        tag: String,
     },
-    /// Bytes sent of the image being uploaded, bootloader or firmware.
+    DriveSettling,
+    /// The Adafruit bootloader erases before it takes the first bytes of an image.
+    Erasing,
+    /// Bytes sent of the image being uploaded.
     Uploading {
         done: usize,
         total: usize,
     },
     UploadDone,
     BootloaderInstalled {
-        tag: &'a str,
+        tag: String,
     },
     /// The firmware's watchdog restarted the bootloader while it erased.
     UploadingAgain,
@@ -209,7 +235,9 @@ fn install_bootloader(
     update: &bootloader::Update,
     report: &mut dyn FnMut(Step),
 ) -> Result<String> {
-    report(Step::InstallingBootloader { tag: &update.tag });
+    report(Step::InstallingBootloader {
+        tag: update.tag.clone(),
+    });
     upload(serial, port, dfu::Target::Bootloader, &update.image, report).context(
         "the bootloader update broke off; the board keeps its old bootloader and waits in it, \
          so run flash again",
@@ -219,7 +247,9 @@ fn install_bootloader(
         "the board did not come back after its bootloader update; if it waits in its old \
          bootloader the update did not take, so run flash again",
     )?;
-    report(Step::BootloaderInstalled { tag: &update.tag });
+    report(Step::BootloaderInstalled {
+        tag: update.tag.clone(),
+    });
     Ok(port)
 }
 
@@ -254,10 +284,13 @@ fn upload(
     report: &mut dyn FnMut(Step),
 ) -> Result<()> {
     if board::may_show_drive(serial) {
+        report(Step::DriveSettling);
         std::thread::sleep(DRIVE_SETTLE);
     }
+    let mut bootloader = open_bootloader(port)?;
+    report(Step::Erasing);
     dfu::upload(
-        &mut open_bootloader(port)?,
+        &mut bootloader,
         target,
         image,
         &mut std::thread::sleep,
