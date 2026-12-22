@@ -74,7 +74,8 @@ struct link {
 };
 
 static struct link links[BT_LINKS];
-/* A new device's advert that lacked the HID service or a kind, kept for its scan response. */
+/* A new device's advert that lacked the HID service, a kind or a name, kept for its scan
+ * response. */
 static struct btpolicy_advert pending;
 static bool pending_set;
 static bool scanning;
@@ -921,14 +922,13 @@ static void on_advert(const bt_addr_le_t *addr, int8_t rssi, uint8_t type,
 		bt_data_parse(data, parse_field, a);
 	}
 	/* Adverts from other devices would fill the event queue. */
-	if (!btpolicy_interesting(a)) {
-		if (!response && a->connectable && !a->directed) {
-			pending = *a;
-			pending_set = true;
-		}
-		return;
+	if (btpolicy_interesting(a)) {
+		put_event(&ev);
 	}
-	put_event(&ev);
+	if (!response && btpolicy_awaits_response(a)) {
+		pending = *a;
+		pending_set = true;
+	}
 }
 
 int ble_scan(bool on)

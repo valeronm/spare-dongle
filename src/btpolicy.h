@@ -107,6 +107,9 @@ enum device_kind btpolicy_kind_of(uint16_t appearance);
 void btpolicy_init(struct btpolicy *p);
 /* False for an advert no rule can want, whatever the state. */
 bool btpolicy_interesting(const struct btpolicy_advert *a);
+/* Whether the device's scan response may add what its advert lacks: what makes a new device
+ * interesting, or its name. */
+bool btpolicy_awaits_response(const struct btpolicy_advert *a);
 /* A device goes into the slot it last held, else a slot never used, else the slot idle longest;
  * a new device in an open window with no such slot replaces the ready device whose last press, or
  * else its ready, is oldest, among those not used last of their kind. A stored device is not

@@ -71,6 +71,8 @@
   after that pairing fails, which in Unifying mode the events already showed as closed.
 - A Bluetooth mouse whose entry is missing from the stored device list keeps its pairing, where the
   dongle took it for a keyboard and forgot it.
+- In Bluetooth mode a new device that sends its name apart from its first advert is listed with that
+  name, and Solaar pairs it.
 - In NuPhy and Unifying mode the dongle no longer moves back to a channel it left while quiet that has
   since become noisy.
 - In NuPhy mode a key pressed on the paired keyboard while another one pairs is no longer held down

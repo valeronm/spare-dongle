@@ -115,6 +115,12 @@ bool btpolicy_interesting(const struct btpolicy_advert *a)
 	return a->connectable && (a->stored || (a->hid_service && a->kind != DEVICE_NO_KIND));
 }
 
+bool btpolicy_awaits_response(const struct btpolicy_advert *a)
+{
+	return a->connectable && !a->directed && !a->stored &&
+	       (a->name[0] == '\0' || !btpolicy_interesting(a));
+}
+
 static uint8_t stored_slot(const struct btpolicy *p, const uint8_t addr[BTPOLICY_ADDR_LEN],
 			   uint64_t now_ms)
 {

@@ -322,6 +322,33 @@ static void a_click_passkey_keeps_the_low_ten_bits(void)
 	CHECK_EQ(btpolicy_click_passkey(1023), 1023);
 }
 
+static void a_new_device_heard_without_its_name_waits_for_its_scan_response(void)
+{
+	struct btpolicy_advert a = new_advert(1);
+
+	a.name[0] = '\0';
+	CHECK(btpolicy_interesting(&a));
+	CHECK(btpolicy_awaits_response(&a));
+	strcpy(a.name, "MX Keys");
+	CHECK(!btpolicy_awaits_response(&a));
+	a.kind = DEVICE_NO_KIND;
+	CHECK(btpolicy_awaits_response(&a));
+	a.connectable = false;
+	CHECK(!btpolicy_awaits_response(&a));
+}
+
+static void a_stored_or_directed_advert_waits_for_no_scan_response(void)
+{
+	struct btpolicy_advert stored = stored_advert(1);
+	struct btpolicy_advert directed = new_advert(2);
+
+	stored.name[0] = '\0';
+	CHECK(!btpolicy_awaits_response(&stored));
+	directed.name[0] = '\0';
+	directed.directed = true;
+	CHECK(!btpolicy_awaits_response(&directed));
+}
+
 static void a_new_device_of_no_kind_is_refused(void)
 {
 	struct btpolicy_advert a = new_advert(1);
@@ -939,6 +966,8 @@ int main(void)
 	RUN(the_appearance_gives_the_kind);
 	RUN(only_a_bolt_mouse_pairs_by_clicks);
 	RUN(a_click_passkey_keeps_the_low_ten_bits);
+	RUN(a_new_device_heard_without_its_name_waits_for_its_scan_response);
+	RUN(a_stored_or_directed_advert_waits_for_no_scan_response);
 	RUN(a_new_device_of_no_kind_is_refused);
 	RUN(a_mouse_connects_beside_a_ready_keyboard);
 	RUN(one_device_is_set_up_at_a_time);
