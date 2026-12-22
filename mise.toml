@@ -57,7 +57,11 @@ for board in $RELEASE_BOARDS; do
 	BOARD=$board tools/build-firmware.sh "$NCS_DIR" "build/$name"
 	cp "build/$name/zephyr/zephyr.uf2" "build/images/spare-dongle-$version-$name.uf2"
 done
-tools/bootloader-files.sh build/images
+tools/bootloader-files.sh build/bootloader
+# The bundle packs every .uf2 it finds, and build/bootloader keeps those of earlier pins.
+grep -v '^tag ' tools/bootloader.sha256 | while read -r _ file; do
+	cp "build/bootloader/$file" build/images/
+done
 tools/bundle-images.sh build/images.tar.xz build/images
 tools/check-images.sh build/images.tar.xz
 '''
