@@ -431,6 +431,20 @@ static void reconnecting_stops_once_every_stored_device_holds_a_link(void)
 	CHECK_EQ(out[0].slot, 1);
 }
 
+static void a_stored_device_not_yet_asked_for_its_kind_is_reconnected(void)
+{
+	struct btlist list = {0};
+	struct btpolicy_target out[BTPOLICY_STORED_MAX];
+	struct btpolicy_advert unknown = stored_advert(2);
+
+	add_entry(&list, unknown.addr, DEVICE_NO_KIND);
+	btpolicy_init(&policy);
+	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 0, out), 1);
+	btpolicy_reconnected(&policy, out[0].slot, unknown.addr, DEVICE_NO_KIND);
+	btpolicy_learned_kind(&policy, out[0].slot, DEVICE_KIND_MOUSE);
+	CHECK_EQ(btpolicy_slot_kind(&policy, out[0].slot), DEVICE_KIND_MOUSE);
+}
+
 static void a_stored_device_of_no_kind_is_not_reconnected(void)
 {
 	struct btlist list = {0};
@@ -440,6 +454,7 @@ static void a_stored_device_of_no_kind_is_not_reconnected(void)
 
 	add_entry(&list, keyboard.addr, DEVICE_KIND_KEYBOARD);
 	add_entry(&list, unknown.addr, DEVICE_NO_KIND);
+	list.entries[1].flags = BTLIST_KINDLESS;
 	btpolicy_init(&policy);
 	fill(&keyboard, 0);
 	CHECK_EQ(btpolicy_reconnect_targets(&policy, false, &list, 0, out), 0);
@@ -661,6 +676,7 @@ static void a_stored_device_of_no_kind_is_not_seeded(void)
 
 	add_entry(&list, keyboard.addr, DEVICE_KIND_KEYBOARD);
 	add_entry(&list, unknown.addr, DEVICE_NO_KIND);
+	list.entries[1].flags = BTLIST_KINDLESS;
 	add_entry(&list, mouse.addr, DEVICE_KIND_MOUSE);
 	btpolicy_init(&policy);
 	btpolicy_seed_all(&policy, &list);
@@ -929,6 +945,7 @@ int main(void)
 	RUN(a_slot_being_dropped_wants_nothing_until_it_is_idle);
 	RUN(every_slot_ready_reconnects_none_and_scans_only_while_pairing);
 	RUN(reconnecting_stops_once_every_stored_device_holds_a_link);
+	RUN(a_stored_device_not_yet_asked_for_its_kind_is_reconnected);
 	RUN(a_stored_device_of_no_kind_is_not_reconnected);
 	RUN(a_failed_keyboard_leaves_the_mouse_slot_free_to_connect);
 	RUN(a_pairing_window_scans_actively_for_scan_responses);

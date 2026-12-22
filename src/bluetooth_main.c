@@ -92,7 +92,7 @@ static void slots(struct diag_slot *out, uint64_t now_ms)
 		const uint8_t *last = btpolicy_last_peer(&policy, s);
 
 		out[s] = (struct diag_slot){
-			.kind = last ? btpolicy_slot_kind(&policy, s) : DEVICE_KIND_KEYBOARD,
+			.kind = device_kind_told(btpolicy_slot_kind(&policy, s)),
 			.stored = btlist_has(&list, last),
 			.ready = btpolicy_is_ready(&policy, s),
 			.used_last = btpolicy_used_last(&policy, s),
@@ -469,6 +469,12 @@ static void on_map_read(uint8_t slot)
 	size_t len;
 	enum hidmap_result result;
 
+	if (kind == DEVICE_NO_KIND) {
+		if (ble_read_appearance(slot) != 0) {
+			ble_disconnect(slot);
+		}
+		return;
+	}
 	len = ble_copy_map(slot, map_bytes, sizeof(map_bytes));
 	result = hidmap_parse(map_bytes, len, kind, &maps[slot]);
 	if (result != HIDMAP_RESULT_OK) {
@@ -617,6 +623,27 @@ static void on_report(const struct ble_event *ev)
 	}
 }
 
+static void on_appearance(const struct ble_event *ev)
+{
+	const uint8_t *peer = btpolicy_peer(&policy, ev->slot);
+	enum device_kind kind = btpolicy_kind_of(ev->appearance.value);
+
+	if (!peer) {
+		return;
+	}
+	if (ev->appearance.answered) {
+		save_list(btlist_learned_kind(&list, peer, kind));
+	}
+	if (!ev->appearance.answered || kind == DEVICE_NO_KIND) {
+		printk("bluetooth device's kind not learned: appearance 0x%04x\n",
+		       ev->appearance.value);
+		ble_disconnect(ev->slot);
+		return;
+	}
+	btpolicy_learned_kind(&policy, ev->slot, kind);
+	on_map_read(ev->slot);
+}
+
 static void on_event(const struct ble_event *ev)
 {
 	switch (ev->type) {
@@ -683,6 +710,9 @@ static void on_event(const struct ble_event *ev)
 		break;
 	case BLE_MAP_READ:
 		on_map_read(ev->slot);
+		break;
+	case BLE_APPEARANCE:
+		on_appearance(ev);
 		break;
 	case BLE_REPORT:
 		on_report(ev);

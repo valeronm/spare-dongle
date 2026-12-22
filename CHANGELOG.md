@@ -69,6 +69,8 @@
   or leaves pairing open with no time limit.
 - In NuPhy and Unifying mode, opening pairing again while a device pairs no longer leaves pairing open
   after that pairing fails, which in Unifying mode the events already showed as closed.
+- A Bluetooth mouse whose entry is missing from the stored device list keeps its pairing, where the
+  dongle took it for a keyboard and forgot it.
 - In NuPhy and Unifying mode the dongle no longer moves back to a channel it left while quiet that has
   since become noisy.
 - In NuPhy mode a key pressed on the paired keyboard while another one pairs is no longer held down

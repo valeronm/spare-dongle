@@ -15,13 +15,15 @@ struct btlist_entry {
 	/* Padded with zeros; not terminated when it fills the field. */
 	char name[BTLIST_NAME_LEN];
 	uint8_t flags;
-	/* An enum device_kind; zero, a keyboard, for an entry added by btlist_reconcile. */
+	/* An enum device_kind; DEVICE_NO_KIND until a pairing records one or the device tells one. */
 	uint8_t kind;
 };
 
 /* A bool stored by earlier firmware reads as this bit. */
 #define BTLIST_NO_PASSKEY 0x01
 #define BTLIST_BOLT 0x02
+/* The device was asked for its kind and has none the dongle knows. */
+#define BTLIST_KINDLESS 0x04
 
 /* The list is loaded from flash only when its size is unchanged. */
 _Static_assert(sizeof(struct btlist_entry) == BTPOLICY_ADDR_LEN + BTLIST_NAME_LEN + 2,
@@ -35,13 +37,16 @@ struct btlist {
 
 /* Each of these returns true when it changed the list. */
 
-/* Drops the entries no bond backs and adds a nameless entry, last, for each bond without one. */
+/* Drops the entries no bond backs and adds an entry without a name or a kind, last, for each bond
+ * that has no entry. */
 bool btlist_reconcile(struct btlist *l, const uint8_t addrs[][BTPOLICY_ADDR_LEN], size_t n);
 /* Moves the device to the front and records its name. */
 bool btlist_connected(struct btlist *l, const uint8_t *addr, const char *name);
 /* Moves the device to the front and records its kind, how it paired and, unless empty, its name. */
 bool btlist_paired(struct btlist *l, const uint8_t *addr, enum device_kind kind, bool passkey_used,
 		   bool bolt_mode, const char *name);
+/* Records the kind a device without one told, or with DEVICE_NO_KIND that it has none. */
+bool btlist_learned_kind(struct btlist *l, const uint8_t *addr, enum device_kind kind);
 bool btlist_remove(struct btlist *l, const uint8_t *addr);
 
 /* The fewest address bytes every device tried kept across its pairings; docs/bluetooth.md lists

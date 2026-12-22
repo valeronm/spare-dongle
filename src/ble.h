@@ -31,6 +31,7 @@ enum ble_event_type {
 	BLE_PARAMS,
 	BLE_ASKED,
 	BLE_MAP_READ,
+	BLE_APPEARANCE,
 	BLE_REPORT,
 	BLE_BATTERY,
 	BLE_FORGOTTEN,
@@ -90,6 +91,12 @@ struct ble_event {
 			uint8_t len;
 			uint8_t data[BLE_REPORT_MAX];
 		} report;
+		/* BLE_APPEARANCE: value is 0 for a device that has none or refuses the read, and
+		 * answered is false for one that never replied. */
+		struct {
+			uint16_t value;
+			bool answered;
+		} appearance;
 		/* BLE_BATTERY: the level is unknown once it cannot be read. */
 		struct device_battery battery;
 		/* BLE_FORGOTTEN: the stack's error, and the tag ble_forget was given. */
@@ -132,6 +139,8 @@ void ble_wake(void);
 /* Copies the report map read at the slot's connection and returns its length, 0 before its
  * BLE_MAP_READ. */
 size_t ble_copy_map(uint8_t slot, uint8_t *out, size_t cap);
+/* Reads the connected device's GAP Appearance; a call that returns 0 ends in BLE_APPEARANCE. */
+int ble_read_appearance(uint8_t slot);
 void ble_disconnect(uint8_t slot);
 /* Disconnects as a host that is powering off does. */
 void ble_power_off(uint8_t slot);

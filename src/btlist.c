@@ -24,7 +24,7 @@ static void remove_at(struct btlist *l, uint8_t at)
 /* Puts the device's entry first, creating it if there is room; NULL when there is not. */
 static struct btlist_entry *to_front(struct btlist *l, const uint8_t *addr, bool *changed)
 {
-	struct btlist_entry e = {0};
+	struct btlist_entry e = {.kind = DEVICE_NO_KIND};
 	uint8_t at = find(l, addr);
 
 	if (at == NOT_LISTED) {
@@ -60,7 +60,7 @@ bool btlist_reconcile(struct btlist *l, const uint8_t addrs[][BTPOLICY_ADDR_LEN]
 	}
 	for (size_t j = 0; j < n && l->count < BTPOLICY_STORED_MAX; j++) {
 		if (find(l, addrs[j]) == NOT_LISTED) {
-			l->entries[l->count] = (struct btlist_entry){0};
+			l->entries[l->count] = (struct btlist_entry){.kind = DEVICE_NO_KIND};
 			memcpy(l->entries[l->count++].addr, addrs[j], BTPOLICY_ADDR_LEN);
 			changed = true;
 		}
@@ -110,6 +110,25 @@ bool btlist_paired(struct btlist *l, const uint8_t *addr, enum device_kind kind,
 		changed = true;
 	}
 	return changed;
+}
+
+bool btlist_learned_kind(struct btlist *l, const uint8_t *addr, enum device_kind kind)
+{
+	uint8_t at = find(l, addr);
+	struct btlist_entry *e;
+	uint8_t flags;
+
+	if (at == NOT_LISTED) {
+		return false;
+	}
+	e = &l->entries[at];
+	flags = kind == DEVICE_NO_KIND ? e->flags | BTLIST_KINDLESS : e->flags & ~BTLIST_KINDLESS;
+	if (e->kind == kind && e->flags == flags) {
+		return false;
+	}
+	e->kind = kind;
+	e->flags = flags;
+	return true;
 }
 
 bool btlist_remove(struct btlist *l, const uint8_t *addr)
@@ -169,7 +188,7 @@ size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[BT_
 		const struct btlist_entry *e = &l->entries[i];
 
 		out[i] = (struct diag_device){
-			.kind = e->kind,
+			.kind = device_kind_told((enum device_kind)e->kind),
 			.pairing = btlist_pairing(e, secure(e->addr)),
 			.slot = btlist_slot(connected, e->addr),
 		};

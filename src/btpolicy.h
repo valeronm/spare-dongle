@@ -119,6 +119,8 @@ void btpolicy_connected(struct btpolicy *p, uint8_t slot);
 /* Marks the slot connected as a stored device without a prior btpolicy_connecting call. */
 void btpolicy_reconnected(struct btpolicy *p, uint8_t slot,
 			  const uint8_t addr[BTPOLICY_ADDR_LEN], enum device_kind kind);
+/* Records the kind a device that reconnected without one told. */
+void btpolicy_learned_kind(struct btpolicy *p, uint8_t slot, enum device_kind kind);
 /* The device being connected to or connected in the slot, or NULL. */
 const uint8_t *btpolicy_peer(const struct btpolicy *p, uint8_t slot);
 /* The device the slot holds or last held, or NULL for a slot never used. */
@@ -139,7 +141,7 @@ void btpolicy_disconnected(struct btpolicy *p, uint8_t slot, uint64_t now_ms, bo
 enum btpolicy_security btpolicy_security_failed(struct btpolicy *p, uint8_t slot,
 						enum btpolicy_failure why);
 struct btlist;
-/* Seeds each stored device in the list's order, skipping one whose kind was never learned. */
+/* Seeds each stored device in the list's order, skipping one marked BTLIST_KINDLESS. */
 void btpolicy_seed_all(struct btpolicy *p, const struct btlist *l);
 /* Marks the first never-used slot as last holding this stored device, so it reconnects there and
  * the slot shows it while idle, and returns that slot, or DEVICE_NO_SLOT once every slot is

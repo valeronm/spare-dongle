@@ -78,7 +78,7 @@ static void pairing_with_no_name_keeps_the_stored_one(void)
 {
 	struct btlist l = {0};
 
-	btlist_connected(&l, mx, "MX Keys");
+	btlist_paired(&l, mx, DEVICE_KIND_KEYBOARD, true, false, "MX Keys");
 	CHECK(!btlist_paired(&l, mx, DEVICE_KIND_KEYBOARD, true, false, ""));
 	CHECK(is(&l.entries[0], mx, "MX Keys"));
 }
@@ -168,13 +168,55 @@ static void pairing_in_bolt_mode_reports_it(void)
 	CHECK_EQ(btlist_pairing(&l.entries[0], true), DIAG_PAIRING_KNOWN | DIAG_PAIRING_SECURE);
 }
 
-static void a_bond_without_an_entry_is_listed_as_a_keyboard(void)
+static bool never_secure(const uint8_t addr[BTPOLICY_ADDR_LEN])
+{
+	(void)addr;
+	return false;
+}
+
+static void a_bond_without_an_entry_has_no_kind_until_it_is_learned(void)
 {
 	const uint8_t bonded[][BTPOLICY_ADDR_LEN] = {{1, 0x17, 0x3e, 0xff, 0x26, 0x33, 0xd4}};
 	struct btlist l = {0};
 
 	CHECK(btlist_reconcile(&l, bonded, 1));
-	CHECK_EQ(btlist_kind(&l, mouse), DEVICE_KIND_KEYBOARD);
+	CHECK_EQ(btlist_kind(&l, mouse), DEVICE_NO_KIND);
+	CHECK(btlist_learned_kind(&l, mouse, DEVICE_KIND_MOUSE));
+	CHECK_EQ(btlist_kind(&l, mouse), DEVICE_KIND_MOUSE);
+	CHECK(!btlist_learned_kind(&l, mouse, DEVICE_KIND_MOUSE));
+	CHECK(!btlist_learned_kind(&l, mx, DEVICE_KIND_MOUSE));
+}
+
+static void an_unlisted_device_that_connects_has_no_kind(void)
+{
+	struct btlist l = {0};
+
+	CHECK(btlist_connected(&l, mouse, "MX Master 3S"));
+	CHECK_EQ(btlist_kind(&l, mouse), DEVICE_NO_KIND);
+}
+
+static void a_device_that_tells_no_kind_is_marked_until_it_pairs_again(void)
+{
+	const uint8_t bonded[][BTPOLICY_ADDR_LEN] = {{1, 0x17, 0x3e, 0xff, 0x26, 0x33, 0xd4}};
+	struct btlist l = {0};
+
+	btlist_reconcile(&l, bonded, 1);
+	CHECK(btlist_learned_kind(&l, mouse, DEVICE_NO_KIND));
+	CHECK(l.entries[0].flags & BTLIST_KINDLESS);
+	btlist_paired(&l, mouse, DEVICE_KIND_MOUSE, false, false, "");
+	CHECK(!(l.entries[0].flags & BTLIST_KINDLESS));
+}
+
+static void a_device_without_a_kind_is_reported_as_a_keyboard(void)
+{
+	const uint8_t bonded[][BTPOLICY_ADDR_LEN] = {{1, 0x17, 0x3e, 0xff, 0x26, 0x33, 0xd4}};
+	const uint8_t *connected[BT_LINKS] = {0};
+	struct diag_device out[BTPOLICY_STORED_MAX];
+	struct btlist l = {0};
+
+	btlist_reconcile(&l, bonded, 1);
+	CHECK_EQ(btlist_devices(&l, connected, never_secure, out), 1);
+	CHECK_EQ(out[0].kind, DEVICE_KIND_KEYBOARD);
 }
 
 static void eight_devices_are_stored(void)
@@ -290,7 +332,10 @@ int main(void)
 	RUN(eight_devices_are_stored);
 	RUN(pairing_records_the_kind);
 	RUN(pairing_in_bolt_mode_reports_it);
-	RUN(a_bond_without_an_entry_is_listed_as_a_keyboard);
+	RUN(a_bond_without_an_entry_has_no_kind_until_it_is_learned);
+	RUN(an_unlisted_device_that_connects_has_no_kind);
+	RUN(a_device_that_tells_no_kind_is_marked_until_it_pairs_again);
+	RUN(a_device_without_a_kind_is_reported_as_a_keyboard);
 	RUN(an_entry_is_found_by_its_address);
 	RUN(no_address_is_not_in_the_list);
 	RUN(pairing_records_the_name_the_device_gave);

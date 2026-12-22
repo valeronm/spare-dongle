@@ -54,6 +54,7 @@ struct link {
 	uint8_t map[BLE_MAP_MAX];
 	size_t map_len;
 	struct bt_gatt_read_params name_read;
+	struct bt_gatt_read_params appearance_read;
 	struct bt_gatt_discover_params mode_discover;
 	struct bt_gatt_write_params mode_write;
 	enum discovery wanted;
@@ -464,17 +465,23 @@ static uint8_t on_name(struct bt_conn *conn, uint8_t err, struct bt_gatt_read_pa
 	return BT_GATT_ITER_STOP;
 }
 
-static void read_name(struct link *l)
+static int read_by_uuid(struct bt_conn *conn, struct bt_gatt_read_params *params,
+			bt_gatt_read_func_t func, const struct bt_uuid *uuid)
 {
-	l->name_read = (struct bt_gatt_read_params){
-		.func = on_name,
+	*params = (struct bt_gatt_read_params){
+		.func = func,
 		.by_uuid = {
 			.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE,
 			.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE,
-			.uuid = BT_UUID_GAP_DEVICE_NAME,
+			.uuid = uuid,
 		},
 	};
-	if (bt_gatt_read(l->conn, &l->name_read) != 0) {
+	return bt_gatt_read(conn, params);
+}
+
+static void read_name(struct link *l)
+{
+	if (read_by_uuid(l->conn, &l->name_read, on_name, BT_UUID_GAP_DEVICE_NAME) != 0) {
 		want_discovery(l, DISCOVERY_HID);
 	}
 }
@@ -1451,6 +1458,36 @@ int ble_send_leds(uint8_t slot, uint8_t report_id, uint8_t leds)
 	struct link *l = &links[slot];
 
 	return queue_output(l, &l->led_out, report_id, &leds, sizeof(leds), true);
+}
+
+static uint8_t on_appearance(struct bt_conn *conn, uint8_t err, struct bt_gatt_read_params *params,
+			     const void *data, uint16_t length)
+{
+	struct link *l = CONTAINER_OF(params, struct link, appearance_read);
+	struct ble_event ev = {.type = BLE_APPEARANCE};
+
+	ARG_UNUSED(conn);
+	/* Zephyr gives this error for a timeout and a dropped link. */
+	ev.appearance.answered = err != BT_ATT_ERR_UNLIKELY;
+	if (!err && data && length == sizeof(uint16_t)) {
+		ev.appearance.value = sys_get_le16(data);
+	}
+	emit(l, ev);
+	return BT_GATT_ITER_STOP;
+}
+
+int ble_read_appearance(uint8_t slot)
+{
+	struct link *l = &links[slot];
+	struct bt_conn *conn = link_conn(l);
+	int err;
+
+	if (!conn) {
+		return -ENOTCONN;
+	}
+	err = read_by_uuid(conn, &l->appearance_read, on_appearance, BT_UUID_GAP_APPEARANCE);
+	bt_conn_unref(conn);
+	return err;
 }
 
 bool ble_bond_secure(const uint8_t addr[BTPOLICY_ADDR_LEN])

@@ -21,10 +21,10 @@ void btpolicy_init(struct btpolicy *p)
 	p->events = BT_LINKS;
 }
 
-/* A device whose kind was never learned has no kind to reconnect as. */
+/* A device whose kind is not known yet reconnects to be asked for it. */
 static bool can_reconnect(const struct btlist_entry *e)
 {
-	return e->kind != DEVICE_NO_KIND;
+	return !(e->flags & BTLIST_KINDLESS);
 }
 
 static bool setting_up(const struct btpolicy *p)
@@ -179,6 +179,11 @@ void btpolicy_reconnected(struct btpolicy *p, uint8_t slot,
 	memcpy(a.addr, addr, BTPOLICY_ADDR_LEN);
 	btpolicy_connecting(p, slot, &a);
 	btpolicy_connected(p, slot);
+}
+
+void btpolicy_learned_kind(struct btpolicy *p, uint8_t slot, enum device_kind kind)
+{
+	p->slots[slot].kind = kind;
 }
 
 const uint8_t *btpolicy_peer(const struct btpolicy *p, uint8_t slot)
