@@ -163,7 +163,8 @@ the code does not show:
 - Devices also search channel 32, which the dongle never uses. The M720 sent each frame there three
   to six times to either of two boards, which made the pointer jerk, though the dongle measured the
   channel as quiet and received nearly every copy intact. On the other channels it sent almost every
-  frame once. The cause is unknown, and no other device was checked.
+  frame once. An MX Keys, checked on one board, sent about 1.3 copies of each frame there and as many
+  new frames as on channel 5. The cause is unknown.
 
 ### Pairing
 
