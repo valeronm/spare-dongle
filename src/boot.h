@@ -9,6 +9,10 @@
 /* What the bootloader left behind. */
 void boot_read(struct bootinfo *out);
 
+/* Leaves the boot count holding this start, and restarts the board when the count would have been
+ * cleared. */
+void boot_failed(void);
+
 /* Restarts the firmware on purpose, which the boot count does not hold against it. */
 FUNC_NORETURN void boot_restart(void);
 

@@ -19,9 +19,19 @@ static void keep(uint32_t value)
 
 #define HEALTHY_AFTER K_SECONDS(10)
 
+static atomic_t failed;
+
+void boot_failed(void)
+{
+	atomic_set(&failed, 1);
+}
+
 static void healthy(struct k_work *work)
 {
 	ARG_UNUSED(work);
+	if (atomic_get(&failed)) {
+		sys_reboot(SYS_REBOOT_COLD);
+	}
 	keep(BOOT_COUNT_CLEARED);
 }
 

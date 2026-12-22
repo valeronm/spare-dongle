@@ -4,6 +4,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 #include "blink.h"
+#include "boot.h"
 #include "build_commit.h"
 #include "clock.h"
 #include "core.h"
@@ -1009,6 +1010,7 @@ void core_start(enum protocol protocol, const struct bootinfo *boot, uint32_t re
 	err = usb_start(&usb_cb);
 	if (err) {
 		printk("usb start failed: %d\n", err);
+		boot_failed();
 	}
 	k_thread_start(keyboard_tid);
 	k_thread_start(extra_tid);
