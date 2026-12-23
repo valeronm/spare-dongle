@@ -28,17 +28,21 @@ works.
 
 ## Does it work with my device?
 
-| Protocol | Support | Security | On-air latency |
+| Your keyboard or mouse | Works? | Good to know | Wireless security |
 |---|---|---|---|
-| NuPhy 2.4G, QMK keyboards | [🟢 full](docs/nuphy.md) | [❌ no protection](docs/nuphy.md#security) | [under 1 ms](docs/nuphy.md#on-air) (1 Mbps ESB, on demand) |
-| Logi Bolt | [🟡 partial](docs/bolt.md): Bolt mice, in Bluetooth mode | [🟢 safe even during pairing](docs/bolt.md#security) | [up to 7.5 ms](docs/bolt.md#reliability) (7.5 ms BLE interval) |
-| Bluetooth LE | [🟡 partial](docs/bluetooth.md): up to four devices at once | [🔴 to 🟢, by how the device paired](docs/bluetooth.md#security) | [up to 7.5–20 ms](docs/bluetooth.md#on-air), by device interval |
-| Logitech Unifying | [🟡 partial](docs/unifying.md): up to six keyboards and mice at once | [🔴 weak at any time](docs/unifying.md#security) | [under 1 ms](docs/unifying.md#on-air) (2 Mbps ESB, on demand) |
-| NuPhy 2.4G, NuPhyIO keyboards | 🔴 none yet | ❌ no protection | — |
-| Bluetooth Classic | ❌ not supported: the nRF52840 has no Classic radio | 🔴 to 🟢, by how the device paired | — |
+| **Bluetooth**, any brand | ✅ up to 8 paired, 4 connected at once | Needs Bluetooth LE, which most current devices use | 🟡 [depends on the device](docs/bluetooth.md#security) |
+| **Logitech Unifying** (orange star logo) | ✅ up to 6 paired, all connected at once | The power and sleep keys don't work | 🔴 [weak](docs/unifying.md#security) |
+| **Logi Bolt** (lightning bolt logo) | ✅ mice<br>❔ keyboards not tried | Pairs in the dongle's Bluetooth mode and shares its limits | 🟢 [strong](docs/bolt.md#security) |
+| **NuPhy 2.4G**, QMK/VIA models such as the Air75 V2 | ✅ 1 keyboard | NuPhyIO models don't work over 2.4G; their Bluetooth was not tried | ❌ [none](docs/nuphy.md#security) |
+| **Any other brand's 2.4G receiver** | ❌ | If the device also has Bluetooth LE, use that | |
 
-Support is compared with the original receiver, or for Bluetooth the PC's own. On-air latency is
-the radio wait on a clean channel; the dongle adds about 1 ms for the PC's USB poll.
+The dongle runs one kind at a time, Bluetooth with Logi Bolt, Unifying or NuPhy, and you can switch
+between them whenever you like.
+
+The NuPhy Air75 V2 and Logitech's MX Keys, MX Master 3S and M720 were tested; others of the same kind
+should work too. The pages on [Bluetooth](docs/bluetooth.md), [Unifying](docs/unifying.md),
+[Logi Bolt](docs/bolt.md) and [NuPhy](docs/nuphy.md) compare the dongle with the original receiver in
+detail, radio delay included.
 
 The dongle is a standard USB keyboard and mouse, so the PC needs no driver; it has been used on
 Linux, macOS and Windows.

@@ -42,6 +42,7 @@ not checked.
 | **Use** | | | |
 | Boot menus | yes | yes | ⚪ |
 | Moves to another PC with the dongle | yes | yes | ⚪ |
+| Longest radio delay, on a clean channel | under 1 ms | under 1 ms | ⚪ |
 | **Shown by the tool** | | | |
 | Name | used as the dongle's USB name | yes | ⚪ |
 | Battery | no: the link carries none | the same | ⚪ |
@@ -55,6 +56,8 @@ not checked.
 | **[Logitech HID++](unifying.md#hid)** | | | |
 | HID++ used by the dongle | no: the keyboard speaks none | the same | ⚪ |
 | HID++ passed to Logitech Options and Solaar | no: the keyboard speaks none | the same | ⚪ |
+
+The PC's USB poll adds about 1 ms to the dongle's radio delay.
 
 The official dongle closes pairing once the paired keyboard connects, while SpareDongle keeps it
 open for its 30 seconds, since the tool opened it to pair another keyboard.

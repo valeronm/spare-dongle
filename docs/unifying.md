@@ -40,6 +40,7 @@ side was not checked.
 | **Use** | | | |
 | Boot menus | yes | yes | ⚪ |
 | Moves to another PC with the dongle | yes | yes | ⚪ |
+| Longest radio delay, on a clean channel | under 1 ms | under 1 ms | ⚪ |
 | **Shown by the tool** | | | |
 | Name | through HID++, with serial and type | yes, with serial and type | ⚪ |
 | Battery | with Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] | yes, with charging ([HID++](#hid)) | ⚪ |
@@ -53,6 +54,8 @@ side was not checked.
 | **[Logitech HID++](#hid)** | | | |
 | HID++ used by the dongle | no: left to software on the PC | brightness keys, mouse wheel and battery ([HID++](#hid)) | 🟢 |
 | HID++ passed to Logitech Options and Solaar | yes[^solaar] | to Solaar patched to know the dongle; Logitech Options not tried | 🔴 |
+
+The PC's USB poll adds about 1 ms to the dongle's radio delay.
 
 On the PC, Logitech Options, Solaar or Linux's HID++ driver[^hidpp-driver] speaks HID++. SpareDongle
 stores up to six devices, and every one it hears works at once, the keys held on each keyboard

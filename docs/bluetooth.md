@@ -43,6 +43,7 @@ was not checked.
 | **Use** | | | |
 | Boot menus | no | yes | 🟢 |
 | Moves to another PC with the dongle | no: a pairing per PC | yes | 🟢 |
+| Longest radio delay, on a clean channel | 7.5 ms with an MX Master 3S, 22.5 ms with an MX Keys[^pc-interval] | 7.5 ms with an MX Master 3S, 20 ms with an MX Keys | ⚪ |
 | **Shown by the tool** | | | |
 | Name | in the PC's settings | yes | ⚪ |
 | Battery | in the PC's settings | yes, with charging on Logitech devices ([Reports](#reports)) | ⚪ |
@@ -59,6 +60,8 @@ was not checked.
 | **Bluetooth only** | | | |
 | PCs without Bluetooth | no | yes | 🟢 |
 | Logi Bolt mice pair with a passkey | no | yes, entered as clicks ([Logi Bolt](bolt.md#security)) | 🟢 |
+
+The PC's USB poll adds about 1 ms to the dongle's radio delay.
 
 A report map the dongle cannot parse refuses the device, and so does a keyboard's map with no
 keyboard in it or a mouse's map with no relative pointer, such as a tablet's.
@@ -263,6 +266,8 @@ What the code does not show:
   gave both the dongle's and Solaar's brightness events, and a lagging Solaar added a wrong step.
   Solaar sets its saved diverts at connect in one batch and stops at the first error.
 
+[^pc-interval]: Read with `btmon` on one Linux PC with an Intel adapter. The PC and the device agree on
+    the connection interval, so another system or adapter may settle on a different one.
 [^hidpp-driver]: Linux [`hid-logitech-hidpp.c`](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c):
     reports a HID++ device's battery level and charging state, and turns on a Logitech mouse's
     high-resolution wheel.

@@ -41,6 +41,7 @@ was not checked.
 | **Use** | | | |
 | Boot menus | yes, on a USB 2 port without a hub or dock[^bios] | yes | ⚪ |
 | Moves to another PC with the dongle | yes | yes | ⚪ |
+| Longest radio delay, on a clean channel | under 8 ms[^white-paper] | 7.5 ms | ⚪ |
 | **Shown by the tool** | | | |
 | Name | in Logi Options+ and Solaar | yes | ⚪ |
 | Battery | in Logi Options+ and Solaar | yes, with charging on Logitech devices | ⚪ |
@@ -58,7 +59,8 @@ was not checked.
 | Devices that are not Bolt | no[^white-paper] | yes, in the same list | 🟢 |
 | Bolt keyboards | yes | not tried | |
 | A mouse's passkey | ten clicks, shown by Logi Options+ or Solaar | ten clicks, shown by the tool with the next one highlighted | ⚪ |
-| Connection interval | 7.5 ms[^white-paper] | 7.5 ms | ⚪ |
+
+The PC's USB poll adds about 1 ms to the dongle's radio delay.
 
 Logitech names three devices in use at once, but the Linux input maintainers read the receiver as
 unable to tell its devices' input apart, and Linux's HID++ driver does not take it[^linux-bolt].
