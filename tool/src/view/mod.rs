@@ -20,7 +20,7 @@ mod tests;
 use draw::*;
 use history::*;
 use modal::*;
-use spare_dongle_host::progress::Timeline;
+use spare_dongle_host::progress::{REDRAW, Timeline, on_thread};
 
 use crate::device::{Device, Lost, Transport};
 use crate::format::{
@@ -216,35 +216,6 @@ impl Boards<dongle::HidTransport> for Usb {
     ) -> Result<convert::Converted> {
         on_thread(|report| convert::run(conversion, report), report)
     }
-}
-
-const REDRAW: Duration = Duration::from_millis(100);
-
-/// `work` can block for seconds between steps, so `report` also gets `None` whenever `REDRAW`
-/// passes without one.
-fn on_thread<R: Send>(
-    work: impl FnOnce(&mut dyn FnMut(flashing::Step)) -> R + Send,
-    report: &mut dyn FnMut(Option<flashing::Step>),
-) -> R {
-    use std::sync::mpsc::{RecvTimeoutError, channel};
-    std::thread::scope(|scope| {
-        let (steps, reported) = channel();
-        let worker = scope.spawn(move || {
-            work(&mut |step| {
-                let _ = steps.send(step);
-            })
-        });
-        loop {
-            match reported.recv_timeout(REDRAW) {
-                Ok(step) => report(Some(step)),
-                Err(RecvTimeoutError::Timeout) => report(None),
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
-        }
-        worker
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-    })
 }
 
 fn carried_images() -> Result<&'static images::Images> {

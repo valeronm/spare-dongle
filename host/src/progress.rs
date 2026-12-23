@@ -213,6 +213,35 @@ impl Timeline {
     }
 }
 
+pub const REDRAW: Duration = Duration::from_millis(100);
+
+/// `work` can block for seconds between steps, so `report` also gets `None` whenever `REDRAW`
+/// passes without one.
+pub fn on_thread<R: Send>(
+    work: impl FnOnce(&mut dyn FnMut(Step)) -> R + Send,
+    report: &mut dyn FnMut(Option<Step>),
+) -> R {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    std::thread::scope(|scope| {
+        let (steps, reported) = channel();
+        let worker = scope.spawn(move || {
+            work(&mut |step| {
+                let _ = steps.send(step);
+            })
+        });
+        loop {
+            match reported.recv_timeout(REDRAW) {
+                Ok(step) => report(Some(step)),
+                Err(RecvTimeoutError::Timeout) => report(None),
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        worker
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
 pub fn left_text(left: Duration) -> String {
     match left.as_secs_f64().round() as u64 {
         0 => "almost done".into(),
@@ -433,5 +462,43 @@ mod tests {
         assert_eq!(left_text(secs(9.6)), "about 10 s left");
         assert_eq!(left_text(secs(0.6)), "about 1 s left");
         assert_eq!(left_text(Duration::ZERO), "almost done");
+    }
+
+    #[test]
+    fn steps_arrive_in_order_with_redraws_between() {
+        let caller = std::thread::current().id();
+        let mut seen = Vec::new();
+        let ended = on_thread(
+            |report| {
+                report(Step::Erasing);
+                std::thread::sleep(REDRAW * 3);
+                report(Step::UploadDone);
+                7
+            },
+            &mut |step| {
+                assert_eq!(std::thread::current().id(), caller);
+                seen.push(match step {
+                    None => "redraw",
+                    Some(Step::Erasing) => "erasing",
+                    Some(_) => "done",
+                });
+            },
+        );
+        assert_eq!(ended, 7);
+        seen.dedup();
+        assert_eq!(seen, ["erasing", "redraw", "done"]);
+    }
+
+    #[test]
+    fn an_error_from_the_flash_thread_is_returned() {
+        let result: anyhow::Result<()> =
+            on_thread(|_| anyhow::bail!("the upload broke off"), &mut |_| ());
+        assert_eq!(result.unwrap_err().to_string(), "the upload broke off");
+    }
+
+    #[test]
+    #[should_panic(expected = "boom")]
+    fn a_panic_on_the_flash_thread_reaches_the_caller() {
+        on_thread(|_| panic!("boom"), &mut |_| ())
     }
 }
