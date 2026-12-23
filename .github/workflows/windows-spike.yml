@@ -23,17 +23,17 @@ jobs:
       - run: cargo build --release --locked -p winspike
       - shell: pwsh
         run: |
-          New-Item -ItemType Directory app | Out-Null
-          Get-ChildItem target/release | Where-Object { $_.Name -notlike '.*' -and $_.Name -notin 'build','deps','examples','incremental' -and $_.Extension -notin '.d','.pdb','.rlib' } | Copy-Item -Destination app -Recurse
-          $all = Get-ChildItem app -Recurse -File | Measure-Object Length -Sum
+          New-Item -ItemType Directory packed | Out-Null
+          Get-ChildItem target/release | Where-Object { $_.Name -notlike '.*' -and $_.Name -notin 'build','deps','examples','incremental' -and $_.Extension -notin '.d','.pdb','.rlib' } | Copy-Item -Destination packed -Recurse
+          $all = Get-ChildItem packed -Recurse -File | Measure-Object Length -Sum
           "{0:N1} MB in {1} files" -f ($all.Sum / 1MB), $all.Count
-          Get-ChildItem app | Format-Table Name, Length
+          Get-ChildItem packed | Format-Table Name, Length
       - uses: actions/upload-artifact@v7
         with:
           name: spare-dongle-windows-test
-          path: app
+          path: packed
       - shell: pwsh
-        run: winspike/try.ps1 -Exe "$PWD/app/winspike.exe" -Out "$PWD/pictures"
+        run: winspike/try.ps1 -Exe "$PWD/packed/winspike.exe" -Out "$PWD/pictures"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
