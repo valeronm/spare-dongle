@@ -2,7 +2,7 @@ use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     AddrParts, AskedParams, AwaitedPasskey, Battery, Bootloader, ChargeState, Counter,
     EVENT_ADDR_LEN, Latency, LinkParams, Pairing, PairingWindow, PasskeyEntry, Phy, Protocol,
-    ResetCause, Running, Slot, SlotDevice, SoftDevice, Status, StoredDevice,
+    ResetCause, Running, Slot, SoftDevice, Status, StoredDevice,
 };
 
 pub fn plain(text: impl Into<String>) -> (String, Tone) {
@@ -383,11 +383,6 @@ pub fn last_packet(age_ms: Option<u32>) -> String {
     })
 }
 
-pub fn signal(d: &SlotDevice) -> String {
-    let level = d.signal.map_or(String::new(), |dbm| format!("{dbm} dBm, "));
-    format!("{level}{}", last_packet(d.last_packet_ms))
-}
-
 /// `None` where it depends on how each device paired.
 pub fn protocol_security(protocol: Protocol) -> Option<&'static str> {
     match protocol {
@@ -706,22 +701,6 @@ pub fn counters(s: &Status) -> Vec<(Counter, u32)> {
         .iter()
         .filter_map(|&counter| Some((counter, s.counters.get(counter)?)))
         .collect()
-}
-
-pub fn counters_line(s: &Status) -> String {
-    let counters: Vec<String> = counters(s)
-        .into_iter()
-        .map(|(counter, value)| format!("{} {value}", counter.name()))
-        .collect();
-    counters.join(" ")
-}
-
-pub fn history_line(s: &Status) -> String {
-    format!(
-        "{} minutes, {} events held",
-        s.minutes_held(),
-        s.events_held()
-    )
 }
 
 #[cfg(test)]

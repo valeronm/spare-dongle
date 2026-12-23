@@ -1,5 +1,5 @@
 use crate::protocol::ProtocolInfo as _;
-use crate::protocol::{Link, PairingWindow, Running, Slot, SlotStatus, Status};
+use crate::protocol::{Counter, Link, PairingWindow, Protocol, Running, Slot, SlotStatus, Status};
 use crate::words::*;
 
 pub fn status_lines(s: &Status, running: &Running, devices: &[SlotStatus]) -> Vec<String> {
@@ -37,8 +37,18 @@ pub fn status_lines(s: &Status, running: &Running, devices: &[SlotStatus]) -> Ve
             "uptime",
             format!("{}, {}", uptime(s.uptime_ms), reset_by(s.reset_cause)),
         ),
-        ("counters", counters_line(s)),
-        ("history", history_line(s)),
+        (
+            "counters",
+            counters_text(s.protocol(), |c| s.counters.get(c)),
+        ),
+        (
+            "history",
+            format!(
+                "{} minutes, {} events held",
+                s.minutes_held(),
+                s.events_held()
+            ),
+        ),
     ]);
     let mut lines = labeled(rows);
     for d in devices {
@@ -84,7 +94,13 @@ fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, Stri
     ));
     let mut rows = vec![(label, format!("{name}{details}, {state}"))];
     if s.signal_shown(dev) {
-        rows.push(("signal", signal(dev)));
+        let level = dev
+            .signal
+            .map_or(String::new(), |dbm| format!("{dbm} dBm, "));
+        rows.push((
+            "signal",
+            format!("{level}{}", last_packet(dev.last_packet_ms)),
+        ));
     }
     if let Some(b) = dev.battery {
         rows.push(("battery", battery(b)));
@@ -96,17 +112,20 @@ fn slot_rows(s: &Status, slot: &Slot, d: &SlotStatus) -> Vec<(&'static str, Stri
         rows.push(("params", params_text(&link.params)));
         rows.push(("asked", asked_text(link.asked.as_ref())));
     }
-    let counters: Vec<String> = s
-        .protocol()
-        .counters()
-        .iter()
-        .filter_map(|&counter| Some(format!("{} {}", counter.name(), dev.get(counter)?)))
-        .collect();
-    rows.push(("counters", counters.join(" ")));
+    rows.push(("counters", counters_text(s.protocol(), |c| dev.get(c))));
     if s.connected(d.slot) {
         rows.push(("latency", latency(dev.latency)));
     }
     rows
+}
+
+fn counters_text(protocol: Protocol, get: impl Fn(Counter) -> Option<u32>) -> String {
+    protocol
+        .counters()
+        .iter()
+        .filter_map(|&counter| Some(format!("{} {}", counter.name(), get(counter)?)))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn window_state(window: &PairingWindow) -> String {
@@ -143,7 +162,7 @@ mod tests {
         awaited, clicked, counting_down, held, mouse_status, nuphy, opened, running, status_of,
         unifying, unpaired,
     };
-    use crate::protocol::{Command, DeviceKind, Pairing, Protocol, SlotDevice};
+    use crate::protocol::{Command, DeviceKind, Pairing, SlotDevice};
     use std::time::Duration;
 
     #[test]
