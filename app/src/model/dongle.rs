@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use diagclient::protocol::{DeviceKind, HeardDevice, PairingWindow, Protocol, StoredDevice};
+use spare_dongle_host::board::RESTART_WAIT;
 
 use super::home::{Forgetting, rows};
 use super::pairing::{Paired, Pairing};
@@ -8,9 +9,6 @@ use super::{
     Action, ConnectionScreen, HomeScreen, PairScreen, PairStage, Reading, Screen, Trouble,
 };
 use crate::text;
-
-/// How long a dongle may take to come back on another connection.
-const SWITCH_LIMIT: Duration = Duration::from_secs(15);
 
 /// The picked board while it runs SpareDongle, and where the user is with it.
 pub(super) enum Dongle {
@@ -71,7 +69,7 @@ impl Switch {
     fn failed(&self, now: Duration) -> bool {
         match self.state {
             SwitchState::Asked { since } | SwitchState::Troubled { since, .. } => {
-                now.saturating_sub(since) >= SWITCH_LIMIT
+                now.saturating_sub(since) >= RESTART_WAIT
             }
             SwitchState::Failed(_) => true,
         }
@@ -441,7 +439,7 @@ mod tests {
     use anyhow::anyhow;
     use diagclient::device::Refused;
     use diagclient::protocol::{Command, DeviceKind, ErrorCode, PairingWindow, Protocol};
-    use spare_dongle_host::board::Kind;
+    use spare_dongle_host::board::{Kind, RESTART_WAIT};
     use spare_dongle_host::seen::testing::unread;
     use spare_dongle_host::seen::{Row, Seen};
 
@@ -449,8 +447,8 @@ mod tests {
     use super::super::*;
     use Protocol::{Bluetooth, Nuphy, Unifying};
 
-    const LIMIT: Duration = Duration::from_secs(15);
-    const JUST_BEFORE: Duration = Duration::from_millis(14_999);
+    const LIMIT: Duration = RESTART_WAIT;
+    const JUST_BEFORE: Duration = LIMIT.saturating_sub(Duration::from_millis(1));
 
     fn switched(m: &mut Model, protocol: Protocol) -> Vec<Request> {
         read(m, reading(protocol, CLOSED, &[]))
@@ -634,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_that_takes_over_15_s_failed() {
+    fn a_switch_that_outlasts_the_wait_failed() {
         for back_on_the_old in [false, true] {
             let mut m = at_home(both());
             start_switch(&mut m, Unifying);
