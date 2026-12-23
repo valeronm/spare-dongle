@@ -242,6 +242,22 @@ pub fn usb_state(live: bool, suspended: bool) -> &'static str {
     }
 }
 
+pub fn pairing_offer(forced: Option<[u8; 3]>) -> String {
+    forced.map_or("picks channels by survey".into(), |f| {
+        format!("offers channels {} {} {}, set by hand", f[0], f[1], f[2])
+    })
+}
+
+pub fn paired(own: [u8; 3]) -> String {
+    format!("paired {} {} {}", own[0], own[1], own[2])
+}
+
+const STATUS_LABEL_WIDTH: usize = 10;
+
+pub fn status_label(label: &str) -> String {
+    format!("{:<STATUS_LABEL_WIDTH$}", format!("{label} "))
+}
+
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -952,5 +968,14 @@ mod tests {
         let b = joined(&device_address(&keyboard));
         assert_eq!(a, "serial b8bcd5b3, WPID 408a, address 07");
         assert_eq!(b, "serial b8bcd5b3, WPID 408a, address 08");
+    }
+
+    #[test]
+    fn names_the_forced_channels_or_the_survey() {
+        assert_eq!(
+            pairing_offer(Some([62, 52, 44])),
+            "offers channels 62 52 44, set by hand"
+        );
+        assert_eq!(pairing_offer(None), "picks channels by survey");
     }
 }

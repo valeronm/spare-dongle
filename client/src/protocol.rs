@@ -1353,6 +1353,16 @@ pub mod testing {
         s
     }
 
+    pub fn counting_down(left_s: u64) -> PairingWindow {
+        PairingWindow::Picking {
+            closes_in: Duration::from_secs(42),
+            sole: Some(SoleCountdown {
+                name: Some("MX Master 3S".into()),
+                left: Duration::from_secs(left_s),
+            }),
+        }
+    }
+
     pub fn opened(mut s: Status) -> Status {
         s.pairing_window = PairingWindow::Open {
             closes_in: Duration::from_secs(30),

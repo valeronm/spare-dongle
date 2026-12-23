@@ -10,13 +10,12 @@ use crate::protocol::{
 };
 pub use diagclient::words::{
     DEVICE_PAIRING, FIRST_REPORTING, LinkHealth, PAIRING_CLOSED_UNPAIRED, TITLE_SEPARATOR, Tone,
-    asked_text, battery, board_and_firmware, board_facts, bootloader_name, closes_in,
-    device_address, device_name, device_title, duration, event_address, firmware_facts,
-    firmware_version, hex, joined, last_packet, latency, link_health, name_parts, pairing,
-    pairing_how, pairing_open, pairing_picked, params_short, params_text, passkey_entry,
-    passkey_progress, passkey_prompt, plain, protocol_security, reset_by, reset_causes, shown_name,
-    slot_connection, slot_health, slot_state, sole_pairs_in, state_name, tenths_ms, unifying_kind,
-    uptime, usb_state, version, waiting_device, waits_for_passkey,
+    battery, board_facts, bootloader_name, closes_in, device_address, device_name, device_title,
+    duration, event_address, firmware_facts, firmware_version, hex, joined, latency, link_health,
+    name_parts, pairing, pairing_how, pairing_open, pairing_picked, params_short, passkey_progress,
+    passkey_prompt, plain, protocol_security, reset_by, reset_causes, shown_name, slot_health,
+    slot_state, sole_pairs_in, state_name, status_label, tenths_ms, unifying_kind, uptime,
+    usb_state, version, waiting_device, waits_for_passkey,
 };
 
 pub fn action_question(action: Action) -> Vec<(String, Tone)> {
@@ -421,22 +420,6 @@ pub fn noise_ruler(first: u8, count: u8) -> String {
 /// dBm above the -100 dBm floor, clamped at 0.
 pub fn noise_level(loudest: i8) -> u8 {
     u8::try_from(i16::from(loudest) + 100).unwrap_or(0)
-}
-
-pub fn pairing_offer(forced: Option<[u8; 3]>) -> String {
-    forced.map_or("picks channels by survey".into(), |f| {
-        format!("offers channels {} {} {}, set by hand", f[0], f[1], f[2])
-    })
-}
-
-pub fn paired(own: [u8; 3]) -> String {
-    format!("paired {} {} {}", own[0], own[1], own[2])
-}
-
-const STATUS_LABEL_WIDTH: usize = 10;
-
-pub fn status_label(label: &str) -> String {
-    format!("{:<STATUS_LABEL_WIDTH$}", format!("{label} "))
 }
 
 /// A minute's longest report delay, given in 0.1 ms.
@@ -1123,15 +1106,6 @@ mod tests {
                 .unwrap_err())),
             "flashed; the dongle's firmware is too new for this tool; update spare-dongle to use it"
         );
-    }
-
-    #[test]
-    fn names_the_forced_channels_or_the_survey() {
-        assert_eq!(
-            pairing_offer(Some([62, 52, 44])),
-            "offers channels 62 52 44, set by hand"
-        );
-        assert_eq!(pairing_offer(None), "picks channels by survey");
     }
 
     #[test]

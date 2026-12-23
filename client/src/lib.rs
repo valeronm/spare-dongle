@@ -10,4 +10,5 @@ pub const PRODUCT: &str = "SpareDongle";
 
 pub mod device;
 pub mod protocol;
+pub mod report;
 pub mod words;
