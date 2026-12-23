@@ -4,6 +4,8 @@
 
 ### Added
 
+- A desktop app for Linux sets up, pairs and updates the dongle and shows each device's signal and
+  battery; `get.sh app` installs it.
 - Unifying mode pairs mice, trackballs and touchpads beside keyboards, up to six devices in all, and
   scrolls in high resolution with a Logitech mouse that can; only the M720 Triathlon was tested.
 - The events show a crash of the dongle's firmware, with its reason and the address of the code, after

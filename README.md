@@ -11,8 +11,9 @@ Compared with NuPhy's own dongle it drops no valid keyboard report, and in NuPhy
 mode it moves the link away from Wi-Fi noise. In Bluetooth mode it holds a keyboard and a mouse
 from different makers, such as the Air75 V2 with the MX Master 3S, where each maker's receiver
 takes only its own devices. Compared with the PC's Bluetooth it works in boot menus and moves to
-another PC with the dongle. Its tool shows each device's signal and losses, and in NuPhy and
-Unifying mode the radio noise.
+another PC with the dongle. A [desktop app](#installing-the-app) for Linux sets it up and pairs
+devices, and a terminal tool also shows each device's signal and losses, and in NuPhy and Unifying
+mode the radio noise.
 
 <p align="center">
   <img src="docs/images/live-view.png" width="640" alt="The live view in Bluetooth mode, with two keyboards and two mice connected">
@@ -71,6 +72,27 @@ macOS and Windows.
   <img src="docs/images/dongle.jpg" width="400" alt="The Pro Micro nRF52840 in the printed case, with the lid beside it">
   <img src="docs/images/holyiot-dongle.jpg" width="400" alt="The HOLYIOT nRF52840 USB dongle">
 </p>
+
+## Installing the app
+
+<p align="center">
+  <img src="docs/images/app.png" width="345" alt="The desktop app with two connected devices and one that is not connected, each connected one with its signal and battery">
+</p>
+
+The desktop app sets up a new board, pairs and forgets keyboards and mice, shows each one's signal
+and battery, switches the protocol and updates the dongle. It runs on x86_64 Linux with GTK 4.14 and
+libadwaita 1.5 or later, as in Ubuntu 24.04. To install the latest release:
+
+```
+curl -fsSL https://raw.githubusercontent.com/valeronm/spare-dongle/main/tools/get.sh | sh -s app
+```
+
+The installer adds SpareDongle to the applications menu and opens it. When GTK or libadwaita is
+missing, it prints the command that installs them. To update the app, close it and run the installer
+again.
+
+The app needs no terminal tool. On macOS and Windows, or for the dongle's diagnostics, install the
+tool.
 
 ## Installing the tool
 
@@ -219,6 +241,11 @@ builds the same tool into `target/release` without installing it.
 `mise run test` runs the firmware modules' tests on the host and the Rust crates' tests. It does not
 need the SDKs. `mise run lint` runs rustfmt, clippy and shellcheck. CI runs both on `main` and on pull
 requests.
+
+`mise run app` builds and starts the desktop app, with the firmware inside once `mise run bundle` has
+built it. `mise run test-app` and `mise run lint-app` check the app, also in CI. They need the
+development packages of GTK 4 and libadwaita, on Ubuntu `libgtk-4-dev` and `libadwaita-1-dev`, and
+`lint-app` also `desktop-file-utils`.
 
 Each protocol page's On air section describes the link beyond what the code shows:
 [NuPhy](docs/nuphy.md#on-air), [Unifying](docs/unifying.md#on-air),

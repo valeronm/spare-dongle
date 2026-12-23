@@ -30,6 +30,13 @@
   them, and setting up and updating them with the firmware the build carries. It never prints or
   asks: it reports a flash's steps to its caller, and a missing permission as `Seen::NoAccess` in the
   board list and as the `NoAccess` error on opening; the tool or an app decides how to get it.
+- `app` is the desktop app for Linux. `app/src/model` decides what it shows and asks of the dongle,
+  and uses no GTK, USB, threads or clock: the time comes in as an argument, so its tests need no
+  board and no display. `app/src/worker.rs` is the only file that reaches USB, on a thread of its
+  own, and `app/src/window` and `app/src/main.rs` are the only ones that use GTK.
+- `app` stays out of the workspace's `default-members`, so `cargo test` and `mise run lint` need no
+  GTK. It calls nothing newer than GTK 4.14, libadwaita 1.5 and GLib 2.80, the versions of Ubuntu
+  24.04.
 - Text that describes the dongle or its devices, needs only `protocol` types and could be shown by an
   app belongs in `client`'s `words`, so the tool and the apps word it alike; questions and
   text about keys, tables, channels, noise and events stay in the tool's `format`.
