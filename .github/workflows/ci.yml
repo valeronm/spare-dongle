@@ -41,6 +41,42 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: mise run lint-app
       - run: mise run test-app
+      - run: mise run test-get-app
+      - run: |
+          cargo build --locked -p spare-dongle-app
+          strip target/debug/spare-dongle-app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ci-app
+          path: target/debug/spare-dongle-app
+          retention-days: 1
+
+  # Only a system without the libraries shows that get.sh finds them missing, and that the packages
+  # it gives are enough for the app to load.
+  install-app:
+    needs: app
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            prepare: apt-get update && apt-get install -y ca-certificates curl desktop-file-utils python3
+            libraries: apt install libgtk-4-1 libadwaita-1-0
+          - image: fedora:latest
+            prepare: dnf install -y curl desktop-file-utils diffutils findutils gawk grep gzip python3 sed tar util-linux
+            libraries: dnf install gtk4 libadwaita
+    container: ${{ matrix.image }}
+    steps:
+      - run: ${{ matrix.prepare }}
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-app
+          path: built
+      - run: tools/test-get-app.sh built/spare-dongle-app "${{ matrix.libraries }}"
+      - run: ${{ matrix.libraries }} -y
+      - run: tools/test-get-app.sh built/spare-dongle-app
 
   tool-windows:
     runs-on: windows-latest

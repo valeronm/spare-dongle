@@ -101,6 +101,10 @@ cargo run -p spare-dongle-app
 description = "Run the desktop app's tests, which need GTK 4 and libadwaita"
 run = "cargo test -p spare-dongle-app"
 
+[tasks.test-get-app]
+description = "Check on Linux what get.sh installs, from a release served on this machine"
+run = "tools/test-get-app.sh"
+
 [tasks.lint-app]
 description = "Check the desktop app's lints, which needs GTK 4 and libadwaita, and its menu entry, which needs desktop-file-utils"
 run = [

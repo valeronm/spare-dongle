@@ -15,6 +15,7 @@ const APP_ID: &str = "io.github.valeronm.SpareDongle";
 fn main() -> glib::ExitCode {
     glib::set_application_name("SpareDongle");
     let app = adw::Application::builder().application_id(APP_ID).build();
+    app.set_version(env!("CARGO_PKG_VERSION"));
     app.connect_activate(|app| match app.windows().first() {
         Some(window) => window.present(),
         None => open(app),

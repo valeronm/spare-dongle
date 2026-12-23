@@ -112,7 +112,7 @@ jobs:
           name: firmware
           path: spare-dongle-*.uf2
 
-  # Every tool build embeds images.tar.xz, so it is checked complete once, before they start.
+  # Every tool and app build embeds images.tar.xz, so it is checked complete once, before they start.
   bundle:
     needs: [firmware, bootloader]
     runs-on: ubuntu-latest
@@ -205,8 +205,28 @@ jobs:
           name: tool-windows
           path: spare-dongle-*.zip
 
+  # Built on the oldest system the app supports, whose GTK and libadwaita it links.
+  app-linux:
+    needs: bundle
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev
+      - uses: jdx/mise-action@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: images
+      - run: SPARE_DONGLE_IMAGES="$PWD/images.tar.xz" cargo build --release --locked -p spare-dongle-app
+      - run: tools/pack-app.sh target/release/spare-dongle-app .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-linux
+          path: spare-dongle-app-*.tar.gz
+
   publish:
-    needs: [ci, check, bootloader, firmware, reproducible, tool-linux, tool-macos, tool-windows]
+    needs: [ci, check, bootloader, firmware, reproducible, tool-linux, tool-macos, tool-windows, app-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -221,9 +241,20 @@ jobs:
           path: dist
       - uses: actions/download-artifact@v8
         with:
-          pattern: tool-*
+          name: tool-linux
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: tool-macos
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: tool-windows
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-linux
+          path: dist
       - uses: actions/download-artifact@v8
         with:
           name: notes

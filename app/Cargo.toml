@@ -11,7 +11,7 @@ anyhow = "1"
 async-channel = "2"
 diagclient = { path = "../client" }
 diagwire = { path = "../wire" }
-gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14", "gio_v2_80"] }
 spare-dongle-host = { path = "../host" }
 
 [dev-dependencies]
