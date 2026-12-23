@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use diagclient::protocol::{
-    DeviceAddr, DeviceKind, HOLYIOT, HeardDevice, PRO_MICRO, Protocol, SUPERMINI,
+    DeviceAddr, DeviceKind, HOLYIOT, HeardDevice, PRO_MICRO, Protocol, SUPER52840,
 };
 use gtk::glib;
 use spare_dongle_app::model::{
@@ -144,7 +144,7 @@ fn drawings() -> Vec<Drawing> {
     };
     let access = |installing, failed| Screen::Access { installing, failed };
     let which = |chosen| Screen::SetUp {
-        boards: vec![PRO_MICRO.clone(), SUPERMINI.clone()],
+        boards: vec![PRO_MICRO.clone(), SUPER52840.clone()],
         chosen,
         convert: false,
     };
@@ -182,7 +182,7 @@ fn drawings() -> Vec<Drawing> {
     let few = vec![
         row(&["Pro Micro"], Some("A"), BoardState::Working, None),
         row(
-            &["Pro Micro", "SuperMini"],
+            &["Pro Micro", "Super52840"],
             Some("B"),
             BoardState::NeedsSetup,
             None,
@@ -197,13 +197,13 @@ fn drawings() -> Vec<Drawing> {
         ),
         row(&["Pro Micro"], Some("B"), BoardState::Working, Some("91C0")),
         row(
-            &["Pro Micro", "SuperMini"],
+            &["Pro Micro", "Super52840"],
             Some("C"),
             BoardState::NeedsSetup,
             Some("0D4E"),
         ),
         row(
-            &["Pro Micro", "SuperMini"],
+            &["Pro Micro", "Super52840"],
             Some("D"),
             BoardState::Starting,
             Some("55B2"),

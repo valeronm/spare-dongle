@@ -6,7 +6,7 @@ use crate::access::wait_for_access;
 use crate::device::Refused;
 use crate::dongle::{self, dongles};
 use crate::protocol::{
-    BoardReply, ErrorCode, HOLYIOT, Identity, Loader, PRO_MICRO, SUPERMINI, ZephyrBoard,
+    BoardReply, ErrorCode, HOLYIOT, Identity, Loader, PRO_MICRO, SUPER52840, ZephyrBoard,
 };
 use crate::words::version;
 
@@ -14,8 +14,11 @@ struct Known {
     board: &'static ZephyrBoard,
     name: &'static str,
     ships_with: Loader,
-    /// Must match `UF2_PRODUCT_NAME` in the SpareDongle bootloader fork's board.h for this board.
-    fork_product: &'static str,
+    /// Another name shops sell it under, which could be taken for one of the other boards.
+    also_sold_as: Option<&'static str>,
+    /// Must hold the `UF2_PRODUCT_NAME` in the SpareDongle bootloader fork's board.h for this board,
+    /// and every one a release of the fork gave it.
+    fork_products: &'static [&'static str],
 }
 
 /// In a stock bootloader, boards that ship with the same one look alike and run each other's
@@ -25,30 +28,50 @@ static KNOWN: [Known; 3] = [
         board: &PRO_MICRO,
         name: "Pro Micro",
         ships_with: Loader::Adafruit,
-        fork_product: "Pro Micro nRF52840",
+        also_sold_as: Some("SuperMini"),
+        fork_products: &["Pro Micro nRF52840"],
     },
     Known {
-        board: &SUPERMINI,
-        name: "SuperMini",
+        board: &SUPER52840,
+        name: "Super52840",
         ships_with: Loader::Adafruit,
-        fork_product: "SuperMini nRF52840",
+        also_sold_as: None,
+        fork_products: &["Super52840", "SuperMini nRF52840"],
     },
     Known {
         board: &HOLYIOT,
         name: "HOLYIOT",
         ships_with: Loader::Nordic,
-        fork_product: "HOLYIOT nRF52840 USB",
+        also_sold_as: None,
+        fork_products: &["HOLYIOT nRF52840 USB"],
     },
 ];
 
+fn entry(board: &ZephyrBoard) -> Option<&'static Known> {
+    KNOWN.iter().find(|k| k.board == board)
+}
+
 /// The name a buyer knows the board by; `None` for a board this version does not know.
 pub fn name(board: &ZephyrBoard) -> Option<&'static str> {
-    KNOWN.iter().find(|k| k.board == board).map(|k| k.name)
+    entry(board).map(|k| k.name)
 }
 
 /// The name a buyer knows `board` by, or its Zephyr name for a board this version does not know.
 pub fn display_name(board: &ZephyrBoard) -> &str {
     name(board).unwrap_or(board.as_str())
+}
+
+/// The name in a question that asks which board one is.
+pub fn pick_name(board: &ZephyrBoard) -> String {
+    let name = display_name(board);
+    match also_sold_as(board) {
+        Some(other) => format!("{name}, also sold as {other}"),
+        None => name.to_string(),
+    }
+}
+
+pub fn also_sold_as(board: &ZephyrBoard) -> Option<&'static str> {
+    entry(board).and_then(|k| k.also_sold_as)
 }
 
 pub fn known() -> impl Iterator<Item = &'static ZephyrBoard> {
@@ -58,10 +81,7 @@ pub fn known() -> impl Iterator<Item = &'static ZephyrBoard> {
 const FORK_MANUFACTURER: &str = "SpareDongle";
 
 fn loader_of(board: &ZephyrBoard) -> Option<Loader> {
-    KNOWN
-        .iter()
-        .find(|k| k.board == board)
-        .map(|k| k.ships_with)
+    entry(board).map(|k| k.ships_with)
 }
 
 /// Which board a board is, as far as can be told.
@@ -250,7 +270,7 @@ fn shown(usb: Option<&UsbStrings>) -> Shown {
     let Some(product) = usb.and_then(|u| u.product.as_deref()) else {
         return Shown::Unnamed(Unnamed::Unread);
     };
-    if let Some(k) = KNOWN.iter().find(|k| k.fork_product == product) {
+    if let Some(k) = KNOWN.iter().find(|k| k.fork_products.contains(&product)) {
         return Shown::Fork(k.board.clone());
     }
     if usb.and_then(|u| u.manufacturer.as_deref()) == Some(FORK_MANUFACTURER) {
@@ -687,7 +707,7 @@ mod tests {
         assert_eq!(name(&HOLYIOT), Some("HOLYIOT"));
         assert_eq!(
             Which::Family(Loader::Adafruit).named(),
-            ["Pro Micro", "SuperMini"]
+            ["Pro Micro", "Super52840"]
         );
     }
 
@@ -695,7 +715,7 @@ mod tests {
     fn the_fork_names_its_board_in_its_product_string() {
         for (product, board) in [
             ("Pro Micro nRF52840", &PRO_MICRO),
-            ("SuperMini nRF52840", &SUPERMINI),
+            ("Super52840", &SUPER52840),
             ("HOLYIOT nRF52840 USB", &HOLYIOT),
         ] {
             assert_eq!(
@@ -703,6 +723,32 @@ mod tests {
                 bootloader(Shown::Fork(board.clone()))
             );
         }
+    }
+
+    #[test]
+    fn a_super52840_in_a_bootloader_from_before_its_name_is_told() {
+        assert_eq!(
+            in_adafruit(Some(strings(
+                Some("SpareDongle"),
+                Some("SuperMini nRF52840")
+            ))),
+            bootloader(Shown::Fork(SUPER52840.clone()))
+        );
+    }
+
+    #[test]
+    fn no_board_takes_a_name_that_boards_in_use_report_for_another() {
+        assert!(known().all(|b| b.as_str() != "supermini_nrf52840"));
+        assert_eq!(
+            crate::protocol::zephyr_board(b"supermini_nrf52840"),
+            Some(SUPER52840.clone())
+        );
+    }
+
+    #[test]
+    fn a_pick_tells_a_pro_micro_sold_as_a_supermini() {
+        assert_eq!(pick_name(&PRO_MICRO), "Pro Micro, also sold as SuperMini");
+        assert_eq!(pick_name(&SUPER52840), "Super52840");
     }
 
     #[test]
@@ -957,11 +1003,11 @@ mod tests {
         );
         assert_eq!(
             named(Kind::Bootloader(Shown::Stock, port())),
-            pair("promicro_nrf52840,supermini_nrf52840", "bootloader")
+            pair("promicro_nrf52840,super52840", "bootloader")
         );
         assert_eq!(
             named(Kind::Factory(port())),
-            pair("promicro_nrf52840,supermini_nrf52840", "factory")
+            pair("promicro_nrf52840,super52840", "factory")
         );
         assert_eq!(
             named(Kind::Bootloader(Shown::Fork(HOLYIOT.clone()), port())),

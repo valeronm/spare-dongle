@@ -7,8 +7,8 @@ pub(super) fn not_found() -> Page {
         .steps([
             "Use another cable. Some only charge.",
             "Plug it straight into the computer, not through a hub.",
-            "On a SuperMini, press the reset button twice quickly. On a Pro Micro, connect the RST \
-             and GND pins twice quickly. A HOLYIOT has neither, so skip this step.",
+            "On a Super52840, press the reset button twice quickly. On a Pro Micro, also sold as \
+             SuperMini, connect the RST and GND pins twice quickly. A HOLYIOT has neither, so skip this step.",
         ])
         .add(&waiting("Looking for the board"))
 }

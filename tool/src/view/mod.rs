@@ -766,7 +766,7 @@ impl<T: Transport> App<T> {
                 boards
                     .iter()
                     .enumerate()
-                    .map(|(i, b)| Said::Pick(i + 1, board::display_name(b).to_string())),
+                    .map(|(i, b)| Said::Pick(i + 1, board::pick_name(b))),
             )
             .collect(),
             Some(Asking::Confirm(plan)) => {

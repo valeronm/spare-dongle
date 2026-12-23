@@ -3382,13 +3382,13 @@ fn the_title_shows_the_serial_only_beside_another_dongle_on_the_same_board() {
             .into(),
     ));
     let (mut app, plugged, _, flashes) = boards_flashing(Some("BB"), plugged, Others::default());
-    let mut supermini = running();
-    supermini.board = crate::protocol::SUPERMINI.clone();
-    flashes.borrow_mut().running.insert("BB".into(), supermini);
+    let mut super52840 = running();
+    super52840.board = crate::protocol::SUPER52840.clone();
+    flashes.borrow_mut().running.insert("BB".into(), super52840);
     app.poll();
     let (title, _) = dongle_shown(&mut app);
     assert!(
-        title.contains("NuPhy · board 2 of 3 · SuperMini ─"),
+        title.contains("NuPhy · board 2 of 3 · Super52840 ─"),
         "{title}"
     );
     app.handle(KeyCode::Tab);
@@ -3545,7 +3545,7 @@ fn two_boards_show_the_list_with_what_each_needs() {
     assert!(first.contains("NuPhy"), "{first}");
     let second = rows
         .iter()
-        .find(|r| r.contains("2  Pro Micro/SuperMini"))
+        .find(|r| r.contains("2  Pro Micro/Super52840"))
         .unwrap();
     assert!(!second.contains('▸'), "{second}");
     assert!(second.contains("  bootloader  "), "{second}");
@@ -3579,7 +3579,7 @@ fn the_cursor_moves_with_the_arrows_and_enter_opens_its_board() {
     let text = drawn_text(&mut app);
     let second = text
         .lines()
-        .find(|r| r.contains("2  Pro Micro/SuperMini"))
+        .find(|r| r.contains("2  Pro Micro/Super52840"))
         .unwrap();
     assert!(second.contains('▸'), "{second}");
     app.handle(KeyCode::Up);
@@ -3636,7 +3636,7 @@ fn the_view_starts_on_the_board_its_serial_names() {
     assert!(app.session_mut().is_none());
     let text = drawn_text(&mut app);
     assert!(!text.contains("Boards"), "{text}");
-    assert!(text.contains("Pro Micro/SuperMini"), "{text}");
+    assert!(text.contains("Pro Micro/Super52840"), "{text}");
     assert!(
         text.contains("The board waits in its bootloader."),
         "{text}"
@@ -3929,7 +3929,7 @@ fn an_offer_too_wide_for_its_row_continues_under_its_column() {
     assert!(next.starts_with("bootloader update"), "{next:?}");
     let below = text(&rows[at + 1][..column]);
     assert!(below.trim_matches(['│', ' ']).is_empty(), "{below:?}");
-    assert!(text(&rows[at + 4]).contains("2  Pro Micro/SuperMini"));
+    assert!(text(&rows[at + 4]).contains("2  Pro Micro/Super52840"));
 }
 
 /// The boards of `dongles`, whose listing fails while the returned flag is set.
@@ -4054,9 +4054,9 @@ fn setting_up_a_family_board_asks_which_board_first() {
     app.handle(KeyCode::Enter);
     let text = drawn_text(&mut app);
     assert!(text.contains("1  Pro Micro"), "{text}");
-    assert!(text.contains("2  SuperMini"), "{text}");
+    assert!(text.contains("2  Super52840"), "{text}");
     let terminal = drawn(&mut app);
-    for board in ["1  Pro Micro", "2  SuperMini"] {
+    for board in ["1  Pro Micro", "2  Super52840"] {
         assert_key(&terminal, row_of(&terminal, board), board);
     }
     assert!(
@@ -4072,7 +4072,7 @@ fn setting_up_a_family_board_asks_which_board_first() {
 
 #[test]
 fn the_setup_confirmation_names_the_board_picked() {
-    for (key, name) in [('1', "Pro Micro"), ('2', "SuperMini")] {
+    for (key, name) in [('1', "Pro Micro"), ('2', "Super52840")] {
         let (found, seen) = stock_bootloader();
         let (mut app, _, _) = setting_up(found, seen);
         app.handle(KeyCode::Enter);
@@ -4088,7 +4088,7 @@ fn a_fork_bootloader_goes_straight_to_the_confirmation() {
     let (mut app, _, _) = setting_up(found, seen);
     app.handle(KeyCode::Enter);
     let text = drawn_text(&mut app);
-    assert!(!text.contains("2  SuperMini"), "{text}");
+    assert!(!text.contains("2  Super52840"), "{text}");
     assert!(text.contains("0.11.0-spare.1"), "{text}");
 }
 
@@ -4106,7 +4106,7 @@ fn confirming_setup_flashes_the_bootloader_and_the_firmware() {
         flashes.borrow().flashed,
         [(
             "AA".to_string(),
-            "spare-dongle-0.15.0-supermini_nrf52840.uf2".to_string(),
+            "spare-dongle-0.15.0-super52840.uf2".to_string(),
             Some("0.11.0-spare.1".to_string())
         )]
     );
@@ -4288,9 +4288,9 @@ fn an_update_ends_without_a_protocol_choice() {
 
 #[test]
 fn an_update_trusts_the_board_the_firmware_names() {
-    let mut supermini = running();
-    supermini.board = crate::protocol::SUPERMINI.clone();
-    let (mut app, flashes) = live_dongle(Some(supermini));
+    let mut super52840 = running();
+    super52840.board = crate::protocol::SUPER52840.clone();
+    let (mut app, flashes) = live_dongle(Some(super52840));
     app.handle(KeyCode::Char('u'));
     let Some(Outcome::Flash(plan)) = app.handle(KeyCode::Char('y')) else {
         panic!("no flash");
@@ -4298,7 +4298,7 @@ fn an_update_trusts_the_board_the_firmware_names() {
     app.flash(*plan, &mut |_| {});
     assert_eq!(
         flashes.borrow().flashed[0].1,
-        "spare-dongle-0.15.0-supermini_nrf52840.uf2"
+        "spare-dongle-0.15.0-super52840.uf2"
     );
 }
 
@@ -4698,7 +4698,7 @@ fn a_setup_and_a_conversion_name_themselves() {
         panic!("no flash");
     };
     let progress = app.flash_box(&plan);
-    assert_eq!(progress.title, "Setting up SuperMini");
+    assert_eq!(progress.title, "Setting up Super52840");
     assert_eq!(
         progress.changes,
         ["Bootloader 0.11.0-spare.1", "Firmware 0.15.0"]

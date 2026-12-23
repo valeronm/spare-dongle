@@ -52,11 +52,11 @@ Linux, macOS and Windows.
   <img src="docs/images/holyiot-dongle.jpg" width="400" alt="The HOLYIOT nRF52840 USB dongle">
 </p>
 
-- A [Pro Micro nRF52840](https://aliexpress.com/item/1005007010555229.html), about €5, often sold as
-  a nice!nano clone. It needs a USB-C cable to the PC and fits the [printed
-  case](enclosure/README.md).
-- A [SuperMini nRF52840](https://aliexpress.com/item/1005013592880967.html), about €5, a small
-  board in the Seeed XIAO's format, also on a USB-C cable.
+- A [Pro Micro nRF52840](https://aliexpress.com/item/1005007010555229.html), about €5, also sold
+  as SuperMini or as a nice!nano clone. It needs a USB-C cable to the PC and fits the
+  [printed case](enclosure/README.md).
+- A [Super52840](https://aliexpress.com/item/1005013592880967.html), about €5, a small board in
+  the Seeed XIAO's format, also on a USB-C cable.
 - A [HOLYIOT nRF52840 USB dongle](https://aliexpress.com/item/1005004764864987.html), about €11,
   which plugs straight into a USB-A port and is about the size of NuPhy's own dongle.
 
@@ -91,7 +91,7 @@ it.
 
 Plug the board in and follow the app. In the tool, open the board in the list and press `enter`.
 Either one puts SpareDongle on the board, then asks which protocol your devices use. A new Pro Micro
-and a new SuperMini can look the same over USB, so you may be asked which one you have.
+and a new Super52840 can look the same over USB, so you may be asked which one you have.
 
 On Linux, the system may not let programs reach a new board. The app or the tool then asks for your
 password to allow it.

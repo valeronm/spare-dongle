@@ -5,7 +5,7 @@ use crate::dfu::{erase_time, write_time};
 use crate::flashing::{DRIVE_SETTLE, Step, Work};
 use crate::protocol::Loader;
 
-// `RESTART` and `START` are the times a SuperMini took.
+// `RESTART` and `START` are the times a Super52840 took.
 const RESTART: Duration = Duration::from_secs(1);
 const START: Duration = Duration::from_millis(1900);
 const CHECK: Duration = Duration::from_secs(1);
@@ -376,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_estimate_is_what_a_supermini_took() {
+    fn the_first_estimate_is_what_a_super52840_took() {
         let mut t = Timeline::new(&Work::Flash {
             from: State::Dongle,
             loader: Loader::Adafruit,

@@ -430,8 +430,8 @@ mod tests {
     #[test]
     fn a_board_is_named_as_in_a_sentence() {
         assert_eq!(
-            board_name(&["Pro Micro", "SuperMini"]),
-            "Pro Micro or SuperMini"
+            board_name(&["Pro Micro", "Super52840"]),
+            "Pro Micro or Super52840"
         );
         assert_eq!(board_name(&[]), "Unknown board");
         assert_eq!(board_name(&["HOLYIOT"]), "HOLYIOT");

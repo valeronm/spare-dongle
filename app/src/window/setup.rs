@@ -1,6 +1,6 @@
 use adw::prelude::*;
-use diagclient::protocol::{PRO_MICRO, SUPERMINI, ZephyrBoard};
-use spare_dongle_host::board::display_name;
+use diagclient::protocol::{PRO_MICRO, SUPER52840, ZephyrBoard};
+use spare_dongle_host::board::{also_sold_as, display_name};
 
 use super::parts::{
     Act, Details, Page, Placed, Retry, Rows, TRY_AGAIN, command, dim, folded, leads_on, link,
@@ -251,11 +251,15 @@ fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
     let name = display_name(board);
     const HEIGHT: i32 = 170;
     let (picture, tell) = if *board == PRO_MICRO {
-        (photo(PRO_MICRO_PHOTO, "A Pro Micro", HEIGHT), "No buttons")
-    } else if *board == SUPERMINI {
-        (no_photo(HEIGHT), "Has a reset button")
+        (photo(PRO_MICRO_PHOTO, "A Pro Micro", HEIGHT), "No buttons.")
+    } else if *board == SUPER52840 {
+        (no_photo(HEIGHT), "Has a reset button.")
     } else {
         (no_photo(HEIGHT), "")
+    };
+    let tell = match also_sold_as(board) {
+        Some(other) => format!("{tell} Also sold as {other}."),
+        None => tell.to_string(),
     };
     let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
     content.append(&picture);
@@ -268,7 +272,7 @@ fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
     );
     content.append(
         &gtk::Label::builder()
-            .label(tell)
+            .label(&tell)
             .wrap(true)
             .margin_bottom(10)
             .css_classes(["caption", "dim-label"])

@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The board called SuperMini is now called Super52840, its own name, since shops sell the Pro Micro as
+  SuperMini too; its firmware file and `--board` say `super52840` in place of `supermini_nrf52840`, and
+  0.16.0 and earlier versions of the app and the tool do not recognize a board updated to this name.
+- The question which board you have says that the Pro Micro is also sold as SuperMini.
+
 ## [0.16.0] - 2026-12-23
 
 ### Added
@@ -614,6 +623,7 @@ First release.
 - `open-dongle flash` writes firmware to a running dongle, a board in its bootloader, or a new
   board.
 
+[Unreleased]: https://github.com/valeronm/spare-dongle/compare/v0.16.0...HEAD
 [0.16.0]: https://github.com/valeronm/spare-dongle/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/valeronm/spare-dongle/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/valeronm/spare-dongle/compare/v0.13.0...v0.14.0

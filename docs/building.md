@@ -34,7 +34,7 @@ mise run install
 
 `mise run build` first applies the fixes in `patches` to the SDK, those not already in it, and stops
 when one no longer applies. `mise run flash` flashes the image it wrote. Both take
-`--board supermini_nrf52840` or `--board holyiot_nrf52840_usb` for those boards.
+`--board super52840` or `--board holyiot_nrf52840_usb` for those boards.
 
 `mise run install` installs the tool with every released board's firmware and the pinned bootloader
 files inside it, as a release ships it, so `flash` and the board list need no file; `mise run tool`

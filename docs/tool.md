@@ -178,7 +178,7 @@ board and downloads none.
   the one it would get. [Boards](boards.md) says how to reach the bootloader of a board it does not
   find.
 - `flash --board <board>` names the board where its bootloader cannot: `promicro_nrf52840`,
-  `supermini_nrf52840` or `holyiot_nrf52840_usb`.
+  `super52840` or `holyiot_nrf52840_usb`.
 - `flash --bootloader` installs [SpareDongle's bootloader](boards.md#the-bootloader) before the
   firmware, over the same USB link. The firmware is written again after it, and the stored devices
   and settings stay.

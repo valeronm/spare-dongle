@@ -4,7 +4,7 @@ use std::time::Duration;
 use diagclient::protocol::testing::{held, running, status_of, unpaired};
 use diagclient::protocol::{
     Battery, Bootloader, DeviceAddr, DeviceKind, Identity, PRO_MICRO, PairingWindow, Protocol,
-    SUPERMINI, Slot, SlotDevice, SlotStatus, StoredDevice,
+    SUPER52840, Slot, SlotDevice, SlotStatus, StoredDevice,
 };
 use spare_dongle_host::board::{Found, Kind, Shown};
 use spare_dongle_host::seen::testing::{carried, loader, spare_dongle};
@@ -236,7 +236,7 @@ pub(crate) fn at_home(reading: Reading) -> Model {
 
 pub(crate) fn just_set_up() -> Model {
     let mut m = showing([stock("A")]);
-    m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+    m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
     assert_eq!(m.act(Action::SetUp, T0).len(), 1);
     end(&mut m, "A", Wrote::Done);
     boards(&mut m, [current("A")], T0);

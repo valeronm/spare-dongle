@@ -1,0 +1,6 @@
+board:
+  name: super52840
+  full_name: Super52840
+  vendor: others
+  socs:
+  - name: nrf52840

@@ -173,11 +173,11 @@ fn update_among(all: &[Pinned], file: &[u8]) -> Result<Update> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{HOLYIOT, PRO_MICRO, SUPERMINI};
+    use crate::protocol::{HOLYIOT, PRO_MICRO, SUPER52840};
     use crate::uf2::testing::block;
 
     const FAMILY: u32 = UPDATE_FAMILY;
-    const SUPERMINI_UPDATE: &str = "update-supermini_nrf52840_bootloader-0.11.0-spare.1_nosd.uf2";
+    const SUPER52840_UPDATE: &str = "update-supermini_nrf52840_bootloader-0.11.0-spare.1_nosd.uf2";
 
     /// The blocks of a shipped update file: the MBR, the bootloader, its config page and UICR.
     fn update_file() -> Vec<u8> {
@@ -205,13 +205,13 @@ mod tests {
 
     #[test]
     fn every_pinned_file_present_passes() {
-        let files: [(&str, &[u8]); 2] = [(SUPERMINI_UPDATE, b"update"), (INSTALLER, b"installer")];
+        let files: [(&str, &[u8]); 2] = [(SUPER52840_UPDATE, b"update"), (INSTALLER, b"installer")];
         assert!(check_pinned_against(&pin_of(&files), files.into_iter()).is_ok());
     }
 
     #[test]
     fn a_missing_pinned_file_is_refused() {
-        let files: [(&str, &[u8]); 2] = [(SUPERMINI_UPDATE, b"update"), (INSTALLER, b"installer")];
+        let files: [(&str, &[u8]); 2] = [(SUPER52840_UPDATE, b"update"), (INSTALLER, b"installer")];
         let err = check_pinned_against(&pin_of(&files), files[..1].iter().copied())
             .unwrap_err()
             .to_string();
@@ -220,8 +220,8 @@ mod tests {
 
     #[test]
     fn a_file_the_pin_does_not_list_is_refused() {
-        let pinned: [(&str, &[u8]); 1] = [(SUPERMINI_UPDATE, b"update")];
-        let present: [(&str, &[u8]); 2] = [(SUPERMINI_UPDATE, b"update"), ("stray.uf2", b"x")];
+        let pinned: [(&str, &[u8]); 1] = [(SUPER52840_UPDATE, b"update")];
+        let present: [(&str, &[u8]); 2] = [(SUPER52840_UPDATE, b"update"), ("stray.uf2", b"x")];
         let err = check_pinned_against(&pin_of(&pinned), present.into_iter())
             .unwrap_err()
             .to_string();
@@ -230,27 +230,27 @@ mod tests {
 
     #[test]
     fn a_pinned_name_with_other_bytes_is_refused() {
-        let pinned: [(&str, &[u8]); 1] = [(SUPERMINI_UPDATE, b"update")];
-        let present: [(&str, &[u8]); 1] = [(SUPERMINI_UPDATE, b"other")];
+        let pinned: [(&str, &[u8]); 1] = [(SUPER52840_UPDATE, b"update")];
+        let present: [(&str, &[u8]); 1] = [(SUPER52840_UPDATE, b"other")];
         let err = check_pinned_against(&pin_of(&pinned), present.into_iter())
             .unwrap_err()
             .to_string();
-        assert!(err.contains(SUPERMINI_UPDATE), "{err}");
+        assert!(err.contains(SUPER52840_UPDATE), "{err}");
     }
 
     #[test]
     fn the_real_pin_names_an_update_for_each_known_board() {
         let pinned = &*UPDATES;
         assert_eq!(pinned.len(), 3);
-        let known = [&PRO_MICRO, &SUPERMINI, &HOLYIOT];
+        let known = [&PRO_MICRO, &SUPER52840, &HOLYIOT];
         assert!(pinned.iter().all(|p| known.contains(&&p.board)));
     }
 
     #[test]
     fn a_pinned_file_gives_its_board_tag_and_bootloader_region() {
         let file = update_file();
-        let u = update_from(&pin_for(&file, SUPERMINI_UPDATE), &file).unwrap();
-        assert_eq!(u.board.as_str(), "supermini_nrf52840");
+        let u = update_from(&pin_for(&file, SUPER52840_UPDATE), &file).unwrap();
+        assert_eq!(u.board.as_str(), "super52840");
         assert_eq!(u.tag, "0.11.0-spare.1");
         assert_eq!(u.image.len(), 0xa000);
         assert_eq!(u.image[..256], [1; 256]);
@@ -261,21 +261,21 @@ mod tests {
 
     #[test]
     fn a_file_not_pinned_is_refused_naming_the_pinned_ones() {
-        let err = update_from(&pin_for(b"other", SUPERMINI_UPDATE), &update_file())
+        let err = update_from(&pin_for(b"other", SUPER52840_UPDATE), &update_file())
             .unwrap_err()
             .to_string();
-        assert!(err.contains(SUPERMINI_UPDATE), "{err}");
+        assert!(err.contains(SUPER52840_UPDATE), "{err}");
     }
 
     #[test]
     fn a_pinned_file_of_firmware_blocks_is_refused() {
         let file = block(0xf4000, &[1; 256], crate::uf2::NRF52840_FAMILY);
-        assert!(update_from(&pin_for(&file, SUPERMINI_UPDATE), &file).is_err());
+        assert!(update_from(&pin_for(&file, SUPER52840_UPDATE), &file).is_err());
     }
 
     #[test]
     fn a_pinned_file_with_nothing_in_the_bootloader_region_is_refused() {
         let file = block(0x26000, &[1; 256], FAMILY);
-        assert!(update_from(&pin_for(&file, SUPERMINI_UPDATE), &file).is_err());
+        assert!(update_from(&pin_for(&file, SUPER52840_UPDATE), &file).is_err());
     }
 }

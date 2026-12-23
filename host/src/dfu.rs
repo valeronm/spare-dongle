@@ -22,7 +22,7 @@ const PAGE_SIZE: usize = 4096;
 const PACKETS_PER_PAGE: usize = PAGE_SIZE / DATA_SIZE;
 const PAGE_ERASE: Duration = Duration::from_micros(89_700);
 const PAGE_WRITE: Duration = Duration::from_micros(102_400);
-/// From sending a data packet to its acknowledgment, as measured on a SuperMini.
+/// From sending a data packet to its acknowledgment, as measured on a Super52840.
 const PACKET: Duration = Duration::from_millis(5);
 const ACK_TIMEOUT: Duration = Duration::from_secs(1);
 

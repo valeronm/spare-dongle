@@ -443,7 +443,7 @@ pub mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
-    use crate::protocol::{HOLYIOT, PRO_MICRO, SUPERMINI, ZephyrBoard, zephyr_board};
+    use crate::protocol::{HOLYIOT, PRO_MICRO, SUPER52840, ZephyrBoard, zephyr_board};
 
     #[test]
     fn a_plan_refuses_a_board_that_changed_since_it_was_checked() {
@@ -479,12 +479,12 @@ mod tests {
 
     #[test]
     fn the_files_are_checked_before_a_board_is_needed() {
-        let err = Files::new(image(), Some(update_for(&PRO_MICRO)), named(&SUPERMINI))
+        let err = Files::new(image(), Some(update_for(&PRO_MICRO)), named(&SUPER52840))
             .err()
             .unwrap()
             .to_string();
         assert!(
-            err.contains("promicro_nrf52840") && err.contains("supermini_nrf52840"),
+            err.contains("promicro_nrf52840") && err.contains("super52840"),
             "{err}"
         );
     }
@@ -518,8 +518,8 @@ mod tests {
 
     #[test]
     fn a_plan_keeps_the_files() {
-        let files = Files::new(image(), Some(update_for(&SUPERMINI)), named(&SUPERMINI)).unwrap();
-        let planned = plan(files, a_board(), running(&SUPERMINI)).unwrap();
+        let files = Files::new(image(), Some(update_for(&SUPER52840)), named(&SUPER52840)).unwrap();
+        let planned = plan(files, a_board(), running(&SUPER52840)).unwrap();
         assert_eq!(
             planned.files().flashing().bootloader,
             Some("0.11.0-spare.1")
@@ -537,8 +537,8 @@ mod tests {
     fn an_update_for_the_images_board_passes() {
         assert!(
             check_update(
-                &update_for(&SUPERMINI),
-                Some(&release_for(&SUPERMINI)),
+                &update_for(&SUPER52840),
+                Some(&release_for(&SUPER52840)),
                 Loader::Adafruit
             )
             .is_ok()
@@ -549,13 +549,13 @@ mod tests {
     fn an_update_for_another_board_is_refused() {
         let err = check_update(
             &update_for(&PRO_MICRO),
-            Some(&release_for(&SUPERMINI)),
+            Some(&release_for(&SUPER52840)),
             Loader::Adafruit,
         )
         .unwrap_err()
         .to_string();
         assert!(
-            err.contains("promicro_nrf52840") && err.contains("supermini_nrf52840"),
+            err.contains("promicro_nrf52840") && err.contains("super52840"),
             "{err}"
         );
     }
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn an_update_beside_an_image_that_names_no_board_is_refused() {
-        assert!(check_update(&update_for(&SUPERMINI), None, Loader::Adafruit).is_err());
+        assert!(check_update(&update_for(&SUPER52840), None, Loader::Adafruit).is_err());
     }
 
     #[test]
@@ -637,12 +637,12 @@ mod tests {
     }
 
     #[test]
-    fn the_pro_micro_and_supermini_take_each_others_images_in_the_fork() {
-        let supermini = uf2::Release {
+    fn the_pro_micro_and_super52840_take_each_others_images_in_the_fork() {
+        let super52840 = uf2::Release {
             version: [0, 15, 0],
-            board: SUPERMINI.clone(),
+            board: SUPER52840.clone(),
         };
-        assert!(check_board(&in_fork(&PRO_MICRO), Some(&supermini)).is_ok());
+        assert!(check_board(&in_fork(&PRO_MICRO), Some(&super52840)).is_ok());
     }
 
     #[test]
@@ -681,9 +681,9 @@ mod tests {
 
     #[test]
     fn firmware_for_a_board_on_the_same_bootloader_is_flashed_and_another_bootloaders_is_not() {
-        let supermini = uf2::Release {
+        let super52840 = uf2::Release {
             version: [0, 15, 0],
-            board: SUPERMINI.clone(),
+            board: SUPER52840.clone(),
         };
         let dongle = |board: &ZephyrBoard| board::Runs::SpareDongle {
             board: board.clone(),
@@ -693,13 +693,13 @@ mod tests {
             shown: board::Shown::Stock,
             factory: false,
         };
-        assert!(check_board(&dongle(&PRO_MICRO), Some(&supermini)).is_ok());
-        assert!(check_board(&adafruit, Some(&supermini)).is_ok());
+        assert!(check_board(&dongle(&PRO_MICRO), Some(&super52840)).is_ok());
+        assert!(check_board(&adafruit, Some(&super52840)).is_ok());
         assert_eq!(
-            check_board(&dongle(&HOLYIOT), Some(&supermini))
+            check_board(&dongle(&HOLYIOT), Some(&super52840))
                 .unwrap_err()
                 .to_string(),
-            "this firmware is built for supermini_nrf52840; the board is holyiot_nrf52840_usb"
+            "this firmware is built for super52840; the board is holyiot_nrf52840_usb"
         );
         let holyiot = uf2::Release {
             version: [0, 15, 0],
@@ -710,7 +710,7 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             "this firmware is built for holyiot_nrf52840_usb; the board is promicro_nrf52840 or \
-             supermini_nrf52840"
+             super52840"
         );
     }
 }

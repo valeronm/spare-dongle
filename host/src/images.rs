@@ -109,7 +109,7 @@ impl Images {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{HOLYIOT, PRO_MICRO, SUPERMINI, ZephyrBoard};
+    use crate::protocol::{HOLYIOT, PRO_MICRO, SUPER52840, ZephyrBoard};
     use crate::uf2::{NRF52840_FAMILY, testing::block};
 
     const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -156,7 +156,7 @@ mod tests {
     fn a_stream_gives_back_every_file_byte_for_byte() {
         let fw = firmware(&[0xee; 256]);
         let update = b"an update".to_vec();
-        let name = firmware_name(&SUPERMINI);
+        let name = firmware_name(&SUPER52840);
         let images = Images::decode(&stream(&[
             (&name, &fw),
             (
@@ -165,28 +165,25 @@ mod tests {
             ),
         ]))
         .unwrap();
-        assert_eq!(images.firmware(&SUPERMINI), Some((name.as_str(), &fw[..])));
-        assert_eq!(images.bootloader_update(&SUPERMINI), Some(&update[..]));
+        assert_eq!(images.firmware(&SUPER52840), Some((name.as_str(), &fw[..])));
+        assert_eq!(images.bootloader_update(&SUPER52840), Some(&update[..]));
         assert_eq!(images.firmware(&PRO_MICRO), None);
     }
 
     #[test]
     fn a_firmware_is_found_by_board_and_the_tools_version() {
         let fw = firmware(&[0xee; 256]);
-        let images = Images::decode(&stream(&[(
-            "spare-dongle-0.0.1-supermini_nrf52840.uf2",
-            &fw,
-        )]))
-        .unwrap();
-        assert_eq!(images.firmware(&SUPERMINI), None);
+        let images =
+            Images::decode(&stream(&[("spare-dongle-0.0.1-super52840.uf2", &fw)])).unwrap();
+        assert_eq!(images.firmware(&SUPER52840), None);
     }
 
     #[test]
     fn a_bundle_without_a_boards_firmware_is_refused() {
-        let (a, b) = (firmware_name(&PRO_MICRO), firmware_name(&SUPERMINI));
+        let (a, b) = (firmware_name(&PRO_MICRO), firmware_name(&SUPER52840));
         let (fa, fb) = (
             firmware_stating(this_version(), &PRO_MICRO),
-            firmware_stating(this_version(), &SUPERMINI),
+            firmware_stating(this_version(), &SUPER52840),
         );
         let err = Images::decode(&stream(&[(&a, &fa), (&b, &fb)]))
             .unwrap()
@@ -198,10 +195,10 @@ mod tests {
 
     #[test]
     fn a_bundle_with_firmware_of_another_version_is_refused() {
-        let names = [&PRO_MICRO, &SUPERMINI, &HOLYIOT].map(firmware_name);
+        let names = [&PRO_MICRO, &SUPER52840, &HOLYIOT].map(firmware_name);
         let err = Images::decode(&stream(&[
             (&names[0], &firmware_stating(this_version(), &PRO_MICRO)),
-            (&names[1], &firmware_stating(this_version(), &SUPERMINI)),
+            (&names[1], &firmware_stating(this_version(), &SUPER52840)),
             (&names[2], &firmware_stating([1, 2, 3], &HOLYIOT)),
         ]))
         .unwrap()
@@ -220,7 +217,7 @@ mod tests {
 
     #[test]
     fn a_bundle_with_firmware_stating_no_release_is_refused() {
-        let names = [&PRO_MICRO, &SUPERMINI, &HOLYIOT].map(firmware_name);
+        let names = [&PRO_MICRO, &SUPER52840, &HOLYIOT].map(firmware_name);
         let err = Images::decode(&stream(&[
             (&names[0], &firmware_stating(this_version(), &PRO_MICRO)),
             (&names[1], &firmware(&[0xee; 256])),

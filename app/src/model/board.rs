@@ -197,7 +197,7 @@ mod tests {
     use std::time::Duration;
 
     use diagclient::protocol::{
-        Bootloader, HOLYIOT, PRO_MICRO, Protocol, SUPERMINI, ZephyrBoard, zephyr_board,
+        Bootloader, HOLYIOT, PRO_MICRO, Protocol, SUPER52840, ZephyrBoard, zephyr_board,
     };
     use spare_dongle_host::board::{Found, Kind, Shown, Unnamed};
     use spare_dongle_host::seen::testing::{NEWER, OLDER, spare_dongle, unread};
@@ -294,7 +294,7 @@ mod tests {
 
     fn which_board() -> Screen {
         Screen::SetUp {
-            boards: vec![PRO_MICRO.clone(), SUPERMINI.clone()],
+            boards: vec![PRO_MICRO.clone(), SUPER52840.clone()],
             chosen: None,
             convert: false,
         }
@@ -310,7 +310,7 @@ mod tests {
 
     fn setting_up(serial: &str) -> (Model, Write) {
         let mut m = showing([stock(serial)]);
-        m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+        m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
         let write = written(m.act(Action::SetUp, T0));
         (m, write)
     }
@@ -361,7 +361,7 @@ mod tests {
                 },
                 BoardRow {
                     serial: Some("B".into()),
-                    names: vec!["Pro Micro", "SuperMini"],
+                    names: vec!["Pro Micro", "Super52840"],
                     state: BoardState::NeedsSetup,
                     serial_end: None,
                 },
@@ -413,10 +413,10 @@ mod tests {
     fn a_second_board_does_not_move_the_picked_one() {
         let mut m = model();
         m.apply(Event::Boards(vec![stock("A")]), T0);
-        m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+        m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
         m.apply(Event::Boards(vec![stock("B"), stock("A")]), T0);
         let w = written(m.act(Action::SetUp, T0));
-        assert_eq!((w.serial.as_str(), &w.board), ("A", &SUPERMINI));
+        assert_eq!((w.serial.as_str(), &w.board), ("A", &SUPER52840));
         m.apply(Event::Boards(vec![stock("B")]), T0);
         assert!(matches!(m.screen(T0), Screen::Writing { setup: true, .. }));
     }
@@ -425,7 +425,7 @@ mod tests {
     fn the_board_chosen_for_one_is_not_kept_for_another() {
         let mut m = showing([stock("A"), stock("B")]);
         pick(&mut m, "A");
-        m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+        m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
         m.act(Action::Back, T0);
         pick(&mut m, "B");
         assert_eq!(m.screen(T0), which_board());
@@ -442,7 +442,7 @@ mod tests {
             (dongle("A", None, OLDER), needs_update(false)),
         ] {
             let mut m = showing([row.clone()]);
-            m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+            m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
             list(&mut m, []);
             assert_eq!(m.screen(T0), Screen::PlugIn);
             assert_eq!(m.followed(), None);
@@ -472,23 +472,23 @@ mod tests {
         assert_eq!(m.act(Action::SetUp, T0), []);
         m.act(Action::ChooseBoard(HOLYIOT.clone()), T0);
         assert_eq!(m.screen(T0), which_board());
-        m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+        m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
         m.act(Action::ChooseBoard(PRO_MICRO.clone()), T0);
         assert_eq!(written(m.act(Action::SetUp, T0)).board, PRO_MICRO);
     }
 
     #[test]
     fn a_named_bootloader_skips_the_question_but_waits_for_set_up() {
-        let mut m = showing([fork("A", &SUPERMINI)]);
-        assert_eq!(m.screen(T0), set_up_as(&SUPERMINI, false));
+        let mut m = showing([fork("A", &SUPER52840)]);
+        assert_eq!(m.screen(T0), set_up_as(&SUPER52840, false));
         m.act(Action::ChooseBoard(PRO_MICRO.clone()), T0);
-        assert_eq!(written(m.act(Action::SetUp, T0)).board, SUPERMINI);
+        assert_eq!(written(m.act(Action::SetUp, T0)).board, SUPER52840);
     }
 
     #[test]
     fn a_board_that_turns_out_to_be_named_is_not_written_as_the_one_chosen() {
         let mut m = showing([stock("A")]);
-        m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+        m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
         list(&mut m, [fork("A", &PRO_MICRO)]);
         assert_eq!(written(m.act(Action::SetUp, T0)).board, PRO_MICRO);
     }
@@ -497,7 +497,7 @@ mod tests {
     fn a_board_is_written_only_after_set_up() {
         let mut m = showing([stock("A")]);
         for action in [
-            Action::ChooseBoard(SUPERMINI.clone()),
+            Action::ChooseBoard(SUPER52840.clone()),
             Action::AskUpdate,
             Action::Update,
             Action::TryAgain,
@@ -510,7 +510,7 @@ mod tests {
             m.act(Action::SetUp, T0),
             [Request::Write(Write {
                 serial: "A".into(),
-                board: SUPERMINI.clone(),
+                board: SUPER52840.clone(),
                 bootloader: true,
                 convert: false,
             })]
@@ -1170,7 +1170,7 @@ mod tests {
     fn three_failed_listings_in_a_row_are_told_until_the_boards_are_listed_again() {
         let failed = || {
             let mut m = showing([stock("A")]);
-            m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+            m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
             m.act(Action::SetUp, T0);
             let details = "late".into();
             end(
@@ -1183,7 +1183,7 @@ mod tests {
         };
         let chosen = || {
             let mut m = showing([stock("A")]);
-            m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+            m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
             m
         };
         let asked_to_forget = || {
@@ -1359,7 +1359,7 @@ mod tests {
         ] {
             let mut m = showing([picked.clone()]);
             m.act(Action::AskUpdate, T0);
-            m.act(Action::ChooseBoard(SUPERMINI.clone()), T0);
+            m.act(Action::ChooseBoard(SUPER52840.clone()), T0);
             let before = (m.screen(T0), m.screen(LATER));
             list(&mut m, [stock("B"), picked]);
             assert_eq!((m.screen(T0), m.screen(LATER)), before);

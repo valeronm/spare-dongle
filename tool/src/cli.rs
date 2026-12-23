@@ -967,16 +967,22 @@ fn carried_files(
 
 fn ask_board(serial: &str, boards: &[ZephyrBoard], yes: bool) -> Result<ZephyrBoard> {
     use std::io::IsTerminal;
-    let names: Vec<_> = boards.iter().map(ZephyrBoard::as_str).collect();
     if yes || !std::io::stdin().is_terminal() {
+        let names: Vec<_> = boards
+            .iter()
+            .map(|b| match board::also_sold_as(b) {
+                Some(other) => format!("{b} (also sold as {other})"),
+                None => b.to_string(),
+            })
+            .collect();
         bail!(
             "the board may be {}; say which with --board",
             names.join(" or ")
         );
     }
     println!("Which board is {serial}?");
-    for (i, name) in names.iter().enumerate() {
-        println!("  {}  {name}", i + 1);
+    for (i, board) in boards.iter().enumerate() {
+        println!("  {}  {}", i + 1, board::pick_name(board));
     }
     print!("Board [1-{}]: ", boards.len());
     std::io::stdout().flush()?;
@@ -1048,7 +1054,7 @@ mod tests {
         status_with_window, unifying, unpaired,
     };
     use crate::protocol::{
-        Command, DeviceKind, HOLYIOT, PRO_MICRO, Pairing, Protocol, SUPERMINI, SlotDevice,
+        Command, DeviceKind, HOLYIOT, PRO_MICRO, Pairing, Protocol, SUPER52840, SlotDevice,
     };
 
     #[test]
@@ -1109,17 +1115,29 @@ mod tests {
     fn a_family_without_board_is_asked_or_refused() {
         let choice = board_choice(&adafruit_family(), None).unwrap();
         assert!(
-            matches!(&choice, BoardChoice::Ask(boards) if *boards == [PRO_MICRO.clone(), SUPERMINI.clone()])
+            matches!(&choice, BoardChoice::Ask(boards) if *boards == [PRO_MICRO.clone(), SUPER52840.clone()])
         );
-        let choice = board_choice(&adafruit_family(), Some(&SUPERMINI)).unwrap();
-        assert!(matches!(&choice, BoardChoice::Use(b) if *b == SUPERMINI));
+        let choice = board_choice(&adafruit_family(), Some(&SUPER52840)).unwrap();
+        assert!(matches!(&choice, BoardChoice::Use(b) if *b == SUPER52840));
         let err = board_choice(&adafruit_family(), Some(&HOLYIOT))
             .err()
             .unwrap()
             .to_string();
         assert!(
-            err.contains("promicro_nrf52840") && err.contains("supermini_nrf52840"),
+            err.contains("promicro_nrf52840") && err.contains("super52840"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn a_board_not_asked_about_is_refused_with_the_name_shops_use() {
+        let err = ask_board("AA", &[PRO_MICRO.clone(), SUPER52840.clone()], true)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            "the board may be promicro_nrf52840 (also sold as SuperMini) or super52840; say which \
+             with --board"
         );
     }
 

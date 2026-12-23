@@ -13,7 +13,7 @@ NCS_DIR = "{{ env.NCS_ROOT }}/{{ env.NCS_VERSION }}"
 BOARD = "promicro_nrf52840/nrf52840/uf2"
 FIRMWARE_BUILD = "{{ config_root }}/build/app"
 # Each entry's name before the first `/` must be a board in `host`'s table of known boards.
-RELEASE_BOARDS = "promicro_nrf52840/nrf52840/uf2 supermini_nrf52840 holyiot_nrf52840_usb"
+RELEASE_BOARDS = "promicro_nrf52840/nrf52840/uf2 super52840 holyiot_nrf52840_usb"
 _.python.venv = { path = ".venv", create = true }
 
 [tasks.setup]

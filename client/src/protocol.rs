@@ -229,7 +229,7 @@ pub(crate) fn read_board(payload: &[u8]) -> Result<BoardReply> {
 pub struct ZephyrBoard(Cow<'static, str>);
 
 pub static PRO_MICRO: ZephyrBoard = ZephyrBoard::from_static("promicro_nrf52840");
-pub static SUPERMINI: ZephyrBoard = ZephyrBoard::from_static("supermini_nrf52840");
+pub static SUPER52840: ZephyrBoard = ZephyrBoard::from_static("super52840");
 pub static HOLYIOT: ZephyrBoard = ZephyrBoard::from_static("holyiot_nrf52840_usb");
 
 impl ZephyrBoard {
@@ -251,7 +251,15 @@ impl fmt::Display for ZephyrBoard {
     }
 }
 
+/// What firmware up to 0.16.0 reports on a Super52840, and what that firmware's release files and
+/// the 0.11.0-spare.1 bootloader update are named after. No other board may take it, since boards in
+/// use still report it.
+const SUPER52840_UNTIL_0_16: &[u8] = b"supermini_nrf52840";
+
 pub fn zephyr_board(name: &[u8]) -> Option<ZephyrBoard> {
+    if name == SUPER52840_UNTIL_0_16 {
+        return Some(SUPER52840.clone());
+    }
     is_zephyr_board(name)
         .then(|| ZephyrBoard(Cow::Owned(name.iter().map(|&b| char::from(b)).collect())))
 }

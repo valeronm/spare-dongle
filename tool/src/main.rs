@@ -128,16 +128,25 @@ enum Cmd {
     Reset(Confirm),
 }
 
+const RENAMED_BOARD: &str = "supermini_nrf52840";
+
 fn board_name() -> impl clap::builder::TypedValueParser<Value = ZephyrBoard> {
-    use clap::builder::TypedValueParser as _;
-    clap::builder::PossibleValuesParser::new(board::known().map(ZephyrBoard::as_str)).try_map(
-        |name| {
-            board::known()
-                .find(|b| b.as_str() == name)
-                .cloned()
-                .ok_or("not a board this tool knows")
-        },
-    )
+    use clap::builder::{PossibleValue, TypedValueParser as _};
+    let known = board::known().map(|b| PossibleValue::new(b.as_str()));
+    // Accepted here so that the refusal can offer both boards its owner could mean.
+    let renamed = PossibleValue::new(RENAMED_BOARD).hide(true);
+    clap::builder::PossibleValuesParser::new(known.chain([renamed])).try_map(|name| {
+        if name == RENAMED_BOARD {
+            return Err(
+                "use super52840 for the board in the Seeed XIAO's format, which had this name up to \
+                 0.16.0, or promicro_nrf52840 for a SuperMini",
+            );
+        }
+        board::known()
+            .find(|b| b.as_str() == name)
+            .cloned()
+            .ok_or("not a board this tool knows")
+    })
 }
 
 fn main() -> Result<()> {
@@ -256,14 +265,22 @@ mod tests {
     #[test]
     fn board_takes_only_a_board_the_tool_knows() {
         let flash = |board: &str| Args::try_parse_from([TOOL, "flash", "--board", board]);
-        assert!(flash("supermini_nrf52840").is_ok());
+        assert!(flash("super52840").is_ok());
         let err = flash("nrf_thing").err().unwrap().to_string();
-        for known in [
-            "promicro_nrf52840",
-            "supermini_nrf52840",
-            "holyiot_nrf52840_usb",
-        ] {
+        for known in ["promicro_nrf52840", "super52840", "holyiot_nrf52840_usb"] {
             assert!(err.contains(known), "{err}");
         }
+    }
+
+    #[test]
+    fn the_name_a_supermini_owner_would_type_is_refused_with_both_boards() {
+        let err = Args::try_parse_from([TOOL, "flash", "--board", "supermini_nrf52840"])
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("super52840 for") && err.contains("promicro_nrf52840 for a SuperMini"),
+            "{err}"
+        );
     }
 }

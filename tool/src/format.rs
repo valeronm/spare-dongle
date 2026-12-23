@@ -1074,15 +1074,15 @@ mod tests {
 
     #[test]
     fn flashing_another_boards_image_says_which_board_each_is_for() {
-        let supermini = Some(Release {
+        let super52840 = Some(Release {
             version: [0, 13, 0],
-            board: crate::protocol::SUPERMINI.clone(),
+            board: crate::protocol::SUPER52840.clone(),
         });
         assert_eq!(
-            asked(&spare_dongle(), &flashing(supermini, Some(OTHER_BUILD))),
+            asked(&spare_dongle(), &flashing(super52840, Some(OTHER_BUILD))),
             format!(
                 "Update board S from 0.12.0 to 0.13.0? It runs the promicro_nrf52840 image and \
-                 this one is for supermini_nrf52840.{DROP}"
+                 this one is for super52840.{DROP}"
             )
         );
     }
