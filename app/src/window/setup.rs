@@ -4,34 +4,21 @@ use spare_dongle_host::board::{also_sold_as, display_name};
 
 use super::parts::{
     Act, Details, Page, Placed, Retry, Rows, TRY_AGAIN, command, dim, folded, leads_on, link,
-    main_button, note, photo, plain_row, waiting, warning_icon,
+    main_button, note, plain_row, waiting, warning_icon,
 };
 use crate::model::{AccessFailure, Action, BoardRow, BoardState, Screen, WriteFailure};
 use crate::text;
-
-const PRO_MICRO_PHOTO: &[u8] = include_bytes!("../../data/pro-micro.jpg");
-const HOLYIOT_PHOTO: &[u8] = include_bytes!("../../data/holyiot.jpg");
 
 const SET_UP: &str = "Set Up";
 const UPDATE: &str = "Update";
 
 pub(super) fn plug_in(act: &Act) -> Page {
-    let photo = photo(
-        HOLYIOT_PHOTO,
-        "A dongle that plugs straight into a USB port",
-        148,
-    );
-    photo.set_width_request(190);
-    photo.set_halign(gtk::Align::Center);
-    photo.set_overflow(gtk::Overflow::Hidden);
-    photo.add_css_class("card");
     let help = link(
         "My board is plugged in but not found",
         act,
         Action::OpenHelp,
     );
     Page::new("SpareDongle", "Plug in your dongle")
-        .above(&photo)
         .text("A new board or one that already runs SpareDongle.")
         .add(&help)
         .first(&help)
@@ -189,7 +176,7 @@ pub(super) fn set_up(
                 .text("This puts SpareDongle on it, so your keyboard and mouse can use it.")
                 .first(&set_up)
         }
-        _ => Page::new(SET_UP, "Which board is it?").text("Compare yours with the photos."),
+        _ => Page::new(SET_UP, "Which board is it?").text("Look for a reset button on yours."),
     };
     if convert {
         page = page.text(KEEP_PLUGGED_IN);
@@ -249,24 +236,22 @@ fn cards(act: &Act, boards: &[ZephyrBoard]) -> Vec<(ZephyrBoard, gtk::ToggleButt
 
 fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
     let name = display_name(board);
-    const HEIGHT: i32 = 170;
-    let (picture, tell) = if *board == PRO_MICRO {
-        (photo(PRO_MICRO_PHOTO, "A Pro Micro", HEIGHT), "No buttons.")
+    let tell = if *board == PRO_MICRO {
+        "No buttons."
     } else if *board == SUPER52840 {
-        (no_photo(HEIGHT), "Has a reset button.")
+        "Has a reset button."
     } else {
-        (no_photo(HEIGHT), "")
+        ""
     };
     let tell = match also_sold_as(board) {
         Some(other) => format!("{tell} Also sold as {other}."),
         None => tell.to_string(),
     };
     let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    content.append(&picture);
     content.append(
         &gtk::Label::builder()
             .label(name)
-            .margin_top(8)
+            .margin_top(10)
             .css_classes(["heading"])
             .build(),
     );
@@ -274,40 +259,17 @@ fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
         &gtk::Label::builder()
             .label(&tell)
             .wrap(true)
+            .justify(gtk::Justification::Center)
             .margin_bottom(10)
             .css_classes(["caption", "dim-label"])
             .build(),
     );
     let card = gtk::ToggleButton::builder()
         .child(&content)
-        .overflow(gtk::Overflow::Hidden)
         .css_classes(["card", "board"])
         .build();
     card.update_property(&[gtk::accessible::Property::Label(&format!("{name}. {tell}"))]);
     card
-}
-
-fn no_photo(height: i32) -> gtk::Overlay {
-    let hatching = gtk::DrawingArea::builder().content_height(height).build();
-    hatching.set_draw_func(|area, context, width, height| {
-        context.set_source_color(&area.color().with_alpha(0.08));
-        context.set_line_width(8.0);
-        let (width, height) = (f64::from(width), f64::from(height));
-        let mut x = -height;
-        while x < width + 8.0 {
-            context.move_to(x, height + 8.0);
-            context.line_to(x + height + 16.0, -8.0);
-            x += 22.0;
-        }
-        let _ = context.stroke();
-    });
-    let label = gtk::Label::builder()
-        .label("No photo yet")
-        .css_classes(["caption", "dim-label"])
-        .build();
-    let overlay = gtk::Overlay::builder().child(&hatching).build();
-    overlay.add_overlay(&label);
-    overlay
 }
 
 pub(super) const ASK_UPDATE: &str = "Update the dongle?";

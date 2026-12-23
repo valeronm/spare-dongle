@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{gdk, glib, pango};
+use gtk::{glib, pango};
 
 use crate::model::{Action, Screen};
 
@@ -106,7 +106,7 @@ impl Page {
         self
     }
 
-    /// A picture or an icon, which stands above the heading.
+    /// Stands above the heading.
     pub(super) fn above(self, widget: &impl IsA<gtk::Widget>) -> Page {
         self.body.prepend(widget);
         self
@@ -295,21 +295,6 @@ pub(super) fn link(text: &str, act: &Act, action: Action) -> gtk::Button {
     let act = act.clone();
     button.connect_clicked(move |_| act(action.clone()));
     button
-}
-
-/// The photo cropped to a height, and to the width it is given.
-pub(super) fn photo(jpeg: &'static [u8], what: &str, height: i32) -> gtk::Overlay {
-    let picture = gtk::Picture::builder()
-        .content_fit(gtk::ContentFit::Cover)
-        .alternative_text(what)
-        .build();
-    let texture = gdk::Texture::from_bytes(&glib::Bytes::from_static(jpeg));
-    picture.set_paintable(texture.ok().as_ref());
-    // An overlay's size is its child's, so the photo's own does not count.
-    let space = gtk::Box::builder().height_request(height).build();
-    let photo = gtk::Overlay::builder().child(&space).build();
-    photo.add_overlay(&picture);
-    photo
 }
 
 pub(super) fn warning_icon() -> gtk::Image {

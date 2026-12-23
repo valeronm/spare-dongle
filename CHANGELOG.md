@@ -8,6 +8,8 @@
   SuperMini too; its firmware file and `--board` say `super52840` in place of `supermini_nrf52840`, and
   0.16.0 and earlier versions of the app and the tool do not recognize a board updated to this name.
 - The question which board you have says that the Pro Micro is also sold as SuperMini.
+- The app no longer shows photos of the boards, and asks you to look for a reset button to tell a
+  Pro Micro from a Super52840.
 
 ## [0.16.0] - 2026-12-23
 
