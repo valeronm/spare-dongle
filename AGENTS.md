@@ -23,9 +23,9 @@
   `src/unifying_main.c` start ESB through `src/radio.c`, which first shuts down the Bluetooth
   controller's radio layer.
 - `client` holds what every program that talks to a dongle needs, whatever it runs on: the protocol
-  as Rust types, the requests and the words. It reaches a dongle only through `Transport`, whose
-  USB implementation is `host`'s, so a USB, terminal or windowing library never becomes its
-  dependency.
+  as Rust types, the requests and the words. It reaches a dongle only through `Transport`, which
+  `host` implements for a PC and `android/rust` for a phone, so a USB, terminal or windowing library
+  never becomes its dependency.
 - `host` holds what a program on a PC needs on top of `client`: finding boards over USB, opening
   them, and setting up and updating them with the firmware the build carries. It never prints or
   asks: it reports a flash's steps to its caller, and a missing permission as `Seen::NoAccess` in the
@@ -37,9 +37,15 @@
 - `app` stays out of the workspace's `default-members`, so `cargo test` and `mise run lint` need no
   GTK. It calls nothing newer than GTK 4.14, libadwaita 1.5 and GLib 2.80, the versions of Ubuntu
   24.04.
+- `android/rust` is the Android app's native library. It decides what the app's screens show and sends
+  it as data, and Kotlin in `android/app` words and draws it. It stays out of `default-members`, since
+  the Windows lint covers those and usbfs is Linux only, so `mise run test` and `mise run lint` name
+  it.
 - Text that describes the dongle or its devices, needs only `protocol` types and could be shown by an
   app belongs in `client`'s `words`, so the tool and the apps word it alike; questions and
-  text about keys, tables, channels, noise and events stay in the tool's `format`.
+  text about keys, tables, channels, noise and events stay in the tool's `format`. Two exceptions: the
+  whole text of `status` is in `client`'s `report`, since the Android app shares it, and that app words
+  its screens in its own `strings.xml`, so they can be translated.
 
 ## Flashing
 
