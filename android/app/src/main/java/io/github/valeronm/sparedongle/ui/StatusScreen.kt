@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mouse
@@ -388,7 +389,8 @@ private fun protocolIcon(code: ProtocolCode): ImageVector = when (code) {
     ProtocolCode.Nuphy, ProtocolCode.Unifying -> Icons.Rounded.Sensors
 }
 
-private fun kindIcon(kind: DeviceKind): ImageVector = when (kind) {
+private fun kindIcon(kind: DeviceKind?): ImageVector = when (kind) {
     DeviceKind.Keyboard -> Icons.Rounded.Keyboard
     DeviceKind.Mouse -> Icons.Rounded.Mouse
+    null -> Icons.Rounded.DevicesOther
 }

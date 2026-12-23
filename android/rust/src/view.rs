@@ -26,7 +26,7 @@ struct StatusView {
 #[serde(rename_all = "camelCase")]
 struct DeviceView {
     slot: u8,
-    kind: DeviceKind,
+    kind: Option<DeviceKind>,
     name: Option<String>,
     state: LinkHealth,
     signal: Option<SignalView>,
@@ -227,7 +227,7 @@ fn device_view(s: &Status, d: &SlotStatus) -> Option<DeviceView> {
     };
     Some(DeviceView {
         slot: d.slot,
-        kind: slot.kind,
+        kind: s.kind(d.slot),
         name: held.and_then(|dev| dev.name.clone()),
         state: slot_health(s, slot),
         signal: s.live_signal(d).map(|dbm| SignalView {
@@ -269,6 +269,7 @@ mod tests {
     use diagclient::protocol::Command;
     use diagclient::protocol::testing::{
         edited, fixture, held, keyboard_slot, mouse_status, running, status_in_protocol, status_of,
+        unpaired,
     };
     use diagwire::REPORT_LEN;
     use serde_json::{Value, json};
@@ -663,6 +664,21 @@ mod tests {
         s.slots[0].connected = false;
         s.device.held = None;
         assert_eq!(keyboard_json(&s)["state"], json!("not-paired"));
+    }
+
+    #[test]
+    fn only_an_empty_unifying_slot_has_no_kind() {
+        let kinds = [Protocol::Nuphy, Protocol::Unifying, Protocol::Bluetooth].map(|protocol| {
+            [status_of(protocol), unpaired(protocol)].map(|s| device_json(&s)["kind"].clone())
+        });
+        assert_eq!(
+            kinds,
+            [
+                [json!("keyboard"), json!("keyboard")],
+                [json!("keyboard"), json!(null)],
+                [json!("keyboard"), json!("keyboard")],
+            ]
+        );
     }
 
     #[test]

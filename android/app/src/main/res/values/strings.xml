@@ -28,6 +28,7 @@
     <string name="state_radio_failed">The radio failed to start</string>
     <string name="keyboard">Keyboard</string>
     <string name="mouse">Mouse</string>
+    <string name="device">Device</string>
     <string name="protocol_nuphy">NuPhy</string>
     <string name="protocol_unifying">Unifying</string>
     <string name="protocol_bluetooth">Bluetooth</string>

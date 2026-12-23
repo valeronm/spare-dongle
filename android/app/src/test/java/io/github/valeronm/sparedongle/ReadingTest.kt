@@ -68,6 +68,12 @@ class ReadingTest {
     }
 
     @Test
+    fun aSlotThatTakesAnyDeviceHasNoKind() {
+        val reading = parseReading(snapshot { keyboard.put("kind", JSONObject.NULL) }) as Reading.Snapshot
+        assertNull(reading.status.devices[0].kind)
+    }
+
+    @Test
     fun anUnknownEnumValueFails() {
         assertThrows(JSONException::class.java) { parseReading(snapshot { snapshotStatus.put("link", "asleep") }) }
     }

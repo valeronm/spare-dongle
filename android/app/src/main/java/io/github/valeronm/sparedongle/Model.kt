@@ -72,7 +72,8 @@ data class BatteryLevel(val percent: Int, val low: Boolean)
 @Immutable
 data class DeviceStatus(
     val slot: Int,
-    val kind: DeviceKind,
+    /** Null for an empty Unifying slot, which takes any kind. */
+    val kind: DeviceKind?,
     val name: String?,
     val state: LinkCode,
     val signal: Signal?,
@@ -161,7 +162,7 @@ private fun status(o: JSONObject) = StatusModel(
     devices = o.getJSONArray("devices").objects().map { d ->
         DeviceStatus(
             slot = d.getInt("slot"),
-            kind = d.enum("kind"),
+            kind = d.enumOrNull("kind"),
             name = d.stringOrNull("name"),
             state = d.enum("state"),
             signal = d.objectOrNull("signal")?.let {

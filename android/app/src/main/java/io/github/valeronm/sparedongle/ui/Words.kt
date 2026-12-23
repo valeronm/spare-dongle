@@ -57,10 +57,11 @@ fun noticeText(notice: Notice): String = when (notice) {
 }
 
 @Composable
-fun kindName(kind: DeviceKind): String = stringResource(
+fun kindName(kind: DeviceKind?): String = stringResource(
     when (kind) {
         DeviceKind.Keyboard -> R.string.keyboard
         DeviceKind.Mouse -> R.string.mouse
+        null -> R.string.device
     },
 )
 
