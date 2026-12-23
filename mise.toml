@@ -97,6 +97,11 @@ fi
 cargo run -p spare-dongle-app
 '''
 
+[tasks.install-app]
+description = "Install the desktop app, which needs GTK 4 and libadwaita, into cargo's bin directory carrying every released board's firmware and the pinned bootloader files, without a menu entry"
+depends = ["bundle"]
+run = 'SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz" cargo install --locked --path app'
+
 [tasks.test-app]
 description = "Run the desktop app's tests, which need GTK 4 and libadwaita"
 run = "cargo test -p spare-dongle-app"

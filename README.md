@@ -234,7 +234,9 @@ when one no longer applies. `mise run flash` flashes the image it wrote. Both ta
 
 `mise run install` installs the tool with every released board's firmware and the pinned bootloader
 files inside it, as a release ships it, so `flash` and the board list need no file; `mise run tool`
-builds the same tool into `target/release` without installing it.
+builds the same tool into `target/release` without installing it. `mise run install-app` installs the
+desktop app the same way, without a menu entry, so start it with `spare-dongle-app`; it needs the
+[development packages](#development) of GTK 4 and libadwaita.
 
 ## Development
 
