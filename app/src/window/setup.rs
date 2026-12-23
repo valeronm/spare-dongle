@@ -1,5 +1,6 @@
 use adw::prelude::*;
 use diagclient::protocol::{PRO_MICRO, SUPER52840, ZephyrBoard};
+use gtk::{gdk, glib};
 use spare_dongle_host::board::{also_sold_as, display_name};
 
 use super::parts::{
@@ -8,6 +9,11 @@ use super::parts::{
 };
 use crate::model::{AccessFailure, Action, BoardRow, BoardState, Screen, WriteFailure};
 use crate::text;
+
+// The photos are to one scale.
+const PRO_MICRO_PHOTO: &[u8] = include_bytes!("../../data/pro-micro.png");
+const SUPER52840_PHOTO: &[u8] = include_bytes!("../../data/super52840.png");
+const HOLYIOT_PHOTO: &[u8] = include_bytes!("../../data/holyiot.png");
 
 const SET_UP: &str = "Set Up";
 const UPDATE: &str = "Update";
@@ -19,6 +25,7 @@ pub(super) fn plug_in(act: &Act) -> Page {
         Action::OpenHelp,
     );
     Page::new("SpareDongle", "Plug in your dongle")
+        .above(&photo(HOLYIOT_PHOTO, 100, 132))
         .text("A new board or one that already runs SpareDongle.")
         .add(&help)
         .first(&help)
@@ -176,7 +183,7 @@ pub(super) fn set_up(
                 .text("This puts SpareDongle on it, so your keyboard and mouse can use it.")
                 .first(&set_up)
         }
-        _ => Page::new(SET_UP, "Which board is it?").text("Look for a reset button on yours."),
+        _ => Page::new(SET_UP, "Which board is it?").text("Compare yours with the photos."),
     };
     if convert {
         page = page.text(KEEP_PLUGGED_IN);
@@ -236,18 +243,21 @@ fn cards(act: &Act, boards: &[ZephyrBoard]) -> Vec<(ZephyrBoard, gtk::ToggleButt
 
 fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
     let name = display_name(board);
-    let tell = if *board == PRO_MICRO {
-        "No buttons."
+    let (png, tell) = if *board == PRO_MICRO {
+        (Some(PRO_MICRO_PHOTO), "No buttons.")
     } else if *board == SUPER52840 {
-        "Has a reset button."
+        (Some(SUPER52840_PHOTO), "Has a reset button.")
     } else {
-        ""
+        (None, "")
     };
     let tell = match also_sold_as(board) {
         Some(other) => format!("{tell} Also sold as {other}."),
         None => tell.to_string(),
     };
     let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    if let Some(png) = png {
+        content.append(&photo(png, 44, 85));
+    }
     content.append(
         &gtk::Label::builder()
             .label(name)
@@ -270,6 +280,26 @@ fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
         .build();
     card.update_property(&[gtk::accessible::Property::Label(&format!("{name}. {tell}"))]);
     card
+}
+
+fn photo(png: &'static [u8], width: i32, height: i32) -> gtk::Overlay {
+    // A picture grows to its paintable's size, while an overlay keeps its child's.
+    let space = gtk::Box::builder()
+        .width_request(width)
+        .height_request(height)
+        .build();
+    let photo = gtk::Overlay::builder()
+        .child(&space)
+        .halign(gtk::Align::Center)
+        .margin_top(12)
+        .build();
+    let texture = gdk::Texture::from_bytes(&glib::Bytes::from_static(png));
+    let picture = gtk::Picture::builder()
+        .accessible_role(gtk::AccessibleRole::Presentation)
+        .build();
+    picture.set_paintable(texture.ok().as_ref());
+    photo.add_overlay(&picture);
+    photo
 }
 
 pub(super) const ASK_UPDATE: &str = "Update the dongle?";

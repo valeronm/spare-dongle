@@ -1,5 +1,9 @@
 # Enclosure
 
+<p align="center">
+  <img src="../docs/images/dongle.jpg" width="400" alt="The Pro Micro nRF52840 in the printed case, with the lid beside it">
+</p>
+
 This folder holds the case as a [SolidCraft](https://github.com/tangency-labs/solidcraft) model,
 `case.sc`, and as `tray.stl` and `lid.stl` ready to print. It needs no screws, inserts or glue: the
 board drops into the tray, and the lid snaps on with its ribs holding the board down along the

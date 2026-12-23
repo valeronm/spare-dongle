@@ -48,8 +48,14 @@ Linux, macOS and Windows.
 ### 1. Get a board
 
 <p align="center">
-  <img src="docs/images/dongle.jpg" width="400" alt="The Pro Micro nRF52840 in the printed case, with the lid beside it">
-  <img src="docs/images/holyiot-dongle.jpg" width="400" alt="The HOLYIOT nRF52840 USB dongle">
+  <img src="app/data/pro-micro.png" width="130" alt="The Pro Micro nRF52840, a long board with pins along both sides">
+  &emsp;&emsp;
+  <img src="app/data/super52840.png" width="130" alt="The Super52840, a short board with a reset button beside its USB port">
+  &emsp;&emsp;
+  <img src="app/data/holyiot.png" width="130" alt="The HOLYIOT dongle, a white stick with a full-size USB plug">
+</p>
+<p align="center">
+  Pro Micro, Super52840 and HOLYIOT, at the same scale
 </p>
 
 - A [Pro Micro nRF52840](https://aliexpress.com/item/1005007010555229.html), about €5, also sold
