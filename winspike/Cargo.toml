@@ -1,0 +1,21 @@
+[package]
+name = "winspike"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+diagclient = { path = "../client" }
+diagwire = { path = "../wire" }
+spare-dongle-host = { path = "../host" }
+
+[target.'cfg(windows)'.dependencies]
+windows-reactor = "=0.101.0"
+
+[target.'cfg(windows)'.build-dependencies]
+windows-reactor-setup = "=0.101.0"
+
+[lints]

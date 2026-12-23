@@ -1,0 +1,41 @@
+name: Windows spike
+
+on:
+  push:
+    branches: [windows-app-spike]
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: |
+          rust=$(tools/rust-version.sh)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p winspike
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory app | Out-Null
+          Get-ChildItem target/release | Where-Object { $_.Name -notlike '.*' -and $_.Name -notin 'build','deps','examples','incremental' -and $_.Extension -notin '.d','.pdb','.rlib' } | Copy-Item -Destination app -Recurse
+          $all = Get-ChildItem app -Recurse -File | Measure-Object Length -Sum
+          "{0:N1} MB in {1} files" -f ($all.Sum / 1MB), $all.Count
+          Get-ChildItem app | Format-Table Name, Length
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spare-dongle-windows-test
+          path: app
+      - shell: pwsh
+        run: winspike/try.ps1 -Exe "$PWD/app/winspike.exe" -Out "$PWD/pictures"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
