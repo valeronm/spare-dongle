@@ -4,7 +4,7 @@ default-members = ["tool", "client", "host", "wire", "report", "hidmap", "hidkey
 resolver = "3"
 
 [workspace.package]
-version = "0.15.0"
+version = "0.16.0"
 
 # The crates that read what a connected device sends opt in: a panic restarts the dongle, so every
 # way past a buffer or an integer's range has to be a checked case.
