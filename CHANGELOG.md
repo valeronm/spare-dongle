@@ -10,6 +10,13 @@
 - The question which board you have says that the Pro Micro is also sold as SuperMini.
 - The app has new, clearer photos of the boards, and shows the two you choose between at the same scale.
 
+### Fixed
+
+- The live view shows that the dongle restarts after a reboot, a protocol switch or a restart into the
+  bootloader, in place of a "Disconnected" error.
+- The live view says so when the dongle comes back from a switch in the protocol it ran before.
+- `spare-dongle protocol` gives up sooner on a dongle that does not come back from the switch.
+
 ## [0.16.0] - 2026-12-23
 
 ### Added

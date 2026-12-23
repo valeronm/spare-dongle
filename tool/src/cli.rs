@@ -7,14 +7,14 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::Local;
 use diagwire::{ADDR_LEN, CHANNEL_FIRST, CHANNEL_LAST, NUPHY_PAIRING_CHANNEL};
 
-use crate::board::{self, RETURN_WAIT};
+use crate::board::{self, RESTART_WAIT};
 use crate::device::{Device, Refused, Transport};
 use crate::flashing::{BoardChoice, board_choice};
 use crate::format::{
     LinkHealth, Tone, action_question, battery, board_and_firmware, channel_description,
     describe_listed_event, flash_question, flashed, hex, joined, last_packet, latency, link_health,
-    name_parts, noise_level, paired, pairing, pairing_offer, protocol_security, reset_by,
-    state_name, status_label, unifying_kind, uptime, usb_state, wall_clock,
+    name_parts, noise_level, not_back, paired, pairing, pairing_offer, protocol_security, reset_by,
+    runs_another, state_name, status_label, unifying_kind, uptime, usb_state, wall_clock,
 };
 use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
@@ -483,7 +483,7 @@ pub fn protocol(serial: Option<&str>, set: Option<Protocol>) -> Result<()> {
         return Ok(());
     }
     drop(dev);
-    let deadline = std::time::Instant::now() + RETURN_WAIT;
+    let deadline = std::time::Instant::now() + RESTART_WAIT;
     let (mut dev, s) = loop {
         let seen = if let Ok(mut d) = dongle::open_unchecked(serial)
             && let Ok(Ok(s)) = d.read_status()
@@ -497,8 +497,8 @@ pub fn protocol(serial: Option<&str>, set: Option<Protocol>) -> Result<()> {
         };
         if std::time::Instant::now() > deadline {
             match seen {
-                Some(seen) => bail!("the dongle runs {}, not {}", seen.name(), want.name()),
-                None => bail!("the dongle did not come back within {RETURN_WAIT:?}; replug it"),
+                Some(seen) => bail!(runs_another(seen, want)),
+                None => bail!(not_back(RESTART_WAIT)),
             }
         }
         std::thread::sleep(Duration::from_millis(300));

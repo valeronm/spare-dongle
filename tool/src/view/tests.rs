@@ -1578,12 +1578,8 @@ fn switching_asks_the_dongle_for_the_other_protocol() {
         ),
         status_of(Protocol::Nuphy),
     );
-    session(&mut app).answer(Prompt::Switch(Protocol::Unifying));
+    app.answer_prompt(Prompt::Switch(Protocol::Unifying));
     assert_eq!(sent.get(), Some((Command::Protocol as u8, 2)));
-    assert_eq!(
-        footer(&mut app),
-        "switching to Unifying; the dongle reboots"
-    );
 }
 
 #[test]
@@ -2227,6 +2223,228 @@ fn a_lost_dongle_disconnects() {
     );
     assert_eq!(footer(&mut app), "esc back  q quit");
     assert!(app.session_mut().is_none());
+}
+
+fn confirming() -> (App<Fake>, Plugged, Others) {
+    let (mut app, plugged, others) = boards_in(None, &[("AA", Protocol::Nuphy)], Vec::new());
+    comes_up(&plugged, Protocol::Nuphy, 60_000);
+    app.poll();
+    session(&mut app).device = Device::numbered_from(
+        Fake::new(|req| parts(req[0], req[1], &[Protocol::Nuphy as u8, 1])),
+        0,
+    );
+    (app, plugged, others)
+}
+
+fn comes_up(plugged: &Plugged, protocol: Protocol, up_ms: u64) {
+    let mut status = status_of(protocol);
+    status.uptime_ms = up_ms;
+    *plugged.borrow_mut() = vec![("AA".into(), Some(status))];
+}
+
+fn outwait(app: &mut App<Fake>) {
+    let waiting = app.waiting_mut().expect("a wait for a restart");
+    waiting.asked = waiting.asked.checked_sub(RESTART_WAIT).unwrap();
+}
+
+#[test]
+fn a_switch_waits_for_the_dongle_without_an_error() {
+    let (mut app, plugged, _) = confirming();
+    app.answer_prompt(Prompt::Switch(Protocol::Unifying));
+    let waiting = [
+        "Switching to Unifying",
+        "The dongle restarts and comes back in a few seconds.",
+    ];
+    assert_eq!(boxed(&mut app), waiting);
+    plugged.borrow_mut().clear();
+    app.poll();
+    assert_eq!(boxed(&mut app), waiting);
+    assert_eq!(footer(&mut app), "esc back  q quit");
+    comes_up(&plugged, Protocol::Unifying, 0);
+    app.poll();
+    assert!(boxed(&mut app).is_empty());
+    assert_eq!(session(&mut app).protocol(), Protocol::Unifying);
+}
+
+#[test]
+fn a_reboot_waits_past_the_run_it_ends() {
+    let (mut app, plugged, _) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Reboot));
+    app.poll();
+    assert_eq!(boxed(&mut app)[0], "Restarting the dongle");
+    comes_up(&plugged, Protocol::Nuphy, 0);
+    app.poll();
+    assert!(boxed(&mut app).is_empty());
+    assert!(app.session_mut().is_some());
+}
+
+#[test]
+fn a_dongle_that_fails_to_open_while_it_restarts_is_still_waited_for() {
+    let (mut app, plugged, _) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Reboot));
+    plugged.borrow_mut()[0].1 = None;
+    app.poll();
+    assert_eq!(boxed(&mut app)[0], "Restarting the dongle");
+}
+
+#[test]
+fn a_dongle_not_back_after_the_wait_is_disconnected() {
+    let (mut app, plugged, _) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Reboot));
+    plugged.borrow_mut().clear();
+    outwait(&mut app);
+    app.poll();
+    assert_eq!(
+        boxed(&mut app),
+        [
+            "Disconnected",
+            "the dongle did not come back within 5s; replug it"
+        ]
+    );
+    comes_up(&plugged, Protocol::Nuphy, 0);
+    app.poll();
+    assert!(app.session_mut().is_some());
+}
+
+#[test]
+fn a_switch_that_comes_back_in_the_old_protocol_says_so() {
+    let (mut app, plugged, _) = confirming();
+    app.answer_prompt(Prompt::Switch(Protocol::Unifying));
+    comes_up(&plugged, Protocol::Nuphy, 0);
+    app.poll();
+    assert_eq!(
+        boxed(&mut app)[..2],
+        ["Failed", "the dongle runs NuPhy, not Unifying"]
+    );
+}
+
+#[test]
+fn a_restart_into_the_bootloader_ends_on_the_boards_screen() {
+    let (mut app, plugged, others) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Bootloader));
+    plugged.borrow_mut().clear();
+    app.poll();
+    assert_eq!(boxed(&mut app)[0], "Restarting into the bootloader");
+    others.borrow_mut().push(in_stock_bootloader("AA"));
+    app.poll();
+    let text = drawn_text(&mut app);
+    assert!(
+        text.contains("The board waits in its bootloader."),
+        "{text}"
+    );
+    assert!(boxed(&mut app).is_empty());
+}
+
+#[test]
+fn a_switch_that_comes_back_late_in_the_old_protocol_says_so() {
+    let (mut app, plugged, _) = confirming();
+    app.answer_prompt(Prompt::Switch(Protocol::Unifying));
+    plugged.borrow_mut().clear();
+    outwait(&mut app);
+    app.poll();
+    comes_up(&plugged, Protocol::Nuphy, 0);
+    app.poll();
+    assert_eq!(
+        boxed(&mut app)[..2],
+        ["Failed", "the dongle runs NuPhy, not Unifying"]
+    );
+}
+
+#[test]
+fn a_dongle_that_still_fails_to_open_after_the_wait_shows_why() {
+    let (mut app, plugged, _) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Reboot));
+    plugged.borrow_mut()[0].1 = None;
+    outwait(&mut app);
+    app.poll();
+    assert_eq!(boxed(&mut app), ["Disconnected", "opening the dongle"]);
+}
+
+#[test]
+fn a_dongle_gone_after_it_failed_to_open_did_not_come_back() {
+    let (mut app, plugged, _) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Reboot));
+    plugged.borrow_mut()[0].1 = None;
+    app.poll();
+    plugged.borrow_mut().clear();
+    outwait(&mut app);
+    app.poll();
+    assert_eq!(
+        boxed(&mut app)[1],
+        "the dongle did not come back within 5s; replug it"
+    );
+}
+
+#[test]
+fn a_dongle_back_before_linux_grants_access_is_still_waited_for() {
+    let (mut app, plugged, others) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Reboot));
+    plugged.borrow_mut().clear();
+    app.poll();
+    let found = board::Found {
+        serial: Some("AA".into()),
+        kind: board::Kind::Dongle,
+    };
+    others.borrow_mut().push((found, Seen::NoAccess));
+    app.poll();
+    assert_eq!(boxed(&mut app)[0], "Restarting the dongle");
+}
+
+fn nordic_bootloader(serial: &str) -> (board::Found, Seen) {
+    let (mut found, seen) = bootloader_showing(board::Shown::Nordic);
+    found.serial = Some(serial.into());
+    (found, seen)
+}
+
+#[test]
+fn a_restart_into_nordics_bootloader_shows_the_board_under_its_new_serial() {
+    let (mut app, plugged, others) = confirming();
+    others.borrow_mut().push(nordic_bootloader("OTHER"));
+    app.poll();
+    app.answer_prompt(Prompt::Action(Action::Bootloader));
+    plugged.borrow_mut().clear();
+    app.poll();
+    assert_eq!(boxed(&mut app)[0], "Restarting into the bootloader");
+    others.borrow_mut().push(nordic_bootloader("NEW"));
+    app.poll();
+    assert_eq!(app.shown.as_deref(), Some("NEW"));
+    let text = drawn_text(&mut app);
+    assert!(
+        text.contains("SpareDongle runs under its own bootloader."),
+        "{text}"
+    );
+    assert!(boxed(&mut app).is_empty());
+}
+
+#[test]
+fn a_reboot_does_not_follow_a_nordic_bootloader_plugged_in_meanwhile() {
+    let (mut app, plugged, others) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Reboot));
+    plugged.borrow_mut().clear();
+    others.borrow_mut().push(nordic_bootloader("OTHER"));
+    app.poll();
+    assert_eq!(boxed(&mut app)[0], "Restarting the dongle");
+}
+
+#[test]
+fn a_board_replugged_out_of_its_bootloader_is_not_a_failed_restart() {
+    let (mut app, plugged, others) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Bootloader));
+    plugged.borrow_mut().clear();
+    others.borrow_mut().push(in_stock_bootloader("AA"));
+    app.poll();
+    assert!(app.waiting_mut().is_none());
+    others.borrow_mut().clear();
+    app.poll();
+    assert!(boxed(&mut app).is_empty());
+}
+
+#[test]
+fn esc_leaves_the_wait_for_a_restart() {
+    let (mut app, _, _) = confirming();
+    app.answer_prompt(Prompt::Action(Action::Reboot));
+    app.handle(KeyCode::Esc);
+    assert!(drawn_text(&mut app).contains("Boards"));
 }
 
 #[test]

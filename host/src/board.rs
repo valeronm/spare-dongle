@@ -466,6 +466,9 @@ fn location(kind: &Kind) -> &str {
 
 pub const RETURN_WAIT: Duration = Duration::from_secs(10);
 
+/// A dongle comes back from a restart it was asked for in about 2 s.
+pub const RESTART_WAIT: Duration = Duration::from_secs(5);
+
 /// Lists the boards every `POLL` until `pick` takes one from the listing, or `timeout` passes.
 pub(crate) fn poll_found<T>(
     timeout: Duration,

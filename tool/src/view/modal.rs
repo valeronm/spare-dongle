@@ -112,6 +112,16 @@ impl Modal {
         }
     }
 
+    pub(super) fn note(title: &str, text: &str) -> Self {
+        Modal {
+            title: title.into(),
+            body: vec![paragraph(text)],
+            keys: Vec::new(),
+            note: None,
+            color: HINT_COLOR,
+        }
+    }
+
     pub(super) fn question(
         title: &str,
         body: Vec<Line<'static>>,

@@ -152,6 +152,14 @@ pub fn forget_question(d: &StoredDevice) -> Vec<(String, Tone)> {
     parts
 }
 
+pub fn not_back(within: std::time::Duration) -> String {
+    format!("the dongle did not come back within {within:?}; replug it")
+}
+
+pub fn runs_another(running: Protocol, wanted: Protocol) -> String {
+    format!("the dongle runs {}, not {}", running.name(), wanted.name())
+}
+
 pub fn switch_question(to: Protocol) -> Vec<(String, Tone)> {
     vec![
         plain("Switch to "),

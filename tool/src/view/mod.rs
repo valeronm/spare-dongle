@@ -22,10 +22,12 @@ use history::*;
 use modal::*;
 use spare_dongle_host::progress::{REDRAW, Timeline, on_thread};
 
+use crate::board::RESTART_WAIT;
 use crate::device::{Device, Lost, Transport};
 use crate::format::{
-    DEVICE_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, closes_in, device_at, heard_lines,
-    pairing_how, pairing_picked, passkey_prompt, sentence, slot_health, sole_pairs_in,
+    DEVICE_PAIRING, LinkHealth, TITLE_SEPARATOR, Tone, closes_in, device_at, heard_lines, not_back,
+    pairing_how, pairing_picked, passkey_prompt, runs_another, sentence, slot_health,
+    sole_pairs_in,
 };
 use crate::protocol::{
     Action, DeviceKind, HeardDevice, NoiseChannel, PairingWindow, PasskeyEntry, Protocol,
@@ -151,9 +153,70 @@ enum Pane {
     reason = "one Connection lives for the whole run"
 )]
 enum Connection<T: Transport> {
-    /// None until a dongle was lost or could not be opened.
-    Disconnected(Option<String>),
+    /// None while the view waits for no dongle.
+    Disconnected(Option<Absence>),
     Connected(Session<T>),
+}
+
+enum Absence {
+    Lost(String),
+    Restarting(Waiting),
+}
+
+impl Absence {
+    fn modal(&self) -> Modal {
+        let why = match self {
+            Absence::Restarting(waiting) if waiting.in_time() => return waiting.restart.modal(),
+            Absence::Restarting(waiting) => waiting
+                .trouble
+                .clone()
+                .unwrap_or_else(|| not_back(RESTART_WAIT)),
+            Absence::Lost(why) => why.clone(),
+        };
+        Modal::trouble("Disconnected", &why, None)
+    }
+}
+
+/// A dongle that confirmed a restart is absent without an error until `RESTART_WAIT` passes.
+struct Waiting {
+    restart: Restart,
+    asked: Instant,
+    /// The serials plugged in when it was asked for.
+    before: Vec<String>,
+    /// Why it last failed to open.
+    trouble: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Restart {
+    Reboot,
+    Bootloader,
+    Switch(Protocol),
+}
+
+impl Restart {
+    fn modal(self) -> Modal {
+        let title = match self {
+            Restart::Reboot => "Restarting the dongle".to_string(),
+            Restart::Bootloader => "Restarting into the bootloader".to_string(),
+            Restart::Switch(to) => format!("Switching to {}", to.name()),
+        };
+        Modal::note(
+            &title,
+            "The dongle restarts and comes back in a few seconds.",
+        )
+    }
+}
+
+impl Waiting {
+    fn in_time(&self) -> bool {
+        self.asked.elapsed() < RESTART_WAIT
+    }
+
+    /// A dongle that confirmed a restart may still answer before it restarts.
+    fn precedes(&self, status: &Status) -> bool {
+        Duration::from_millis(status.uptime_ms) >= self.asked.elapsed()
+    }
 }
 
 /// The boards the view can reach, so a test can hand it fakes.
@@ -444,9 +507,7 @@ impl<T: Transport> App<T> {
                 }
                 Some(Outcome::Answer(prompt)) => {
                     terminal.draw(|f| self.draw(f))?;
-                    if let Some(session) = self.session_mut() {
-                        session.answer(prompt);
-                    }
+                    self.answer_prompt(prompt);
                 }
                 None => {}
             }
@@ -540,6 +601,33 @@ impl<T: Transport> App<T> {
     fn name_of(&self, board: &board::Board) -> String {
         self.row(&board.serial)
             .map_or(crate::PRODUCT.to_string(), Row::name)
+    }
+
+    fn waiting_mut(&mut self) -> Option<&mut Waiting> {
+        match &mut self.connection {
+            Connection::Disconnected(Some(Absence::Restarting(waiting))) => Some(waiting),
+            Connection::Disconnected(_) | Connection::Connected(_) => None,
+        }
+    }
+
+    fn waiting(&self) -> Option<&Waiting> {
+        match &self.connection {
+            Connection::Disconnected(Some(Absence::Restarting(waiting))) => Some(waiting),
+            Connection::Disconnected(_) | Connection::Connected(_) => None,
+        }
+    }
+
+    fn answer_prompt(&mut self, prompt: Prompt) {
+        // The new run must be younger than the wait, so this is read before the request.
+        let asked = Instant::now();
+        if let Some(restart) = self.session_mut().and_then(|s| s.answer(prompt)) {
+            self.connection = Connection::Disconnected(Some(Absence::Restarting(Waiting {
+                restart,
+                asked,
+                before: convert::serials(self.rows.iter().map(|r| &r.found)),
+                trouble: None,
+            })));
+        }
     }
 
     /// Skips the reads only a full poll needs.
@@ -900,6 +988,22 @@ impl<T: Transport> App<T> {
         {
             self.shown = only.found.serial.clone();
         }
+        if self.shown_row().is_none()
+            && let Some(waiting) = self.waiting()
+            && matches!(waiting.restart, Restart::Bootloader)
+            && let Some(nordic) =
+                convert::appeared_nordic(&waiting.before, self.rows.iter().map(|r| &r.found))
+        {
+            self.follow(nordic.serial);
+        }
+        let kind = self.shown_row().map(|r| r.found.kind.clone());
+        if let Some(waiting) = self.waiting_mut() {
+            match kind {
+                Some(board::Kind::Dongle) => {}
+                Some(_) => self.connection = Connection::Disconnected(None),
+                None => waiting.trouble = None,
+            }
+        }
         let status = match self.session_mut() {
             Some(session) => session.device.status(),
             None => {
@@ -911,6 +1015,13 @@ impl<T: Transport> App<T> {
                     return;
                 };
                 match self.boards.open(serial) {
+                    Ok((_, status, _))
+                        if self
+                            .waiting()
+                            .is_some_and(|w| w.in_time() && w.precedes(&status)) =>
+                    {
+                        return;
+                    }
                     Ok((device, status, running)) => {
                         let reached = self
                             .flashed
@@ -933,11 +1044,19 @@ impl<T: Transport> App<T> {
                                 None,
                             )));
                         }
+                        if let Some(Restart::Switch(to)) = self.waiting().map(|w| w.restart)
+                            && status.protocol() != to
+                        {
+                            session.fail(&anyhow::anyhow!(runs_another(status.protocol(), to)));
+                        }
                         self.connection = Connection::Connected(session);
                         Ok(status)
                     }
                     Err(e) => {
-                        self.disconnect(&e);
+                        match self.waiting_mut() {
+                            Some(waiting) => waiting.trouble = Some(error_text(&e)),
+                            None => self.disconnect(&e),
+                        }
                         return;
                     }
                 }
@@ -1254,25 +1373,32 @@ impl<T: Transport> Session<T> {
         }
     }
 
-    fn answer(&mut self, prompt: Prompt) {
-        let result = match prompt {
-            Prompt::Action(c) => self.device.action(c).map(|()| "done".to_string()),
-            Prompt::Forget(stored) => self
-                .device
-                .forget(&stored)
-                .map(|()| "forgotten".to_string()),
-            Prompt::Switch(to) => self.device.protocol(Some(to)).map(|(_, rebooting)| {
-                if rebooting {
-                    format!("switching to {}; the dongle reboots", to.name())
-                } else {
-                    format!("the dongle already runs {}", to.name())
+    fn answer(&mut self, prompt: Prompt) -> Option<Restart> {
+        let restart = match prompt {
+            Prompt::Action(c) => self.device.action(c).map(|()| match c {
+                Action::Reboot | Action::Reset => Some(Restart::Reboot),
+                Action::Bootloader => Some(Restart::Bootloader),
+                Action::Clear => {
+                    self.message = "done".to_string();
+                    None
                 }
             }),
+            Prompt::Forget(stored) => self.device.forget(&stored).map(|()| {
+                self.message = "forgotten".to_string();
+                None
+            }),
+            Prompt::Switch(to) => self.device.protocol(Some(to)).map(|(_, rebooting)| {
+                if rebooting {
+                    return Some(Restart::Switch(to));
+                }
+                self.message = format!("the dongle already runs {}", to.name());
+                None
+            }),
         };
-        match result {
-            Ok(line) => self.message = line,
-            Err(e) => self.fail(&e),
-        }
+        restart.unwrap_or_else(|e| {
+            self.fail(&e);
+            None
+        })
     }
 
     /// Whether esc has nothing to close: no box, pane or pairing box.
@@ -1668,6 +1794,8 @@ impl<T: Transport> App<T> {
             Some(Opening::Live) => Screen::Live,
             Some(Opening::Misfit { .. }) => Screen::Misfit,
             None if matches!(self.connection, Connection::Disconnected(Some(_))) => Screen::Live,
+            // Linux grants access to a dongle a moment after it is back.
+            Some(Opening::Board) if self.waiting().is_some_and(Waiting::in_time) => Screen::Live,
             Some(Opening::Board) | None => Screen::Board,
         }
     }
@@ -1681,7 +1809,7 @@ impl<T: Transport> App<T> {
     }
 
     fn disconnect(&mut self, reason: &anyhow::Error) {
-        self.connection = Connection::Disconnected(Some(error_text(reason)));
+        self.connection = Connection::Disconnected(Some(Absence::Lost(error_text(reason))));
     }
 
     fn draw(&mut self, f: &mut Frame) {
@@ -1849,9 +1977,7 @@ impl<T: Transport> Connection<T> {
     fn modal(&self, tab: bool) -> Option<Modal> {
         match self {
             Connection::Connected(session) => session.modal(tab),
-            Connection::Disconnected(why) => why
-                .as_deref()
-                .map(|why| Modal::trouble("Disconnected", why, None)),
+            Connection::Disconnected(absence) => absence.as_ref().map(Absence::modal),
         }
     }
 }

@@ -248,14 +248,16 @@ fn before_upload(found: &[Found], dongle: &str) -> Vec<String> {
     serials(found).into_iter().filter(|s| s != dongle).collect()
 }
 
-fn serials(found: &[Found]) -> Vec<String> {
-    found.iter().filter_map(|f| f.serial.clone()).collect()
+pub fn serials<'a>(found: impl IntoIterator<Item = &'a Found>) -> Vec<String> {
+    found.into_iter().filter_map(|f| f.serial.clone()).collect()
 }
 
-/// A restarted dongle's Nordic bootloader shows another serial than the dongle, so it is found as
-/// the Nordic bootloader that was not plugged in before.
-fn appeared_nordic(before: &[String], now: &[Found]) -> Option<board::Board> {
-    now.iter().find_map(|f| match (&f.serial, &f.kind) {
+/// A restarted dongle's Nordic bootloader shows another serial than the dongle.
+pub fn appeared_nordic<'a>(
+    before: &[String],
+    now: impl IntoIterator<Item = &'a Found>,
+) -> Option<board::Board> {
+    now.into_iter().find_map(|f| match (&f.serial, &f.kind) {
         (Some(serial), Kind::Bootloader(Shown::Nordic, _)) if !before.contains(serial) => {
             Some(board::Board {
                 serial: serial.clone(),
