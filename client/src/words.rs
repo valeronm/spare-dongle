@@ -1,7 +1,7 @@
 use crate::protocol::{
     AddrParts, AskedParams, AwaitedPasskey, Battery, Bootloader, ChargeState, EVENT_ADDR_LEN,
     Latency, LinkParams, Pairing, PairingWindow, PasskeyEntry, Phy, Protocol, Running, Slot,
-    SoftDevice, Status, StoredDevice,
+    SlotDevice, SoftDevice, Status, StoredDevice,
 };
 
 pub fn plain(text: impl Into<String>) -> (String, Tone) {
@@ -350,6 +350,11 @@ pub fn last_packet(age_ms: Option<u32>) -> String {
     age_ms.map_or("no packet since boot".into(), |ms| {
         format!("last packet {} ago", duration(ms))
     })
+}
+
+pub fn signal(d: &SlotDevice) -> String {
+    let level = d.signal.map_or(String::new(), |dbm| format!("{dbm} dBm, "));
+    format!("{level}{}", last_packet(d.last_packet_ms))
 }
 
 /// `None` where it depends on how each device paired.

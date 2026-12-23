@@ -41,7 +41,7 @@ impl HidTransport {
 }
 
 impl Transport for HidTransport {
-    fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost> {
+    fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<()> {
         let doing = "writing to the dongle";
         let mut out = [0u8; REPORT_LEN + 1];
         out[1..].copy_from_slice(report);
@@ -51,7 +51,7 @@ impl Transport for HidTransport {
         Ok(())
     }
 
-    fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost> {
+    fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool> {
         let doing = "reading from the dongle";
         let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
         let n = unless_interrupted(self.device(doing)?.read_timeout(buf, ms))
@@ -59,7 +59,7 @@ impl Transport for HidTransport {
         Ok(n == REPORT_LEN)
     }
 
-    fn reopen(&mut self) -> Result<(), Lost> {
+    fn reopen(&mut self) -> Result<()> {
         let doing = "reopening the dongle";
         // Closed first: Linux polls a HID interface only while it is open, and restarts the poll
         // only when the count of openers goes from zero to one.

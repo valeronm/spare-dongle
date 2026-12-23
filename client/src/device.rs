@@ -50,7 +50,7 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-/// The transport failed, which is how an unplugged dongle shows.
+/// The dongle is gone, as when it is unplugged.
 #[derive(Debug)]
 pub struct Lost {
     pub doing: &'static str,
@@ -69,11 +69,12 @@ impl std::error::Error for Lost {
     }
 }
 
+/// A device that is gone fails with [`Lost`]; any other error fails only that request.
 pub trait Transport {
-    fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost>;
+    fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<()>;
     /// Returns false when nothing arrived, which can be before the timeout has passed.
-    fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost>;
-    fn reopen(&mut self) -> Result<(), Lost>;
+    fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool>;
+    fn reopen(&mut self) -> Result<()>;
 }
 
 pub struct Device<T: Transport> {
@@ -345,7 +346,7 @@ pub mod testing {
     }
 
     impl Transport for Fake {
-        fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost> {
+        fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<()> {
             let replies = (self.respond)(report);
             if !self.stalled {
                 self.pending.extend(replies);
@@ -353,12 +354,12 @@ pub mod testing {
             Ok(())
         }
 
-        fn reopen(&mut self) -> Result<(), Lost> {
+        fn reopen(&mut self) -> Result<()> {
             self.stalled = false;
             Ok(())
         }
 
-        fn read(&mut self, buf: &mut [u8; REPORT_LEN], _timeout: Duration) -> Result<bool, Lost> {
+        fn read(&mut self, buf: &mut [u8; REPORT_LEN], _timeout: Duration) -> Result<bool> {
             match self.pending.pop_front() {
                 Some(report) => {
                     *buf = report;

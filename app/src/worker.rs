@@ -700,21 +700,22 @@ mod tests {
     }
 
     impl Transport for Cable {
-        fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<(), Lost> {
+        fn write(&mut self, report: &[u8; REPORT_LEN]) -> Result<()> {
             if self.desk.0.borrow().cut {
                 return Err(Lost {
                     doing: "writing to the dongle",
                     cause: "unplugged".into(),
-                });
+                }
+                .into());
             }
             self.fake.write(report)
         }
 
-        fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool, Lost> {
+        fn read(&mut self, buf: &mut [u8; REPORT_LEN], timeout: Duration) -> Result<bool> {
             self.fake.read(buf, timeout)
         }
 
-        fn reopen(&mut self) -> Result<(), Lost> {
+        fn reopen(&mut self) -> Result<()> {
             self.fake.reopen()
         }
     }

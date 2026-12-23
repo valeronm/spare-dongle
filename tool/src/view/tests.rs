@@ -2193,16 +2193,16 @@ fn unplugged(doing: &'static str) -> Lost {
 }
 
 impl Transport for Unplugged {
-    fn write(&mut self, _: &[u8; REPORT_LEN]) -> Result<(), Lost> {
-        Err(unplugged("writing to the dongle"))
+    fn write(&mut self, _: &[u8; REPORT_LEN]) -> anyhow::Result<()> {
+        Err(unplugged("writing to the dongle").into())
     }
 
-    fn read(&mut self, _: &mut [u8; REPORT_LEN], _: Duration) -> Result<bool, Lost> {
+    fn read(&mut self, _: &mut [u8; REPORT_LEN], _: Duration) -> anyhow::Result<bool> {
         Ok(false)
     }
 
-    fn reopen(&mut self) -> Result<(), Lost> {
-        Err(unplugged("reopening the dongle"))
+    fn reopen(&mut self) -> anyhow::Result<()> {
+        Err(unplugged("reopening the dongle").into())
     }
 }
 

@@ -83,6 +83,7 @@ run = [
 	"cmake --build build/tests",
 	"ctest --test-dir build/tests --output-on-failure",
 	"cargo test",
+	"cargo test -p diagjni",
 	"cargo build",
 ]
 
@@ -118,10 +119,11 @@ run = [
 ]
 
 [tasks.lint]
-description = "Check the tool's formatting and lints, for Windows too, the scripts, the HID++ channel's boundary and macOS's /dev/tty reader"
+description = "Check the Rust crates' formatting and lints, for Windows too, the scripts, the HID++ channel's boundary and macOS's /dev/tty reader"
 run = [
 	"cargo fmt --all --check",
 	"cargo clippy --all-targets -- -D warnings",
+	"cargo clippy -p diagjni --all-targets -- -D warnings",
 	"cargo clippy -p diagwire-ffi --profile ffi -- -D warnings",
 	# hidapi's build script compiles C against Windows headers other systems lack. Clippy links
 	# nothing, so the override skips the script and sets the cfg it would print.
