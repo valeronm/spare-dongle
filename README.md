@@ -1,29 +1,32 @@
 # SpareDongle
 
 An open USB receiver for wireless keyboards and mice, for when the original receiver is lost or not
-good enough, running on a
-[Pro Micro nRF52840, a SuperMini nRF52840 or a HOLYIOT nRF52840 USB dongle](#hardware). It
-supports NuPhy 2.4G on NuPhy's QMK keyboards and Logitech Unifying and Bluetooth LE keyboards and
-mice, one at a time; [Protocols](#protocols) lists what each supports and how it compares.
-The keyboard keeps its own firmware.
+good enough. You put it on a ready-made board that costs from about €5, with no soldering, and your
+keyboard and mouse keep their own firmware.
 
-Compared with NuPhy's own dongle it drops no valid keyboard report, and in NuPhy and Unifying
-mode it moves the link away from Wi-Fi noise. In Bluetooth mode it holds a keyboard and a mouse
-from different makers, such as the Air75 V2 with the MX Master 3S, where each maker's receiver
-takes only its own devices. Compared with the PC's Bluetooth it works in boot menus and moves to
-another PC with the dongle. A [desktop app](#installing-the-app) for Linux sets it up and pairs
-devices, and a terminal tool also shows each device's signal and losses, and in NuPhy and Unifying
-mode the radio noise.
+- It works with Bluetooth LE, Logitech Unifying and NuPhy 2.4G devices, one kind at a time.
+- In Bluetooth mode it holds up to four keyboards and mice from different makers at once, works in
+  boot menus, and moves to another PC with its pairings.
+- In NuPhy and Unifying mode it moves the link away from Wi-Fi noise, and it loses no valid report
+  of a NuPhy keyboard, where NuPhy's own dongle drops some.
 
 <p align="center">
-  <img src="docs/images/live-view.png" width="640" alt="The live view in Bluetooth mode, with two keyboards and two mice connected">
+  <img src="docs/images/app.png" width="290" alt="The desktop app with a connected keyboard and mouse, each with its signal and battery">
+  <img src="docs/images/live-view.png" width="494" alt="The terminal tool's live view in Bluetooth mode, with a keyboard and a mouse connected">
 </p>
 
-The `spare-dongle` live view, here in Bluetooth mode with two keyboards and two mice connected,
-showing the MX Keys and the MX Master 3S used last: each device's signal over time, its latency
-through the dongle, and the dongle's events.
+A desktop app for Linux sets the dongle up and pairs your devices. On macOS and Windows a
+[terminal tool](#the-terminal-tool) does the same, and on every system it shows how well each link
+works.
 
-## Protocols
+- [Does it work with my device?](#does-it-work-with-my-device)
+- [Get started](#get-started)
+- [Using the dongle](#using-the-dongle)
+- [The terminal tool](#the-terminal-tool)
+- [Firmware updates](#firmware-updates)
+- [Building and contributing](#building-and-contributing)
+
+## Does it work with my device?
 
 | Protocol | Support | Security | On-air latency |
 |---|---|---|---|
@@ -37,155 +40,88 @@ through the dongle, and the dongle's events.
 Support is compared with the original receiver, or for Bluetooth the PC's own. On-air latency is
 the radio wait on a clean channel; the dongle adds about 1 ms for the PC's USB poll.
 
-One firmware speaks NuPhy, Unifying and Bluetooth LE, but only one runs at a time, chosen by a
-setting the dongle keeps in flash. A new dongle runs Bluetooth. `spare-dongle protocol nuphy`,
-`unifying` or `bluetooth` switches it, and the dongle reboots into the new protocol. Each protocol
-keeps its own pairing, so switching back needs no new pairing.
+The dongle is a standard USB keyboard and mouse, so the PC needs no driver; it has been used on
+Linux, macOS and Windows.
 
-## Hardware
+## Get started
 
-- A [Pro Micro nRF52840](https://aliexpress.com/item/1005007010555229.html), about €5, often sold
-  as a nice!nano clone, with a USB-C cable to the PC and optionally the
-  [printed case](enclosure/README.md).
-- Or a SuperMini nRF52840, another nice!nano clone, whose own image shows the dongle's state on
-  its RGB LED in green.
-- Or a [HOLYIOT nRF52840 USB dongle](https://aliexpress.com/item/1005004764864987.html), about
-  €11, which plugs straight into a USB-A port and is about the size of NuPhy's own dongle.
-
-No soldering is needed. The Pro Micro ships with the Adafruit UF2 bootloader on SoftDevice S140 6.x,
-under a factory program that [`spare-dongle flash`](#flashing-the-firmware) replaces. A nice!nano
-or another clone with the same bootloader should work with the Pro Micro's image. In that
-bootloader a SuperMini looks the same as a Pro Micro, so the tool asks which one a board in it is.
-
-The HOLYIOT dongle ships with Nordic's USB DFU bootloader, which SpareDongle's fork of the Adafruit
-bootloader replaces once through `spare-dongle flash`, as [docs/boards.md](docs/boards.md#holyiot)
-describes. It has no button to reach the bootloader, so the bootloader keeps the board after the
-firmware fails to start three times in a row.
-
-[docs/boards.md](docs/boards.md) compares the three. Other nRF52840 boards need their own Zephyr
-board target.
-
-The dongle is a standard USB keyboard and mouse, so it needs no driver; it has been used on Linux,
-macOS and Windows.
+### 1. Get a board
 
 <p align="center">
   <img src="docs/images/dongle.jpg" width="400" alt="The Pro Micro nRF52840 in the printed case, with the lid beside it">
   <img src="docs/images/holyiot-dongle.jpg" width="400" alt="The HOLYIOT nRF52840 USB dongle">
 </p>
 
-## Installing the app
+- A [Pro Micro nRF52840](https://aliexpress.com/item/1005007010555229.html), about €5, often sold as
+  a nice!nano clone. It needs a USB-C cable to the PC and fits the [printed
+  case](enclosure/README.md).
+- A [SuperMini nRF52840](https://aliexpress.com/item/1005013592880967.html), about €5, a small
+  board in the Seeed XIAO's format, also on a USB-C cable.
+- A [HOLYIOT nRF52840 USB dongle](https://aliexpress.com/item/1005004764864987.html), about €11,
+  which plugs straight into a USB-A port and is about the size of NuPhy's own dongle.
 
-<p align="center">
-  <img src="docs/images/app.png" width="345" alt="The desktop app with two connected devices and one that is not connected, each connected one with its signal and battery">
-</p>
+[docs/boards.md](docs/boards.md) compares the three.
 
-The desktop app sets up a new board, pairs and forgets keyboards and mice, shows each one's signal
-and battery, switches the protocol and updates the dongle. It runs on x86_64 Linux with GTK 4.14 and
-libadwaita 1.5 or later, as in Ubuntu 24.04. To install the latest release:
+### 2. Install the app or the tool
+
+**The app, on Linux:** it runs on x86_64 with GTK 4.14 and libadwaita 1.5 or later, as in Ubuntu
+24.04.
 
 ```
 curl -fsSL https://raw.githubusercontent.com/valeronm/spare-dongle/main/tools/get.sh | sh -s app
 ```
 
 The installer adds SpareDongle to the applications menu and opens it. When GTK or libadwaita is
-missing, it prints the command that installs them. To update the app, close it and run the installer
-again.
+missing, it prints the command that installs them.
 
-The app needs no terminal tool. On macOS and Windows, or for the dongle's diagnostics, install the
-tool.
-
-## Installing the tool
-
-`spare-dongle` sets up and updates the dongle and reads its [diagnostics](#diagnostics). It runs on
-x86_64 Linux, Apple Silicon macOS and x86_64 Windows. To install the latest release into
-`~/.local/bin`, or into `PREFIX` when it is set:
+**The tool, on Apple Silicon macOS or x86_64 Linux:**
 
 ```
 curl -fsSL https://raw.githubusercontent.com/valeronm/spare-dongle/main/tools/get.sh | sh
 ```
 
-The installer then opens the tool, which [sets up or updates](#flashing-the-firmware) each board
-plugged in. Run the installer again to install the latest release.
+The installer puts `spare-dongle` into `~/.local/bin`, or into `PREFIX` when it is set, and opens
+it.
 
-On Windows, download `spare-dongle-<version>-x86_64-windows.zip` from the
+**The tool, on x86_64 Windows:** download `spare-dongle-<version>-x86_64-windows.zip` from the
 [latest release](https://github.com/valeronm/spare-dongle/releases/latest), unzip it and run
 `spare-dongle.exe` from a terminal.
 
-On Linux, a udev rule lets the tool reach the board without root in every state. The tool offers
-to install it with sudo on the screen of a board it cannot reach, `spare-dongle udev` installs it
-from the command line, and a source checkout has it in `tools/udev`.
+### 3. Set up the board
 
-## Flashing the firmware
+Plug the board in and follow the app. In the tool, open the board in the list and press `enter`.
+Either one puts SpareDongle on the board, then asks which protocol your devices use. A new Pro Micro
+and a new SuperMini can look the same over USB, so you may be asked which one you have.
 
-`spare-dongle` with no arguments lists every board plugged in, with what each runs and what it
-needs. To set up a board waiting in its bootloader, or a new board still running its factory
-program, open it and press `enter`: the tool installs SpareDongle's bootloader and firmware, then
-asks which protocol the dongle receives. In a stock Adafruit bootloader a Pro Micro and a SuperMini
-look alike, so the tool asks which one the board is first. For a dongle running an older version,
-the live view shows the update; press `u` to install it.
+On Linux, the system may not let programs reach a new board. The app or the tool then asks for your
+password to allow it.
 
-The tool carries the firmware of its own version for every supported board and downloads none.
-From the command line, `spare-dongle flash` writes the one for the plugged-in board;
-`--board <board>` names the board where its bootloader cannot. `spare-dongle flash <file>` writes a
-firmware file in place of the one the tool carries, such as an image built from source.
+### 4. Pair your devices
 
-`<board>` is `promicro_nrf52840`, `supermini_nrf52840` or `holyiot_nrf52840_usb`; `spare-dongle
-board` prints it for the plugged-in board, and `spare-dongle boards` for each one when several are
-plugged in, with the firmware version it runs. For a board in a stock Adafruit bootloader they
-print both boards it may be, split by a comma, and `boards` prints `no-access` for a dongle the tool
-may not open, as on Linux without the udev rule.
+In the app, press **Add Device**, or **+** once a device is paired, and follow the steps. In the
+tool, press `a`, or run `spare-dongle pair`. Then, on the device:
 
-`spare-dongle flash` writes firmware to a running dongle, to a board in its bootloader, or to a new
-board still running its factory program, restarting it into the bootloader as needed. Before it
-restarts anything, it refuses firmware built for a board with another bootloader and asks with the
-version the board runs and the one it would get. A Pro Micro `spare-dongle flash` does not find
-enters its bootloader when RST is shorted to GND twice quickly.
+- **Bluetooth:** put the keyboard or mouse in pairing mode and pick it from the list. Some keyboards
+  ask for six digits, which you type on the keyboard being paired and end with `enter`. A Logi Bolt
+  mouse asks for ten clicks instead.
+- **Unifying:** if the device has Easy-Switch keys, first hold one until it blinks fast. Then switch
+  the device off and on.
+- **NuPhy:** switch the keyboard to 2.4G, keep it close to the dongle and hold Fn+4 for 3 seconds.
+  The dongle holds one NuPhy keyboard, so a new one takes the place of the one before; switch the
+  old one off first.
 
-The tool also carries SpareDongle's build of the bootloader for each board, which names the board
-and lets a board whose firmware keeps failing wait for a new one. `spare-dongle flash --bootloader`
-installs it before the firmware, over the same USB link as a flash; the firmware is written again
-after it, and the stored devices and settings stay.
+## Using the dongle
 
-Changes between releases are in [CHANGELOG.md](CHANGELOG.md).
+**To update it,** close the app and
+[install the latest app or tool](#2-install-the-app-or-the-tool). Each carries the firmware of its
+own version and offers to update an older dongle. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
-### Firmware updates
+**To switch the protocol,** use Connection in the app, or press `p` in the tool. The dongle restarts
+into the new one. Each protocol keeps its own pairings, so switching back needs no new pairing.
 
-The board's bootloader accepts any image, and a diagnostic command restarts the dongle into it
-over USB. Any program that can open the dongle's diagnostic interface, or anyone who plugs the
-dongle into their own computer, can replace its firmware, including with one that reads the stored
-Unifying link key or Bluetooth bond keys.
+**If a NuPhy keyboard's link gets worse** after the Wi-Fi around you changes, pair it again.
 
-## Pairing
-
-`spare-dongle pair`, or `a` in the live view, opens pairing for 30 seconds, or 60 in Bluetooth
-mode, and the live view and `spare-dongle status` show the seconds left. In NuPhy and Unifying mode
-a dongle with nothing paired in that mode also opens pairing for 30 seconds each time it starts, as
-when it is plugged in. A device that starts pairing keeps it open until it pairs or fails, and a
-failed attempt closes pairing.
-
-A connected NuPhy keyboard keeps `spare-dongle pair` from hearing another one, so switch it off
-first.
-In NuPhy mode a new keyboard replaces the one paired before; in Unifying mode it takes a free place,
-and a device paired again replaces its earlier pairing.
-
-**NuPhy:** in 2.4G mode, hold Fn+4 for 3 seconds. Keep the keyboard close, since it transmits at
-low power while pairing. If the link gets worse after the Wi-Fi around you changes, pair again.
-
-**Unifying:** switch the keyboard or mouse off and on. On a device with Easy-Switch keys, such as
-the MX Keys, first hold an Easy-Switch key until it blinks fast.
-
-**Bluetooth:** the dongle keeps up to four keyboards and mice connected at once and passes on the
-input of each. Run `spare-dongle pair` and put the keyboard or mouse in Bluetooth pairing mode. The
-tool lists the devices it hears in pairing mode, each keeping its number; type the number of yours,
-or wait 5 seconds while it is the only one listed, as for a keyboard paired again.
-If the device asks for a passkey, the tool prints six digits to type on the keyboard and press
-`enter`, or for a Logi Bolt mouse ten clicks. A keyboard with no passkey step, such as the Air75 V2,
-and most mice pair without one. Running `pair` again after a failed attempt gives a new passkey.
-Opening pairing keeps the connected devices, and a device that pairs with four connected takes the
-place of the one used longest ago, never the keyboard or mouse used last.
-[docs/tool.md](docs/tool.md#bluetooth-mode) covers the stored devices.
-
-## LED
+**The LED** shows what the dongle is doing:
 
 | LED | Meaning |
 |-----|---------|
@@ -194,68 +130,26 @@ place of the one used longest ago, never the keyboard or mouse used last.
 | off | a device is paired, or the PC has suspended USB |
 | three flashes every two seconds | the radio failed to start |
 
-## Diagnostics
+## The terminal tool
 
-`spare-dongle` reads the dongle's link state and signal, counters, history, events and radio noise
-over USB, in a live view or one command at a time. [docs/tool.md](docs/tool.md) describes what it
-shows and every command.
+`spare-dongle` sets up, pairs and updates the dongle, as the app does, and also shows how each link
+works: every device's signal over time, its latency through the dongle, losses, the dongle's events
+and, in NuPhy and Unifying mode, the radio noise. It does so in a live view or one command at
+a time. [docs/tool.md](docs/tool.md) describes it.
 
-## Building from source
+## Firmware updates
 
-- [mise](https://mise.jdx.dev), which installs Rust, CMake, Ninja, Python and uv at the versions in
-  `mise.toml`.
-- A C compiler, for the tests.
-- On macOS, the Xcode command line tools and `dtc` (for example `brew install dtc`).
+The board's bootloader accepts any image, and a diagnostic command restarts the dongle into it
+over USB. Any program that can open the dongle's diagnostic interface, or anyone who plugs the
+dongle into their own computer, can replace its firmware, including with one that reads the stored
+Unifying link key or Bluetooth bond keys.
 
-In the clone:
+## Building and contributing
 
-```
-mise trust
-mise install
-mise run setup
-```
-
-`mise run setup` downloads the nRF Connect SDK release named in `mise.toml` and the Zephyr SDK it
-requires, about 8 GB, into `~/ncs`, or into `NCS_ROOT` when it is set. It skips what is already in
-place, so it is safe to rerun. The ESB library and the USB device stack change their APIs between
-SDK releases, so other versions are untested.
-
-On Linux, install the [udev rule](#installing-the-tool) from `tools/udev` before flashing.
-
-```
-mise run build
-mise run flash [serial]
-mise run install
-```
-
-`mise run build` first applies the fixes in `patches` to the SDK, those not already in it, and stops
-when one no longer applies. `mise run flash` flashes the image it wrote. Both take
-`--board supermini_nrf52840` or `--board holyiot_nrf52840_usb` for those boards.
-
-`mise run install` installs the tool with every released board's firmware and the pinned bootloader
-files inside it, as a release ships it, so `flash` and the board list need no file; `mise run tool`
-builds the same tool into `target/release` without installing it. `mise run install-app` installs the
-desktop app the same way, without a menu entry, so start it with `spare-dongle-app`; it needs the
-[development packages](#development) of GTK 4 and libadwaita.
-
-## Development
-
-`mise run test` runs the firmware modules' tests on the host and the Rust crates' tests. It does not
-need the SDKs. `mise run lint` runs rustfmt, clippy and shellcheck. CI runs both on `main` and on pull
-requests.
-
-`mise run app` builds and starts the desktop app, with the firmware inside once `mise run bundle` has
-built it. `mise run test-app` and `mise run lint-app` check the app, also in CI. They need the
-development packages of GTK 4 and libadwaita, on Ubuntu `libgtk-4-dev` and `libadwaita-1-dev`, and
-`lint-app` also `desktop-file-utils`.
-
-Each protocol page's On air section describes the link beyond what the code shows:
+[docs/building.md](docs/building.md) covers building the firmware, the tool and the app from source,
+the tests and releases. Each protocol's page describes its radio link beyond what the code shows:
 [NuPhy](docs/nuphy.md#on-air), [Unifying](docs/unifying.md#on-air),
 [Bluetooth](docs/bluetooth.md#on-air) and [Logi Bolt](docs/bolt.md#on-air).
-
-A release is built when a `v<version>` tag is pushed. Set the version in `Cargo.toml`, which
-the firmware reads too, add its section to `CHANGELOG.md`, commit, and push the tag. The release
-fails when the tag, the version and the changelog disagree.
 
 ## License and trademarks
 

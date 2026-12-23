@@ -5,12 +5,19 @@ types, and flashes its firmware. `spare-dongle --help` lists the commands and ea
 `--serial` picks a board when more than one is plugged in. `reboot`, `bootloader`, `flash`, `clear`,
 `reset` and `forget` ask first, and `--yes` skips the question.
 
+- [Access on Linux](#access-on-linux)
 - [Live view](#live-view)
 - [Reading the dongle](#reading-the-dongle)
 - [Pairing and channels](#pairing-and-channels)
 - [Devices](#devices)
 - [Bluetooth mode](#bluetooth-mode)
 - [Firmware and reset](#firmware-and-reset)
+
+## Access on Linux
+
+A udev rule lets the tool and the app reach the board without root in every state. The tool offers
+to install it with sudo on the screen of a board it cannot reach, and `spare-dongle udev` installs
+it from the command line. A source checkout has it in `tools/udev`.
 
 ## Live view
 
@@ -59,14 +66,18 @@ was set, by the dongle or by another program such as Solaar, whenever that chang
 
 ## Pairing and channels
 
-- `pair` opens pairing for 30 seconds. A Unifying dongle that stores six devices refuses it, for a
-  device paired again too, until one is forgotten. A device paired again replaces its old entry once
-  it connects. In NuPhy and Unifying mode a dongle with nothing paired in that mode also opens
-  pairing by itself, for the same 30 seconds, each time it starts.
+- `pair` opens pairing for 30 seconds, or 60 [under Bluetooth](#bluetooth-mode), and the live view
+  and `status` show the seconds left. A device that starts pairing keeps it open until it pairs or
+  fails, and a failed attempt closes pairing. A connected NuPhy keyboard keeps `pair` from hearing
+  another one, so switch it off first; the new one replaces it. A Unifying dongle that stores six
+  devices refuses `pair`, for a device paired again too, until one is forgotten. A device paired again
+  replaces its old entry once it connects. In NuPhy and Unifying mode a dongle with nothing paired
+  in that mode also opens pairing by itself, for the same 30 seconds, each time it starts.
 - `move <channel>` moves the link to one of its channels, until the dongle moves it again
   or restarts.
 - `protocol` shows the protocol the dongle runs; `protocol nuphy`, `unifying` or `bluetooth`
-  switches it, and the tool waits for the dongle to come back in the new one.
+  switches it, and the tool waits for the dongle to come back in the new one. A new dongle runs
+  Bluetooth. Each protocol keeps its own pairing, so switching back needs no new pairing.
 
 ### Forced channels
 
@@ -136,10 +147,11 @@ held on any of them stay held together.
   shown, so a keyboard paired again can pair while it cannot type. It then prints the passkey if the
   device asks for one, and once pairing closes says whether the device paired. A Logi Bolt mouse
   takes its passkey as ten left and right clicks, which `pair` prints in their place, then counts
-  the clicks made. In the live view `a` opens pairing, the pairing box lists the devices and a
-  number picks one or counts down to the one heard alone, the footer shows the passkey once the
-  device waits for it, and for a Bolt mouse the pairing box dims the clicks made and highlights the
-  next.
+  the clicks made. Running `pair` again after a failed attempt gives a new passkey. In the live view
+  `a` opens pairing, the pairing box lists the devices and a number picks one or counts down to the
+  one heard alone, the footer shows the passkey once the device waits for it, and for a Bolt mouse
+  the pairing box dims the clicks made and highlights the next. Opening pairing keeps the connected devices, and a device that pairs with four connected
+  takes the place of the one used longest ago, never the keyboard or mouse used last.
 - `devices` lists the stored keyboards and mice, the most recently connected first. The dongle
   stores up to eight, and a full list refuses a new pairing, a device paired again included, until
   one is forgotten. A device paired again under a new address replaces its old entry once it
@@ -154,9 +166,26 @@ Event lines name a stored device and give a forgotten one's address.
 
 ## Firmware and reset
 
-- `flash <file.uf2>` writes firmware to a running dongle, a board in its bootloader, or a new board
-  still running its factory program. It refuses firmware for another board before restarting
-  anything, and asks with the version the board runs and the one the firmware holds.
+The board list shows every board plugged in, with what each runs and what it needs. A board in its bootloader, or a new one still running its factory program, is set up from its
+screen with `enter`; for a dongle running an older version, `u` in the live view installs the
+update. The tool carries the firmware and the bootloader of its own version for every supported
+board and downloads none.
+
+- `flash` writes that firmware to a running dongle, a board in its bootloader, or a new board still
+  running its factory program, restarting it into the bootloader as needed. `flash <file.uf2>`
+  writes a file instead, such as an image built from source. Before it restarts anything, it refuses
+  firmware built for a board with another bootloader and asks with the version the board runs and
+  the one it would get. [Boards](boards.md) says how to reach the bootloader of a board it does not
+  find.
+- `flash --board <board>` names the board where its bootloader cannot: `promicro_nrf52840`,
+  `supermini_nrf52840` or `holyiot_nrf52840_usb`.
+- `flash --bootloader` installs [SpareDongle's bootloader](boards.md#the-bootloader) before the
+  firmware, over the same USB link. The firmware is written again after it, and the stored devices
+  and settings stay.
+- `board` prints the name of the plugged-in board, and `boards` each board's serial and name, with
+  the firmware version it runs. For a board in a stock Adafruit bootloader they print both boards it
+  may be, split by a comma, and `boards` prints `no-access` for a dongle the tool may not open, as
+  on Linux without the [udev rule](#access-on-linux).
 - `bootloader` restarts the dongle into its bootloader, which shows its UF2 drive, and `reboot`
   restarts its firmware. `flash` restarts it with no drive, as the upload goes over the serial port;
   the drive still shows from firmware 0.15.0 and earlier, and after a bootloader update.

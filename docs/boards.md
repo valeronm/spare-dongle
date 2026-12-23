@@ -1,8 +1,10 @@
 # Boards
 
-SpareDongle runs on three nRF52840 boards, each with its own firmware image. The Pro Micro and the
-SuperMini are both nice!nano clones with the same bootloader, so each runs the other's image, and
-only the LED tells which image a board needs.
+SpareDongle runs on three nRF52840 boards, each with its own firmware image. The Pro Micro is
+a nice!nano clone, and the SuperMini a board in the Seeed XIAO's format with the nice!nano's
+bootloader, so each runs the other's image, and only the LED tells which image a board needs. A
+nice!nano or another clone with the same bootloader should work with the Pro Micro's image. Other
+nRF52840 boards need their own Zephyr board target.
 
 |                               | Pro Micro nRF52840                 | SuperMini nRF52840              | HOLYIOT nRF52840 USB                                  |
 | ----------------------------- | ---------------------------------- | ------------------------------- | ----------------------------------------------------- |
@@ -14,6 +16,12 @@ only the LED tells which image a board needs.
 | Status LED                    | its one LED                        | its RGB LED, in green           | its one LED                                           |
 | Antenna                       | chip antenna                       | chip antenna, the same part     | chip antenna                                          |
 | Case                          | the [printed case](../enclosure/README.md) | none made                | its own                                               |
+
+## The bootloader
+
+SpareDongle has its own build of the Adafruit bootloader for each board. It names the board over
+USB, and it lets a board whose firmware keeps failing wait for a new one. Setting up a board
+installs it.
 
 ## Pro Micro or SuperMini
 
@@ -33,10 +41,12 @@ To correct a board set up as the other one, run `spare-dongle flash --board supe
 The HOLYIOT dongle ships with Nordic's USB DFU bootloader from the nRF5 SDK, and SpareDongle runs
 under SpareDongle's fork of the Adafruit UF2 bootloader. The tool carries the fork's
 [installer](https://github.com/valeronm/Adafruit_nRF52_Bootloader/blob/spare-dongle/installer/README.md),
-from the [fork's release](https://github.com/valeronm/Adafruit_nRF52_Bootloader/releases/tag/0.11.0-spare.1),
-and runs it once: open the dongle in the board list and press `enter`, or run `spare-dongle flash`.
-Keep the dongle plugged in while it converts. After about 20 seconds it comes back in the fork's
-bootloader, ready to set up like the other boards.
+from the [fork's
+release](https://github.com/valeronm/Adafruit_nRF52_Bootloader/releases/tag/0.11.0-spare.1), and
+runs it once: open the dongle in the board list and press `enter`, or run `spare-dongle flash`. The
+desktop app does the same when it sets the dongle up. Keep the dongle plugged in while it converts.
+After about 20 seconds it comes back in the fork's bootloader, ready to set up like the other
+boards.
 
 The dongle has no button and no reset pin to reach, so a board whose firmware never starts stays
 reachable only because the bootloader counts its failed starts and keeps the board after the
