@@ -2,7 +2,7 @@ use std::num::NonZeroU8;
 
 use diagclient::device::{Device, Transport};
 use diagclient::protocol::{
-    Battery, Bootloader, ChargeState, Counter, DeviceKind, Identity, Protocol, ResetCause,
+    Battery, Bootloader, ChargeState, Counter, DeviceKind, Identity, Protocol, ResetCause, Running,
     SlotStatus, SoftDevice, Status, VersionMismatch,
 };
 use diagclient::report::status_lines;
@@ -185,23 +185,41 @@ impl From<VersionMismatch> for Mismatch {
     }
 }
 
-/// Asks for the Board reply only once the status shows the dongle speaks the app's
-/// diagnostic protocol.
-pub fn read<T: Transport>(dev: &mut Device<T>) -> anyhow::Result<Reading> {
-    Ok(match dev.read_status()? {
-        Ok(s) => Reading::Snapshot(Snapshot {
-            status: status_view(&s, &dev.shown(&s)?),
-            dongle: dongle_view(&s, &dev.board()?.running()?.identity),
-        }),
-        Err(m) => Reading::Mismatch(m.into()),
-    })
+pub struct Connected<T: Transport> {
+    pub dev: Device<T>,
+    // A dongle changes what it runs only by restarting, which ends the connection.
+    running: Option<Running>,
 }
 
-/// Fails on a dongle in another diagnostic protocol.
-pub fn report_text<T: Transport>(dev: &mut Device<T>) -> anyhow::Result<String> {
-    let s = dev.status()?;
-    let running = dev.board()?.running()?;
-    Ok(status_lines(&s, &running, &dev.shown(&s)?).join("\n"))
+impl<T: Transport> Connected<T> {
+    pub fn new(dev: Device<T>) -> Self {
+        Connected { dev, running: None }
+    }
+
+    pub fn read(&mut self) -> anyhow::Result<Reading> {
+        Ok(match self.dev.read_status()? {
+            // Another diagnostic protocol's Board reply may lack the identity.
+            Ok(s) => Reading::Snapshot(Snapshot {
+                status: status_view(&s, &self.dev.shown(&s)?),
+                dongle: dongle_view(&s, &self.running()?.identity),
+            }),
+            Err(m) => Reading::Mismatch(m.into()),
+        })
+    }
+
+    /// Fails on a dongle in another diagnostic protocol.
+    pub fn report_text(&mut self) -> anyhow::Result<String> {
+        let s = self.dev.status()?;
+        let shown = self.dev.shown(&s)?;
+        Ok(status_lines(&s, self.running()?, &shown).join("\n"))
+    }
+
+    fn running(&mut self) -> anyhow::Result<&Running> {
+        Ok(match &mut self.running {
+            Some(running) => running,
+            unasked => unasked.insert(self.dev.board()?.running()?),
+        })
+    }
 }
 
 pub fn protocol_at(index: i32) -> Option<Protocol> {
@@ -590,31 +608,51 @@ mod tests {
         assert_eq!(device_json(&s)["name"], json!(null));
     }
 
-    fn dongle(mut status: impl FnMut(&[u8; REPORT_LEN]) -> Vec<u8> + 'static) -> Device<Fake> {
-        let board = fixture("frozen/board-2.hex");
-        Device::numbered_from(
-            Fake::new(move |req| {
-                if req[0] == u8::from(Command::Board) {
-                    parts(req[0], req[1], &board)
-                } else {
-                    parts(req[0], req[1], &status(req))
-                }
-            }),
+    fn replying(mut reply: impl FnMut(&[u8; REPORT_LEN]) -> Vec<u8> + 'static) -> Connected<Fake> {
+        Connected::new(Device::numbered_from(
+            Fake::new(move |req| parts(req[0], req[1], &reply(req))),
             0,
-        )
+        ))
     }
 
-    fn dongle_answering(status: Vec<u8>) -> Device<Fake> {
+    fn dongle(mut status: impl FnMut(&[u8; REPORT_LEN]) -> Vec<u8> + 'static) -> Connected<Fake> {
+        let board = fixture("frozen/board-2.hex");
+        replying(move |req| {
+            if req[0] == u8::from(Command::Board) {
+                board.clone()
+            } else {
+                status(req)
+            }
+        })
+    }
+
+    fn dongle_answering(status: Vec<u8>) -> Connected<Fake> {
         dongle(move |_| status.clone())
     }
 
     #[test]
     fn a_dongle_in_this_protocol_gives_the_snapshot_the_app_reads() {
         let reading =
-            serde_json::to_value(read(&mut dongle_answering(fixture("status.hex"))).unwrap())
-                .unwrap();
+            serde_json::to_value(dongle_answering(fixture("status.hex")).read().unwrap()).unwrap();
         let shared: Value = serde_json::from_str(include_str!("../../reading.json")).unwrap();
         assert_eq!(reading, shared);
+    }
+
+    #[test]
+    fn an_open_dongle_is_asked_for_its_board_once() {
+        let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = asked.clone();
+        let mut dev = replying(move |req| {
+            if req[0] == u8::from(Command::Board) {
+                seen.set(seen.get() + 1);
+                fixture("frozen/board-2.hex")
+            } else {
+                fixture("status.hex")
+            }
+        });
+        let readings = [(); 2].map(|()| serde_json::to_value(dev.read().unwrap()).unwrap());
+        assert_eq!(readings[0], readings[1]);
+        assert_eq!(asked.get(), 1);
     }
 
     #[test]
@@ -623,10 +661,8 @@ mod tests {
         let readings: Vec<_> = [app - 1, app + 1]
             .into_iter()
             .map(|dongle| {
-                serde_json::to_value(
-                    read(&mut dongle_answering(status_in_protocol(dongle))).unwrap(),
-                )
-                .unwrap()
+                serde_json::to_value(dongle_answering(status_in_protocol(dongle)).read().unwrap())
+                    .unwrap()
             })
             .collect();
         assert_eq!(
@@ -641,7 +677,7 @@ mod tests {
     #[test]
     fn the_report_has_a_section_for_each_shown_slot() {
         let mut dev = dongle(|req| edited("status-slot1.hex", |s| s.slot = req[6]));
-        let report = report_text(&mut dev).unwrap();
+        let report = dev.report_text().unwrap();
         let sections: Vec<&str> = report
             .split("\n\n")
             .map(|section| section.split_whitespace().next().unwrap())
@@ -653,7 +689,7 @@ mod tests {
     fn a_report_from_a_dongle_in_another_protocol_fails() {
         let app = fixture("status.hex")[0];
         let mut dev = dongle_answering(status_in_protocol(app + 1));
-        let err = report_text(&mut dev).unwrap_err();
+        let err = dev.report_text().unwrap_err();
         assert!(err.downcast_ref::<VersionMismatch>().is_some(), "{err:#}");
     }
 

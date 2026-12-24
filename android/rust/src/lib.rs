@@ -9,7 +9,7 @@ use jni::objects::{JByteArray, JClass};
 use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jstring};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-type Dongle = Device<usbfs::Usbfs>;
+type Dongle = view::Connected<usbfs::Usbfs>;
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_open(
@@ -20,7 +20,7 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_open(
     out_ep: jint,
 ) -> jlong {
     let transport = usbfs::Usbfs::new(fd, in_ep as u8, out_ep as u8);
-    Box::into_raw(Box::new(Dongle::new(transport))) as jlong
+    Box::into_raw(Box::new(Dongle::new(Device::new(transport)))) as jlong
 }
 
 #[unsafe(no_mangle)]
@@ -30,9 +30,7 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_readingJson(
     handle: jlong,
 ) -> jstring {
     string_or_throw(env, || {
-        Ok(serde_json::to_string(&view::read(unsafe {
-            dongle(handle)
-        }?)?)?)
+        Ok(serde_json::to_string(&unsafe { dongle(handle) }?.read()?)?)
     })
 }
 
@@ -42,7 +40,7 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_reportText(
     _: JClass,
     handle: jlong,
 ) -> jstring {
-    string_or_throw(env, || view::report_text(unsafe { dongle(handle) }?))
+    string_or_throw(env, || unsafe { dongle(handle) }?.report_text())
 }
 
 #[unsafe(no_mangle)]
@@ -55,7 +53,7 @@ pub extern "system" fn Java_io_github_valeronm_sparedongle_Native_switchProtocol
     or_throw(env, JNI_FALSE, "the protocol switch failed", |_| {
         let want =
             view::protocol_at(index).ok_or_else(|| anyhow::anyhow!("no protocol at {index}"))?;
-        let (_, rebooting) = unsafe { dongle(handle) }?.protocol(Some(want))?;
+        let (_, rebooting) = unsafe { dongle(handle) }?.dev.protocol(Some(want))?;
         Ok(jboolean::from(rebooting))
     })
 }
