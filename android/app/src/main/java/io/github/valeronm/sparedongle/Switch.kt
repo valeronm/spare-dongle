@@ -14,8 +14,8 @@ sealed interface Step {
     data class Show(val kind: MessageKind) : Step
 }
 
-// The dongle's reboot-to-enumeration time on a phone is unmeasured; this is a guess.
-const val SWITCH_WAIT_MS = 15_000L
+// The same wait as RESTART_WAIT in host/src/board.rs; a dongle is back in about 2 s.
+const val SWITCH_WAIT_MS = 5_000L
 
 /**
  * [deadline] is on the `SystemClock.elapsedRealtime` clock, and null while Android asks for USB access or the app is
