@@ -1,6 +1,6 @@
 # Kept out of mise.toml: only Android app builds need cargo-ndk, Java and the Android target.
 [tools]
-rust = { version = "1.100", components = "rustfmt,clippy", targets = "thumbv7em-none-eabi,x86_64-pc-windows-msvc,aarch64-linux-android" }
+rust = { version = "1.100", targets = "aarch64-linux-android" }
 "cargo:cargo-ndk" = "4.1.2"
 java = "jetbrains-21.0.11-b1163.116"
 
