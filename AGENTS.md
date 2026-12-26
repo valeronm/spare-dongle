@@ -42,6 +42,9 @@
 - `app` stays out of the workspace's `default-members`, so `cargo test` and `mise run lint` need no
   GTK. It calls nothing newer than GTK 4.14, libadwaita 1.5 and GLib 2.80, the versions of Ubuntu
   24.04.
+- `app-windows` is the desktop app for Windows and the only crate that uses WinUI, through
+  `windows-reactor`. Only `app-windows/src/native.rs` calls Win32 and holds `unsafe`. The crate stays
+  out of `default-members`, and builds elsewhere as a program that does nothing.
 - Text that describes the dongle or its devices, needs only `protocol` types and could be shown by an
   app belongs in `client`'s `words`, so the tool and the apps word it alike; questions and
   text about keys, tables, channels, noise and events stay in the tool's `format`.
