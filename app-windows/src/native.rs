@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 use std::ptr::{copy_nonoverlapping, null, null_mut};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -18,9 +18,9 @@ use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, HWND_BROADCAST, IsIconic, PostMessageW,
-    RegisterWindowMessageW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
-    WM_NCDESTROY,
+    ASFW_ANY, AllowSetForegroundWindow, EnableMenuItem, GetSystemMenu, HWND_BROADCAST, IsIconic,
+    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE,
+    SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_NCDESTROY,
 };
 use windows_sys::w;
 
@@ -28,6 +28,8 @@ const SUBCLASS: usize = 1;
 
 /// Null until `attach`.
 static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+static HELD: AtomicBool = AtomicBool::new(false);
 
 /// False when another copy runs, which this has asked to come forward.
 pub fn is_only_copy() -> bool {
@@ -63,7 +65,19 @@ pub fn attach(window: &WindowHandle<'_>) {
 }
 
 /// While true, the window refuses to close and its close button is gray.
-pub fn hold_open(_hold: bool) {}
+///
+/// Does nothing before `attach`. Windows still ends the program when the user signs out or shuts
+/// down.
+pub fn hold_open(hold: bool) {
+    let window = WINDOW.load(Ordering::Relaxed);
+    if window.is_null() || HELD.swap(hold, Ordering::Relaxed) == hold {
+        return;
+    }
+    let state = if hold { MF_GRAYED } else { MF_ENABLED };
+    // The close button follows the Close of the window's menu.
+    // SAFETY: neither call reads memory of this program's.
+    unsafe { EnableMenuItem(GetSystemMenu(window, 0), SC_CLOSE, MF_BYCOMMAND | state) };
+}
 
 /// `show` is the number of `show_message`.
 unsafe extern "system" fn procedure(
@@ -82,6 +96,9 @@ unsafe extern "system" fn procedure(
                 ShowWindow(window, SW_RESTORE);
             }
             SetForegroundWindow(window);
+            return 0;
+        }
+        if message == WM_CLOSE && HELD.load(Ordering::Relaxed) {
             return 0;
         }
         if message == WM_NCDESTROY {
