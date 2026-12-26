@@ -59,7 +59,8 @@ fn choice(draw: &Draw, board: &ZephyrBoard, place: Option<Place>, chosen: bool) 
         .text_alignment(TextAlignment::Center);
     let content = StackPanel::new()
         .spacing(4.0)
-        .margin(Thickness::xy(0.0, 8.0))
+        .margin(12.0)
+        .vertical_alignment(VerticalAlignment::Center)
         .keyed_children(
             photo
                 .into_iter()
@@ -72,13 +73,25 @@ fn choice(draw: &Draw, board: &ZephyrBoard, place: Option<Place>, chosen: bool) 
         .automation_name(page::board_aloud(board))
         .automation_full_description(draw.told(place, ""))
         .horizontal_alignment(HorizontalAlignment::Stretch)
-        .vertical_alignment(VerticalAlignment::Stretch)
-        .content(content);
+        .vertical_alignment(VerticalAlignment::Stretch);
     let toggle = match place {
         Some(place) => toggle.element_ref(draw.targets.at(place)),
         None => toggle,
     };
-    draw.tracked(board.as_str(), place, toggle)
+    // A chosen board is marked by an outline, and the library can't change the accent fill of a
+    // checked `ToggleButton`.
+    let fill: Brush = if chosen {
+        ThemeBrush::SolidBackground.into()
+    } else {
+        Color::transparent().into()
+    };
+    let cover = Border::new()
+        .background(fill)
+        .corner_radius(2.0)
+        .margin(2.0)
+        .is_hit_test_visible(false)
+        .content(content);
+    draw.tracked(board.as_str(), place, Grid::new().children((toggle, cover)))
 }
 
 pub(super) fn connections(draw: &Draw, screen: &ConnectionScreen) -> View {
