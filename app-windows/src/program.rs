@@ -95,9 +95,6 @@ impl Component for Program {
                 let _ = context.close_window();
             }
             Message::Does(Does::Open(page)) => native::open_page(page),
-            Message::Does(Does::Copy(text)) => {
-                native::copy(&text);
-            }
         }
         for order in orders {
             // A send fails only once the worker is gone, which the user is shown when its events end.

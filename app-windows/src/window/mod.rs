@@ -21,7 +21,7 @@ impl Shown {
 
     /// Call after each change of the screen, and once the window is attached.
     pub fn hold_open(&self) {
-        native::hold_open(!self.words().closes);
+        native::hold_open(self.words().stays_open);
     }
 }
 

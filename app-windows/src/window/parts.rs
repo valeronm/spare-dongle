@@ -1,10 +1,7 @@
 //! What the pages are made of.
 
-use std::time::Duration;
-
 use diagclient::protocol::HOLYIOT;
-use spare_dongle_desktop::model::Action;
-use spare_dongle_desktop::page::{self, Does, Page, Picture, Press};
+use spare_dongle_desktop::page::{self, Back, Does, Page, Picture, Press, Step, Waiting};
 use spare_dongle_desktop::photos;
 use windows_reactor::*;
 
@@ -35,12 +32,12 @@ pub(super) fn top(
             .margin(Thickness::xy(8.0, 0.0))
             .grid_column(1),
     )];
-    if let Some(back) = back.filter(|_| !words.own_back) {
+    if let Some(back) = back.filter(|_| words.back == Back::Top) {
         row.push(keyed("back", icon_button(0, BACK, page::BACK, back)));
     }
-    if words.adds {
-        let add = act(Does::Act(Action::AddDevice));
-        row.push(keyed("add", icon_button(2, ADD, page::ADD_DEVICE, add)));
+    if let Some(press) = &words.add {
+        let add = act(press.does.clone());
+        row.push(keyed("add", icon_button(2, ADD, &press.label, add)));
     }
     Grid::new()
         .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
@@ -93,16 +90,15 @@ pub(super) fn body(words: &Page, act: &impl Fn(Does) -> Callback<()>) -> View {
         said.push(keyed("stopped", both.children((what, text(todo)))));
     }
     if let Some(waiting) = &words.waiting {
-        said.push(keyed("waiting", waiting_for(waiting)));
+        let heading = words.heading.as_deref().unwrap_or_default();
+        said.push(keyed("waiting", waiting_for(waiting, heading)));
     }
-    let (back, links): (Vec<&Press>, Vec<&Press>) =
-        words.links.iter().partition(|press| press.leads_back());
+    let back = (words.back == Back::BesideMain).then_some(&page::GO_BACK);
     let buttons: Vec<View> = words
         .main
         .iter()
-        .map(|main| main_button(main, act))
-        .chain(back.into_iter().map(|press| button(press, act)))
-        .map(View::from)
+        .chain(back)
+        .map(|press| button(press, act).into())
         .collect();
     if !buttons.is_empty() {
         let row = StackPanel::new()
@@ -114,7 +110,7 @@ pub(super) fn body(words: &Page, act: &impl Fn(Does) -> Callback<()>) -> View {
     if let Some(note) = words.note {
         said.push(keyed("note", small(note)));
     }
-    for (at, press) in links.into_iter().enumerate() {
+    for (at, press) in words.links.iter().enumerate() {
         said.push(keyed(format!("link {at}"), link(press, act)));
     }
     said.extend(words.details.as_deref().map(details));
@@ -179,11 +175,40 @@ fn beside(first: impl Into<View>, text: TextBlock) -> Grid {
         .children((first, text.grid_column(1)))
 }
 
-fn numbered(number: usize, step: &'static str) -> Grid {
+fn numbered(number: usize, step: &Step) -> View {
     let number = TextBlock::new()
         .text(format!("{number}."))
         .font_weight(FontWeight::SEMI_BOLD);
-    beside(number, text(step).automation_name(page::step_aloud(step)))
+    let told = beside(number, text(step.text).automation_name(step.aloud()));
+    let Some([first, second]) = step.keys else {
+        return told.into();
+    };
+    let plus = text("+").vertical_alignment(VerticalAlignment::Center);
+    let keys = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(8.0)
+        .children((key(first), plus, key(second)));
+    let both = StackPanel::new().spacing(12.0);
+    both.children((told, keys)).into()
+}
+
+fn key(name: &str) -> Border {
+    card()
+        .min_width(48.0)
+        .padding(Thickness::xy(12.0, 8.0))
+        .content(
+            text(name)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .horizontal_alignment(HorizontalAlignment::Center),
+        )
+}
+
+fn card() -> Border {
+    Border::new()
+        .background(ThemeBrush::CardBackground)
+        .border_brush(ThemeBrush::CardStroke)
+        .border_thickness(1.0)
+        .corner_radius(4.0)
 }
 
 fn facts(facts: &[(&str, &str)]) -> Border {
@@ -195,37 +220,42 @@ fn facts(facts: &[(&str, &str)]) -> Border {
             row.children((what, small(why))).into()
         })
         .collect();
-    Border::new()
-        .background(ThemeBrush::CardBackground)
-        .border_brush(ThemeBrush::CardStroke)
-        .border_thickness(1.0)
-        .corner_radius(4.0)
+    card()
         .padding(16.0)
         .content(StackPanel::new().spacing(16.0).children(rows))
 }
 
-fn waiting_for(what: &str) -> Grid {
+fn waiting_for(waiting: &Waiting, heading: &str) -> View {
+    let what = waiting.text.as_deref().map(text);
+    if let Some(part) = waiting.part {
+        // Named by the heading, since the text would be said again as the time left changes.
+        let bar = ProgressBar::new()
+            .maximum(1.0)
+            .value(part)
+            .automation_name(heading);
+        let rows: Vec<View> = [bar.into()]
+            .into_iter()
+            .chain(what.map(View::from))
+            .collect();
+        let both = StackPanel::new().spacing(8.0).margin(above(8.0));
+        return both.children(rows).into();
+    }
     let ring = ProgressRing::new().is_active(true).width(20.0).height(20.0);
-    beside(
-        ring,
-        text(what).vertical_alignment(VerticalAlignment::Center),
-    )
-    .margin(above(8.0))
+    let what = what.unwrap_or_default();
+    beside(ring, what.vertical_alignment(VerticalAlignment::Center))
+        .margin(above(8.0))
+        .into()
 }
 
 fn button(press: &Press, act: &impl Fn(Does) -> Callback<()>) -> Button {
-    Button::new()
+    let button = Button::new()
         .is_enabled(press.enabled)
         .on_click(act(press.does.clone()))
-        .content(&*press.label)
-}
-
-fn main_button(press: &Press, act: &impl Fn(Does) -> Callback<()>) -> Button {
-    let button = button(press, act);
-    if press.leads_back() {
-        button
-    } else {
+        .content(&*press.label);
+    if press.highlighted {
         button.style(ButtonStyle::Accent)
+    } else {
+        button
     }
 }
 
@@ -272,9 +302,8 @@ impl Component for Fold {
         match message {
             FoldMessage::Open(open) => self.open = Some(open),
             FoldMessage::Copy => {
-                let told = Duration::from_secs(2);
                 self.copied = native::copy(context.input())
-                    .then(|| context.set_timeout(told, FoldMessage::CopiedLongAgo));
+                    .then(|| context.set_timeout(page::COPIED_FOR, FoldMessage::CopiedLongAgo));
             }
             FoldMessage::CopiedLongAgo => self.copied = None,
         }

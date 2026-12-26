@@ -3,49 +3,32 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use diagclient::protocol::{ADDR_LEN, DeviceKind, HeardDevice, Protocol};
+use diagclient::protocol::{ADDR_LEN, HeardDevice};
 use gtk::pango;
 use spare_dongle_desktop::model::{Action, PairScreen, PairStage, Screen};
-use spare_dongle_desktop::page::{self, Press};
-use spare_dongle_desktop::text;
+use spare_dongle_desktop::{page, text};
 
 use super::parts::{
-    Act, Details, Live, Page, Placed, Rows, Words, boxed_list, centered, dim, numbered, plain_row,
-    read_out, set_class, subtitle, text_of, waiting_for, words_of,
+    Act, Details, Live, Page, Placed, Rows, Words, boxed_list, centered, dim, key, numbered, plain,
+    plain_row, read_out, set_class, subtitle, text_of, waiting_for,
 };
-
-/// The stages that `listening` shows, as a pattern.
-macro_rules! listened {
-    () => {
-        PairStage::Opening | PairStage::Looking { .. } | PairStage::Stopped { .. }
-    };
-}
 
 pub(super) fn pair(words: &Words, act: &Act, placed: &Placed, screen: &PairScreen) -> Page {
     match &screen.stage {
-        PairStage::Replaces { .. } => Page::new(words).texts(words).main(words, act),
-        PairStage::Connecting { .. } => connecting(words, act, screen.protocol),
+        PairStage::Replaces { .. } => plain(words, act),
+        PairStage::Connecting { .. } => connecting(words, act),
         PairStage::Type { name, digits } => code(words, act, name.as_deref(), digits),
         PairStage::Click { right, done } => clicks(words, act, right, *done),
-        listened!() => listening(words, act, placed, screen),
+        PairStage::Opening | PairStage::Looking { .. } | PairStage::Stopped { .. } => {
+            listening(words, act, placed, screen)
+        }
     }
 }
 
 /// Waits for a device, and stays when that ends without one.
 fn listening(words: &Words, act: &Act, placed: &Placed, screen: &PairScreen) -> Page {
-    let protocol = screen.protocol;
     // A full dongle hides the steps, which stay in the page for when it listens again.
-    let told = page::pairing_steps(protocol);
-    let (how, steps) = numbered(told.iter().copied());
-    for (label, step) in steps.iter().zip(&told) {
-        let aloud = page::step_aloud(step);
-        if aloud != *step {
-            label.update_property(&[gtk::accessible::Property::Label(aloud)]);
-        }
-    }
-    if let Some(keys) = page::held_keys(protocol) {
-        how.append(&held_keys(keys));
-    }
+    let (how, steps) = numbered(&page::pairing_steps(screen.protocol));
     let heard = Heard::new(act);
     let progress = Progress::new();
     let stopped = StoppedText::new(act);
@@ -63,7 +46,7 @@ fn listening(words: &Words, act: &Act, placed: &Placed, screen: &PairScreen) -> 
     let placed = placed.clone();
     let show = move |words: &Words, screen: &PairScreen| {
         heard.show(&screen.stage);
-        progress.show(words, screen);
+        progress.show(words);
         how.set_visible(!words.steps.is_empty());
         help.show(words.links.first());
         let appears = words.stopped.is_some() && !stopped.widget.is_visible();
@@ -74,54 +57,11 @@ fn listening(words: &Words, act: &Act, placed: &Placed, screen: &PairScreen) -> 
         }
     };
     show(words, screen);
-    page.updated(move |screen| match screen {
-        Screen::Pair(
-            pairing @ PairScreen {
-                protocol: p,
-                stage: listened!(),
-            },
-        ) if *p == protocol => {
-            show(&words_of(screen), pairing);
-            true
+    page.updated(move |words, screen| {
+        if let Screen::Pair(screen) = screen {
+            show(words, screen);
         }
-        _ => false,
     })
-}
-
-fn key(name: &str) -> gtk::Box {
-    let label = gtk::Label::builder()
-        .label(name)
-        .margin_top(10)
-        .margin_bottom(10)
-        .margin_start(12)
-        .margin_end(12)
-        .hexpand(true)
-        .css_classes(["heading"])
-        .build();
-    let cap = gtk::Box::builder()
-        .css_classes(["card"])
-        .valign(gtk::Align::Center)
-        .build();
-    cap.append(&label);
-    cap
-}
-
-fn held_keys(keys: [&str; 2]) -> gtk::Box {
-    let row = gtk::Box::builder()
-        .spacing(10)
-        .halign(gtk::Align::Center)
-        .margin_top(6)
-        .margin_bottom(6)
-        .build();
-    for (at, name) in keys.into_iter().enumerate() {
-        if at > 0 {
-            row.append(&gtk::Label::new(Some("+")));
-        }
-        let key = key(name);
-        key.set_width_request(58);
-        row.append(&key);
-    }
-    row
 }
 
 struct Heard {
@@ -226,17 +166,19 @@ impl Progress {
         }
     }
 
-    fn show(&self, words: &Words, screen: &PairScreen) {
+    fn show(&self, words: &Words) {
         self.widget.set_visible(words.waiting.is_some());
-        let Some(told) = &words.waiting else { return };
-        let listened = page::listening_bar(screen);
-        self.bar.set_visible(listened.is_some());
-        self.left.set_visible(listened.is_some());
-        self.spinner.set_visible(listened.is_none());
-        self.waiting.set_label(told);
-        self.left.set_label(told);
-        if let Some(left) = listened {
-            self.bar.set_fraction(left);
+        let Some(waiting) = &words.waiting else {
+            return;
+        };
+        self.bar.set_visible(waiting.part.is_some());
+        self.left.set_visible(waiting.part.is_some());
+        self.spinner.set_visible(waiting.part.is_none());
+        let text = waiting.text.as_deref().unwrap_or_default();
+        self.waiting.set_label(text);
+        self.left.set_label(text);
+        if let Some(part) = waiting.part {
+            self.bar.set_fraction(part);
         }
     }
 }
@@ -283,13 +225,11 @@ impl StoppedText {
         self.what.set_label(what);
         self.todo.set_label(todo);
         self.go_on.show(words.main.as_ref());
-        let suggested = !words.main.as_ref().is_some_and(Press::leads_back);
-        set_class(&self.go_on.button, "suggested-action", suggested);
         self.details.show(words.details.as_deref());
     }
 }
 
-fn connecting(words: &Words, act: &Act, protocol: Protocol) -> Page {
+fn connecting(words: &Words, act: &Act) -> Page {
     let again = Live::link(act);
     let (waiting, says) = waiting_for("");
     let page = Page::new(words)
@@ -299,20 +239,12 @@ fn connecting(words: &Words, act: &Act, protocol: Protocol) -> Page {
     let title = page.heading();
     let show = move |words: &Words| {
         title.set_label(words.heading.as_deref().unwrap_or_default());
-        says.set_label(words.waiting.as_deref().unwrap_or_default());
+        let waiting = words.waiting.as_ref().and_then(|w| w.text.as_deref());
+        says.set_label(waiting.unwrap_or_default());
         again.show(words.links.first());
     };
     show(words);
-    page.updated(move |screen| match screen {
-        Screen::Pair(PairScreen {
-            protocol: p,
-            stage: PairStage::Connecting { .. },
-        }) if *p == protocol => {
-            show(&words_of(screen));
-            true
-        }
-        _ => false,
-    })
+    page.updated(move |words, _| show(words))
 }
 
 fn code(words: &Words, act: &Act, name: Option<&str>, digits: &str) -> Page {
@@ -372,26 +304,23 @@ fn clicks(words: &Words, act: &Act, right: &[bool], done: u8) -> Page {
         .add(&count)
         .links(words, act)
         .first(&shown);
-    let right = right.to_vec();
-    let pattern = right.clone();
-    let show = move |done: u8, aloud: String| {
+    let show = move |right: &[bool], done: u8, aloud: String| {
         for (at, mark) in marks.iter().enumerate() {
             mark.show(at, usize::from(done));
         }
-        next.set_label(text::next_click(&right, done));
-        count.set_label(&text::clicks_done(&right, done));
+        next.set_label(text::next_click(right, done));
+        count.set_label(&text::clicks_done(right, done));
         shown.update_property(&[gtk::accessible::Property::Label(&aloud)]);
     };
-    show(done, text::clicks_aloud(&pattern, done));
-    page.updated(move |screen| match screen {
-        Screen::Pair(PairScreen {
+    show(right, done, text::clicks_aloud(right, done));
+    page.updated(move |_, screen| {
+        if let Screen::Pair(PairScreen {
             stage: PairStage::Click { right, done },
             ..
-        }) if *right == pattern => {
-            show(*done, text::click_aloud(right, *done));
-            true
+        }) = screen
+        {
+            show(right, *done, text::click_aloud(right, *done));
         }
-        _ => false,
     })
 }
 
@@ -476,26 +405,16 @@ pub(super) fn pair_help(words: &Words, act: &Act) -> Page {
         .links(words, act)
 }
 
-pub(super) fn try_it(words: &Words, act: &Act, kind: DeviceKind, another: bool) -> Page {
+pub(super) fn try_it(words: &Words, act: &Act) -> Page {
     let todo = dim(text_of(words));
     let mut page = Page::new(words).said(todo.clone());
-    if kind == DeviceKind::Keyboard {
+    if let Some(label) = words.field {
         let entry = gtk::Entry::builder().margin_bottom(12).build();
-        entry.update_property(&[gtk::accessible::Property::Label(page::TYPE_HERE)]);
+        entry.update_property(&[gtk::accessible::Property::Label(label)]);
         page = page.add(&entry).first(&entry);
     }
     page.main(words, act)
         .links(words, act)
-        .updated(move |screen| match screen {
-            // The text typed so far stays when the device gives its name.
-            Screen::TryIt {
-                kind: k,
-                another: a,
-                ..
-            } if (*k, *a) == (kind, another) => {
-                todo.set_label(text_of(&words_of(screen)));
-                true
-            }
-            _ => false,
-        })
+        // The text typed so far stays when the device gives its name.
+        .updated(move |words, _| todo.set_label(text_of(words)))
 }

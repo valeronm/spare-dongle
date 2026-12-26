@@ -10,11 +10,14 @@ pub const NO_ANSWER: &str = "the dongle is plugged in but does not answer";
 
 /// The name a device gave, or a word for its kind where it gave none.
 pub fn device_name(name: Option<&str>, kind: DeviceKind) -> String {
-    let word = match kind {
+    name.unwrap_or(kind_word(kind)).to_string()
+}
+
+pub fn kind_word(kind: DeviceKind) -> &'static str {
+    match kind {
         DeviceKind::Keyboard => "Keyboard",
         DeviceKind::Mouse => "Mouse",
-    };
-    name.unwrap_or(word).to_string()
+    }
 }
 
 pub fn board_name(names: &[&str]) -> String {

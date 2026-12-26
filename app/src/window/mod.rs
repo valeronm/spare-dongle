@@ -13,9 +13,9 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use spare_dongle_desktop::model::{Action, Screen};
-use spare_dongle_desktop::page::{self, Question};
+use spare_dongle_desktop::page::{self, Back, Question, System};
 
-use parts::{Act, Details, Page, Placed, words_of};
+use parts::{Act, Details, Live, Page, Placed, Words, plain};
 
 pub struct Window(Rc<Inner>);
 
@@ -23,7 +23,7 @@ struct Inner {
     window: adw::ApplicationWindow,
     title: adw::WindowTitle,
     back: gtk::Button,
-    add: gtk::Button,
+    add: Live,
     holder: adw::Bin,
     act: Act,
     placed: Placed,
@@ -62,14 +62,8 @@ impl Window {
         back.connect_clicked(move |_| to_back(Action::Back));
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&back);
-        let add = gtk::Button::builder()
-            .icon_name("list-add-symbolic")
-            .tooltip_text(page::ADD_DEVICE)
-            .visible(false)
-            .build();
-        let to_add = act.clone();
-        add.connect_clicked(move |_| to_add(Action::AddDevice));
-        header.pack_start(&add);
+        let add = Live::icon("list-add-symbolic", &act);
+        header.pack_start(&add.button);
         let holder = adw::Bin::new();
         let content = adw::ToolbarView::builder().content(&holder).build();
         content.add_top_bar(&header);
@@ -124,6 +118,7 @@ impl Window {
     pub fn show(&self, screen: &Screen, goes_back: bool) {
         let inner = &self.0;
         inner.goes_back.set(goes_back);
+        let words = page::page(screen, System::Linux);
         let mut shown = inner.shown.borrow_mut();
         if shown.as_ref().is_none_or(|s| s.screen != *screen) {
             let question = page::question(screen);
@@ -132,10 +127,20 @@ impl Window {
                 answered.force_close();
             }
             match shown.as_mut() {
-                Some(at) if at.page.update(screen) => at.screen = screen.clone(),
+                Some(Shown {
+                    screen: at,
+                    page:
+                        Page {
+                            update: Some(update),
+                            ..
+                        },
+                }) if page::identity(at) == page::identity(screen) => {
+                    update(&words, screen);
+                    *at = screen.clone();
+                }
                 _ => {
-                    let mut page = inner.page(screen);
-                    inner.open(&mut page);
+                    let mut page = inner.page(&words, screen);
+                    inner.open(&words, &mut page);
                     *shown = Some(Shown {
                         screen: screen.clone(),
                         page,
@@ -147,7 +152,7 @@ impl Window {
             }
         }
         if let Some(Shown { page, .. }) = &*shown {
-            inner.back.set_visible(goes_back && !page.own_back);
+            inner.back.set_visible(goes_back && words.back == Back::Top);
             // GTK leaves the focus on a widget that was just hidden.
             let lost = || GtkWindowExt::focus(&inner.window).is_none_or(|at| !at.is_visible());
             // Before the window is there, nothing in it can take the focus.
@@ -159,50 +164,41 @@ impl Window {
 }
 
 impl Inner {
-    fn page(&self, screen: &Screen) -> Page {
+    fn page(&self, words: &Words, screen: &Screen) -> Page {
         let (act, placed) = (&self.act, &self.placed);
-        let words = &words_of(screen);
         match screen {
+            Screen::AskUpdate { .. }
+            | Screen::Ended { .. }
+            | Screen::UpdateApp
+            | Screen::Starting
+            | Screen::Switching { .. } => plain(words, act),
             Screen::PlugIn => setup::plug_in(words, act),
             Screen::NotFoundHelp => help::not_found(words),
             Screen::Boards(rows) => setup::boards(words, act, rows),
             Screen::Access { .. } => setup::access(words, act),
-            Screen::SetUp {
-                boards,
-                chosen,
-                convert,
-            } => setup::set_up(words, act, boards, chosen.as_ref(), *convert),
-            Screen::AskUpdate { .. } => setup::update_needed(words, act),
-            Screen::Writing {
-                setup,
-                percent,
-                convert,
-            } => setup::writing(words, *setup, *percent, *convert),
-            Screen::Ended { .. } => help::ended(words, act),
-            Screen::WriteFailed { setup, failure, .. } => {
-                setup::write_failed(words, act, placed, (*setup, failure))
+            Screen::SetUp { boards, chosen, .. } => {
+                setup::set_up(words, act, boards, chosen.as_ref())
             }
-            Screen::UpdateApp => help::update_app(words, act),
+            Screen::Writing { .. } => setup::writing(words),
+            Screen::WriteFailed { .. } => setup::write_failed(words, act, placed),
             Screen::CantUse { .. } => help::cant_use(words, act),
-            Screen::CantList { .. } => help::cant_list(words),
-            Screen::Starting => setup::starting(words),
+            Screen::CantList { .. } => help::cant_list(words, act),
             Screen::Connection(screen) if screen.first => {
-                connection::first_choice(words, act, screen.chosen)
+                connection::first_choice(words, act, screen)
             }
             Screen::Connection(screen) => connection::choice(words, act, screen),
-            Screen::Switching { .. } => connection::switching(words),
-            Screen::SwitchFailed { to, .. } => connection::switch_failed(words, act, placed, *to),
+            Screen::SwitchFailed { .. } => connection::switch_failed(words, act, placed),
             Screen::Pair(screen) => pair::pair(words, act, placed, screen),
             Screen::PairHelp(_) => pair::pair_help(words, act),
-            Screen::TryIt { kind, another, .. } => pair::try_it(words, act, *kind, *another),
+            Screen::TryIt { .. } => pair::try_it(words, act),
             Screen::Home(screen) => home::home(words, act, screen),
         }
     }
 
-    fn open(&self, page: &mut Page) {
-        self.title.set_title(page.title);
-        self.add.set_visible(page.adds);
-        self.window.set_deletable(page.closes);
+    fn open(&self, words: &Words, page: &mut Page) {
+        self.title.set_title(words.title);
+        self.add.show(words.add.as_ref());
+        self.window.set_deletable(!words.stays_open);
         self.holder.set_child(Some(&page.widget));
         page.describe();
         GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);

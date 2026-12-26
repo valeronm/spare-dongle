@@ -7,6 +7,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::glib;
 use spare_dongle_app::window::Window;
+use spare_dongle_desktop::page;
 use spare_dongle_desktop::testing::{Drawing, drawings};
 
 /// The window's size at first, and the smallest it can have.
@@ -63,7 +64,7 @@ async fn draw(app: &adw::Application, drawing: &Drawing, size: (i32, i32), file:
         drawn(widget).await;
     }
     for (opened, label) in [
-        (drawing.details, "Show details"),
+        (drawing.details, page::SHOW_DETAILS),
         (drawing.command, "Use a terminal instead"),
     ] {
         if opened {

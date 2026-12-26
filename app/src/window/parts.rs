@@ -2,13 +2,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
 
 use adw::prelude::*;
 use diagclient::protocol::{HOLYIOT, ZephyrBoard};
 use gtk::{gdk, gio, glib, pango};
 use spare_dongle_desktop::model::{Action, Screen};
-use spare_dongle_desktop::page::{self, Does, Picture, Press, System};
+use spare_dongle_desktop::page::{self, Does, Picture, Press, Step};
 use spare_dongle_desktop::photos;
 
 pub(super) use spare_dongle_desktop::page::Page as Words;
@@ -18,9 +17,7 @@ pub(super) type Act = Rc<dyn Fn(Action)>;
 /// Whether the focus is where the app put it, so moving it on takes nothing from the user.
 pub(super) type Placed = Rc<Cell<bool>>;
 
-pub(super) fn words_of(screen: &Screen) -> Words {
-    page::page(screen, System::Linux)
-}
+type Update = Box<dyn Fn(&Words, &Screen)>;
 
 /// Only for a page with no more than one text.
 pub(super) fn text_of(words: &Words) -> &str {
@@ -29,13 +26,9 @@ pub(super) fn text_of(words: &Words) -> &str {
 }
 
 pub(super) struct Page {
-    pub(super) title: &'static str,
     pub(super) widget: gtk::Widget,
     /// The first of these that can takes the focus.
     pub(super) first: Vec<gtk::Widget>,
-    pub(super) own_back: bool,
-    pub(super) adds: bool,
-    pub(super) closes: bool,
     body: gtk::Box,
     /// The heading, and what holds the focus for it.
     heading: Option<(gtk::Label, gtk::Overlay)>,
@@ -43,7 +36,17 @@ pub(super) struct Page {
     texts: Vec<gtk::Widget>,
     /// The widgets that something else than the page's texts describes.
     told: Vec<(gtk::Widget, Vec<gtk::Label>)>,
-    update: Box<dyn Fn(&Screen) -> bool>,
+    /// Shows in place another screen of the same `page::identity`, on a page that can.
+    pub(super) update: Option<Update>,
+}
+
+/// A page with only what most pages have.
+pub(super) fn plain(words: &Words, act: &Act) -> Page {
+    Page::new(words)
+        .texts(words)
+        .main(words, act)
+        .note(words)
+        .waiting(words)
 }
 
 impl Page {
@@ -69,17 +72,13 @@ impl Page {
             .child(&whole)
             .build();
         let mut page = Page {
-            title: words.title,
             widget: widget.upcast(),
             first: Vec::new(),
-            own_back: words.own_back,
-            adds: words.adds,
-            closes: words.closes,
             body,
             heading: None,
             texts: Vec::new(),
             told: Vec::new(),
-            update: Box::new(|_| false),
+            update: None,
         };
         if let Some(picture) = words.picture {
             page = page.add(&drawn(picture));
@@ -124,17 +123,17 @@ impl Page {
             .fold(self, |page, text| page.said(dim(text)))
     }
 
-    /// A main button that copies stands under the text it copies.
+    /// The main button, or the command that stands in its place.
     pub(super) fn main(self, words: &Words, act: &Act) -> Page {
-        let Some(main) = &words.main else {
-            return self;
-        };
-        if let Does::Copy(text) = &main.does {
-            let (shown, copy) = command(text, &main.label);
+        if let Some(text) = &words.command {
+            let (shown, copy) = command(text);
             return self.add(&shown).first(&copy);
         }
-        let button = main_button(words, act);
-        self.add(&button).first(&button)
+        if words.main.is_none() {
+            return self;
+        }
+        let main = Live::main(words, act);
+        self.add(&main.button).first(&main.button)
     }
 
     pub(super) fn links(self, words: &Words, act: &Act) -> Page {
@@ -152,7 +151,8 @@ impl Page {
     }
 
     pub(super) fn waiting(self, words: &Words) -> Page {
-        match &words.waiting {
+        let waiting = words.waiting.as_ref();
+        match waiting.and_then(|waiting| waiting.text.as_deref()) {
             Some(text) => self.add(&waiting_for(text).0),
             None => self,
         }
@@ -177,8 +177,8 @@ impl Page {
     }
 
     /// Steps to follow, which are said too.
-    pub(super) fn steps<'a>(self, steps: impl IntoIterator<Item = &'a str>) -> Page {
-        let (list, steps) = numbered(steps);
+    pub(super) fn steps(self, words: &Words) -> Page {
+        let (list, steps) = numbered(&words.steps);
         self.says(steps.into_iter().map(Cast::upcast)).add(&list)
     }
 
@@ -237,14 +237,9 @@ impl Page {
         self.first(&read)
     }
 
-    /// `update` shows another screen in place, or returns false if that takes another page.
-    pub(super) fn updated(mut self, update: impl Fn(&Screen) -> bool + 'static) -> Page {
-        self.update = Box::new(update);
+    pub(super) fn updated(mut self, update: impl Fn(&Words, &Screen) + 'static) -> Page {
+        self.update = Some(Box::new(update));
         self
-    }
-
-    pub(super) fn update(&self, screen: &Screen) -> bool {
-        (self.update)(screen)
     }
 }
 
@@ -307,7 +302,6 @@ fn press(button: &gtk::Button, does: &Does, act: &Act) {
         Does::Open(page) => {
             gtk::UriLauncher::new(page).launch(window().as_ref(), gio::Cancellable::NONE, |_| {});
         }
-        Does::Copy(text) => button.clipboard().set_text(text),
     }
 }
 
@@ -322,23 +316,6 @@ fn pill(label: &str) -> gtk::Button {
         .halign(gtk::Align::Center)
         .css_classes(["pill"])
         .build()
-}
-
-/// Hidden where there is nothing to press.
-fn button(press: Option<&Press>, act: &Act) -> gtk::Button {
-    let button = pill(press.map_or("", |press| &press.label));
-    button.set_visible(press.is_some());
-    if let Some(press) = press {
-        button.set_sensitive(press.enabled);
-        on_press(&button, &press.does, act);
-    }
-    button
-}
-
-pub(super) fn main_button(words: &Words, act: &Act) -> gtk::Button {
-    let button = button(words.main.as_ref(), act);
-    button.add_css_class("suggested-action");
-    button
 }
 
 fn link_button(text: &str) -> (gtk::Button, gtk::Label) {
@@ -368,10 +345,11 @@ pub(super) fn link(press: &Press, act: &Act) -> gtk::Button {
     button
 }
 
-/// A button that comes, goes or changes while the page stays, hidden at first.
+/// A button that comes, goes or changes with the words shown, hidden until `show` gets a press.
 pub(super) struct Live {
     pub(super) button: gtk::Button,
-    label: gtk::Label,
+    /// None on a button with an icon.
+    label: Option<gtk::Label>,
     does: Rc<RefCell<Option<Does>>>,
 }
 
@@ -384,8 +362,18 @@ impl Live {
         Live::new(pill(""), act)
     }
 
+    pub(super) fn main(words: &Words, act: &Act) -> Live {
+        let main = Live::pill(act);
+        main.show(words.main.as_ref());
+        main
+    }
+
+    pub(super) fn icon(name: &str, act: &Act) -> Live {
+        Live::new(gtk::Button::from_icon_name(name), act)
+    }
+
     fn new(button: gtk::Button, act: &Act) -> Live {
-        let label = button.child().and_downcast().unwrap_or_default();
+        let label = button.child().and_downcast();
         button.set_visible(false);
         let does = Rc::new(RefCell::new(None));
         let (shown, act) = (does.clone(), act.clone());
@@ -405,8 +393,12 @@ impl Live {
     pub(super) fn show(&self, press: Option<&Press>) {
         self.button.set_visible(press.is_some());
         if let Some(press) = press {
-            self.label.set_label(&press.label);
+            match &self.label {
+                Some(label) => label.set_label(&press.label),
+                None => self.button.set_tooltip_text(Some(&press.label)),
+            }
             self.button.set_sensitive(press.enabled);
+            set_class(&self.button, "suggested-action", press.highlighted);
             self.does.replace(Some(press.does.clone()));
         }
     }
@@ -454,9 +446,7 @@ pub(super) fn photo(board: &ZephyrBoard, width: i32, height: i32) -> gtk::Overla
     photo
 }
 
-pub(super) fn numbered<'a>(
-    steps: impl IntoIterator<Item = &'a str>,
-) -> (gtk::Box, Vec<gtk::Label>) {
+pub(super) fn numbered(steps: &[Step]) -> (gtk::Box, Vec<gtk::Label>) {
     let mut texts = Vec::new();
     let list = gtk::Box::new(gtk::Orientation::Vertical, 12);
     for (number, step) in (1..).zip(steps) {
@@ -466,18 +456,60 @@ pub(super) fn numbered<'a>(
             .valign(gtk::Align::Start)
             .css_classes(["heading", "numeric"])
             .build();
-        let step = gtk::Label::builder()
-            .label(step)
+        let text = gtk::Label::builder()
+            .label(step.text)
             .wrap(true)
             .xalign(0.0)
             .hexpand(true)
             .build();
+        if step.aloud() != step.text {
+            text.update_property(&[gtk::accessible::Property::Label(step.aloud())]);
+        }
         row.append(&number);
-        row.append(&step);
+        row.append(&text);
         list.append(&row);
-        texts.push(step);
+        if let Some(keys) = step.keys {
+            list.append(&held_keys(keys));
+        }
+        texts.push(text);
     }
     (list, texts)
+}
+
+pub(super) fn key(name: &str) -> gtk::Box {
+    let label = gtk::Label::builder()
+        .label(name)
+        .margin_top(10)
+        .margin_bottom(10)
+        .margin_start(12)
+        .margin_end(12)
+        .hexpand(true)
+        .css_classes(["heading"])
+        .build();
+    let cap = gtk::Box::builder()
+        .css_classes(["card"])
+        .valign(gtk::Align::Center)
+        .build();
+    cap.append(&label);
+    cap
+}
+
+fn held_keys(keys: [&str; 2]) -> gtk::Box {
+    let row = gtk::Box::builder()
+        .spacing(10)
+        .halign(gtk::Align::Center)
+        .margin_top(6)
+        .margin_bottom(6)
+        .build();
+    for (at, name) in keys.into_iter().enumerate() {
+        if at > 0 {
+            row.append(&gtk::Label::new(Some("+")));
+        }
+        let key = key(name);
+        key.set_width_request(58);
+        row.append(&key);
+    }
+    row
 }
 
 /// The row that says the app waits, and its text.
@@ -520,7 +552,7 @@ fn copy_box(text: &str, copy: &str) -> CopyBox {
         button.clipboard().set_text(&text.label());
         button.set_label(page::COPIED);
         let (button, copy) = (button.downgrade(), copy.clone());
-        glib::timeout_add_local_once(Duration::from_secs(2), move || {
+        glib::timeout_add_local_once(page::COPIED_FOR, move || {
             if let Some(button) = button.upgrade() {
                 button.set_label(&copy);
             }
@@ -543,8 +575,8 @@ struct CopyBox {
 }
 
 /// A command to paste into a terminal.
-pub(super) fn command(command: &str, copy: &str) -> (gtk::Box, gtk::Button) {
-    let shown = copy_box(command, copy);
+pub(super) fn command(command: &str) -> (gtk::Box, gtk::Button) {
+    let shown = copy_box(command, page::COPY);
     (shown.widget, shown.copy)
 }
 
@@ -605,21 +637,22 @@ pub(super) fn folded(
 
 pub(super) struct Retry {
     pub(super) widget: gtk::Box,
-    pub(super) back: gtk::Button,
-    pub(super) try_again: gtk::Button,
+    pub(super) back: Live,
+    pub(super) try_again: Live,
     placed: Placed,
 }
 
 impl Retry {
     pub(super) fn new(words: &Words, act: &Act, placed: &Placed) -> Retry {
-        let try_again = main_button(words, act);
-        let back = button(words.links.iter().find(|press| press.leads_back()), act);
+        let try_again = Live::main(words, act);
+        let back = Live::pill(act);
+        back.show((words.back == page::Back::BesideMain).then_some(&page::GO_BACK));
         let widget = gtk::Box::builder()
             .halign(gtk::Align::Center)
             .spacing(12)
             .build();
-        widget.append(&back);
-        widget.append(&try_again);
+        widget.append(&back.button);
+        widget.append(&try_again.button);
         Retry {
             widget,
             back,
@@ -631,13 +664,13 @@ impl Retry {
     /// An insensitive button would lose the focus.
     pub(super) fn show(&self, words: &Words) {
         let enabled = words.main.as_ref().is_some_and(|main| main.enabled);
-        if !enabled && self.try_again.is_focus() {
-            self.back.grab_focus();
+        if !enabled && self.try_again.button.is_focus() {
+            self.back.button.grab_focus();
             self.placed.set(true);
         }
-        self.try_again.set_sensitive(enabled);
-        if enabled && self.back.is_focus() && self.placed.get() {
-            self.try_again.grab_focus();
+        self.try_again.show(words.main.as_ref());
+        if enabled && self.back.button.is_focus() && self.placed.get() {
+            self.try_again.button.grab_focus();
             self.placed.set(true);
         }
     }

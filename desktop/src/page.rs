@@ -19,7 +19,7 @@ pub enum System {
     Windows,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     /// The window's title while it shows.
     pub title: &'static str,
@@ -28,27 +28,55 @@ pub struct Page {
     pub heading: Option<String>,
     /// In reading order.
     pub texts: Vec<String>,
-    pub steps: Vec<&'static str>,
+    pub steps: Vec<Step>,
     /// Each with what explains it.
     pub facts: Vec<(&'static str, &'static str)>,
+    /// To be copied into a terminal, where the main button stands otherwise.
+    pub command: Option<String>,
     pub main: Option<Press>,
     pub links: Vec<Press>,
-    /// Smaller text under the main button.
+    /// The label of a field to type in.
+    pub field: Option<&'static str>,
+    /// Smaller text under the main button or the command.
     pub note: Option<&'static str>,
     pub folded: Option<Folded>,
     /// Stays at the top while the page scrolls.
     pub banner: Option<&'static str>,
-    pub waiting: Option<String>,
+    pub waiting: Option<Waiting>,
     /// Once a pairing stopped, what happened and what to do, in place of the time left.
     pub stopped: Option<[&'static str; 2]>,
-    /// Its own buttons lead away from it, so the window shows no Back at the top.
-    pub own_back: bool,
-    /// It offers to add a device at the top.
-    pub adds: bool,
+    pub back: Back,
+    /// At the top.
+    pub add: Option<Press>,
     /// The error's own text, for "Show details".
     pub details: Option<String>,
-    /// The window can be closed while it shows.
-    pub closes: bool,
+    /// The window refuses to close while it shows.
+    pub stays_open: bool,
+}
+
+/// What the app waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Waiting {
+    pub text: Option<String>,
+    /// From 0 to 1, for a bar. A spinner shows where it is not known.
+    pub part: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    pub text: &'static str,
+    /// Drawn under the text, to be held together.
+    pub keys: Option<[&'static str; 2]>,
+    aloud: Option<&'static str>,
+}
+
+/// Where Back shows, on a page that has one to go back to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Back {
+    #[default]
+    Top,
+    BesideMain,
+    Nowhere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +91,8 @@ pub struct Press {
     pub label: Cow<'static, str>,
     pub does: Does,
     pub enabled: bool,
+    /// Stands out as what to do next.
+    pub highlighted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,7 +101,6 @@ pub enum Does {
     Close,
     /// A page on the web.
     Open(&'static str),
-    Copy(String),
 }
 
 /// A command under a link that shows and hides it.
@@ -106,16 +135,17 @@ impl Question {
 pub const APP: &str = "SpareDongle";
 
 pub const BACK: &str = "Back";
-pub const ADD_DEVICE: &str = "Add Device";
+const ADD_DEVICE: &str = "Add Device";
 pub const CANCEL: &str = "Cancel";
 pub const PAIR: &str = "Pair";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
+/// How long a copy button reads [`COPIED`].
+pub const COPIED_FOR: Duration = Duration::from_secs(2);
 pub const COPY_DETAILS: &str = "Copy Details";
 pub const SHOW_DETAILS: &str = "Show details";
 pub const HIDE_DETAILS: &str = "Hide details";
-/// The label of the field a paired keyboard is tried in.
-pub const TYPE_HERE: &str = "Type here";
+const TYPE_HERE: &str = "Type here";
 /// Before the key that ends a code.
 pub const THEN_PRESS: &str = "Then press";
 pub const ENTER: &str = "enter";
@@ -129,6 +159,13 @@ pub const OFFER_UPDATE: Press = Press {
     label: Cow::Borrowed(UPDATE),
     does: Does::Act(Action::AskUpdate),
     enabled: true,
+    highlighted: false,
+};
+pub const GO_BACK: Press = Press {
+    label: Cow::Borrowed(BACK),
+    does: Does::Act(Action::Back),
+    enabled: true,
+    highlighted: false,
 };
 
 const SET_UP: &str = "Set Up";
@@ -138,15 +175,13 @@ const ASK_UPDATE: &str = "Update the dongle?";
 const KEEP_PLUGGED_IN: &str = "Keep it plugged in until this is done. Unplugging it earlier can \
      leave it unusable.";
 const ALLOWED_GOES_ON: &str = "The app goes on by itself once it is allowed.";
-const HOLD_KEYS: &str = "Hold these keys for 3 seconds:";
 const GETTING_DONGLE_READY: &str = "Getting the dongle ready";
 const MISTAKE: &str = "I made a mistake, start again";
 const RELEASES: &str = "https://github.com/valeronm/spare-dongle/releases/latest";
 
-/// In the order they are offered.
-pub const OFFERED: [Protocol; 3] = [Protocol::Bluetooth, Protocol::Unifying, Protocol::Nuphy];
+const OFFERED: [Protocol; 3] = [Protocol::Bluetooth, Protocol::Unifying, Protocol::Nuphy];
 
-pub fn suits(protocol: Protocol) -> &'static str {
+fn suits(protocol: Protocol) -> &'static str {
     match protocol {
         Protocol::Bluetooth => "Keyboards and mice from any maker, up to four connected at once",
         Protocol::Unifying => "Logitech devices with the orange Unifying logo, up to six",
@@ -160,15 +195,29 @@ impl Press {
             label: label.into(),
             does,
             enabled: true,
+            highlighted: false,
         }
     }
 
     fn act(label: impl Into<Cow<'static, str>>, action: Action) -> Press {
         Press::new(label, Does::Act(action))
     }
+}
 
-    pub fn leads_back(&self) -> bool {
-        self.does == Does::Act(Action::Back)
+impl From<&'static str> for Step {
+    fn from(text: &'static str) -> Step {
+        Step {
+            text,
+            keys: None,
+            aloud: None,
+        }
+    }
+}
+
+impl Step {
+    /// As a screen reader reads it.
+    pub fn aloud(&self) -> &'static str {
+        self.aloud.unwrap_or(self.text)
     }
 }
 
@@ -176,22 +225,7 @@ impl Page {
     fn bare(title: &'static str) -> Page {
         Page {
             title,
-            picture: None,
-            heading: None,
-            texts: Vec::new(),
-            steps: Vec::new(),
-            facts: Vec::new(),
-            main: None,
-            links: Vec::new(),
-            note: None,
-            folded: None,
-            banner: None,
-            waiting: None,
-            stopped: None,
-            own_back: false,
-            adds: false,
-            details: None,
-            closes: true,
+            ..Page::default()
         }
     }
 
@@ -208,7 +242,10 @@ impl Page {
     }
 
     fn main(mut self, press: Press) -> Page {
-        self.main = Some(press);
+        self.main = Some(Press {
+            highlighted: true,
+            ..press
+        });
         self
     }
 
@@ -217,8 +254,11 @@ impl Page {
         self
     }
 
-    fn waiting(mut self, waiting: impl Into<String>) -> Page {
-        self.waiting = Some(waiting.into());
+    fn waiting(mut self, text: impl Into<String>) -> Page {
+        self.waiting = Some(Waiting {
+            text: Some(text.into()),
+            part: None,
+        });
         self
     }
 
@@ -234,12 +274,12 @@ impl Page {
 
     fn retry(mut self, present: bool) -> Page {
         self.picture = Some(Picture::Warning);
-        self.own_back = true;
+        self.back = Back::BesideMain;
         let try_again = Press {
             enabled: present,
             ..Press::act(TRY_AGAIN, Action::TryAgain)
         };
-        self.main(try_again).link(BACK, Action::Back)
+        self.main(try_again)
     }
 }
 
@@ -250,13 +290,15 @@ pub fn page(screen: &Screen, system: System) -> Page {
             .text("A new board or one that already runs SpareDongle.")
             .link("My board is plugged in but not found", Action::OpenHelp),
         Screen::NotFoundHelp => Page {
-            steps: vec![
+            steps: [
                 "Use another cable. Some only charge.",
                 "Plug it straight into the computer, not through a hub.",
                 "On a Super52840, press the reset button twice quickly. On a Pro Micro, also sold \
                  as SuperMini, connect the RST and GND pins twice quickly. A HOLYIOT has neither, \
                  so skip this step.",
-            ],
+            ]
+            .map(Step::from)
+            .into(),
             ..Page::new("Not Found", "Try these in order").waiting("Looking for the board")
         },
         Screen::Boards(_) => {
@@ -276,7 +318,11 @@ pub fn page(screen: &Screen, system: System) -> Page {
             .text("It runs a SpareDongle that is too old for this app.")
             .text(update_warning(*convert))
             .main(Press::act(UPDATE, Action::Update)),
-        Screen::Writing { setup, convert, .. } => {
+        Screen::Writing {
+            setup,
+            percent,
+            convert,
+        } => {
             let (title, heading) = if *setup {
                 (SET_UP, "Setting up the board")
             } else {
@@ -288,7 +334,11 @@ pub fn page(screen: &Screen, system: System) -> Page {
                 "Leave it plugged in."
             });
             Page {
-                closes: false,
+                stays_open: true,
+                waiting: Some(Waiting {
+                    text: None,
+                    part: Some(f64::from(*percent) / 100.0),
+                }),
                 ..page
             }
         }
@@ -432,13 +482,11 @@ fn access(installing: bool, failed: Option<&AccessFailure>) -> Page {
         },
         Some(AccessFailure::NoPkexec) => Page {
             note: Some(ALLOWED_GOES_ON),
-            ..page(ALLOW)
-                .text(
-                    "Your computer blocks apps from using new USB devices. To allow it once, \
-                     paste this command into a terminal and press Enter. It asks for your \
-                     password.",
-                )
-                .main(Press::new(COPY, Does::Copy(text::access_command())))
+            command: Some(text::access_command()),
+            ..page(ALLOW).text(
+                "Your computer blocks apps from using new USB devices. To allow it once, paste \
+                 this command into a terminal and press Enter. It asks for your password.",
+            )
         },
         Some(AccessFailure::Failed { details }) => page("Access could not be allowed")
             .picture(Picture::Warning)
@@ -455,21 +503,16 @@ fn download() -> Press {
     Press::new("Download", Does::Open(RELEASES))
 }
 
-fn copy_update() -> Press {
-    Press::new(COPY, Does::Copy(text::UPDATE_APP_COMMAND.into()))
-}
-
 fn update_app(system: System) -> Page {
     let page = Page::new(APP, "Update the app");
     match system {
         System::Linux => Page {
             note: Some("Then close this window and open SpareDongle again."),
-            ..page
-                .text(
-                    "This dongle runs a newer SpareDongle than this app can use. Paste this \
-                     command into a terminal and press Enter.",
-                )
-                .main(copy_update())
+            command: Some(text::UPDATE_APP_COMMAND.into()),
+            ..page.text(
+                "This dongle runs a newer SpareDongle than this app can use. Paste this \
+                 command into a terminal and press Enter.",
+            )
         },
         System::Windows => page
             .text(
@@ -483,13 +526,14 @@ fn update_app(system: System) -> Page {
 fn cant_use(system: System, details: Option<&str>) -> Page {
     let page = Page::new(APP, "Can’t use this board").details(details);
     match system {
-        System::Linux => page
-            .text(
+        System::Linux => Page {
+            command: Some(text::UPDATE_APP_COMMAND.into()),
+            ..page.text(
                 "Unplug it and plug it back in. If that doesn’t help, update the app: paste this \
                  command into a terminal and press Enter, then close this window and open \
                  SpareDongle again.",
             )
-            .main(copy_update()),
+        },
         System::Windows => page
             .text(
                 "Unplug it and plug it back in. If that doesn’t help, update the app: download \
@@ -499,9 +543,17 @@ fn cant_use(system: System, details: Option<&str>) -> Page {
     }
 }
 
+/// The boards to choose from, none where only one can be plugged in.
+pub fn board_choices(boards: &[ZephyrBoard]) -> &[ZephyrBoard] {
+    match boards {
+        [_] => &[],
+        _ => boards,
+    }
+}
+
 fn set_up(boards: &[ZephyrBoard], chosen: bool, convert: bool) -> Page {
-    let mut page = match boards {
-        [only] => Page::new(SET_UP, format!("Set up your {}", display_name(only)))
+    let mut page = match (boards, board_choices(boards)) {
+        ([only, ..], []) => Page::new(SET_UP, format!("Set up your {}", display_name(only)))
             .text("This puts SpareDongle on it, so your keyboard and mouse can use it."),
         _ => Page::new(SET_UP, "Which board is it?").text("Compare yours with the photos."),
     };
@@ -609,7 +661,14 @@ fn pair(screen: &PairScreen) -> Page {
                 Protocol::Unifying => "Looking for it",
                 Protocol::Nuphy => "Looking for the keyboard",
             };
-            listening(protocol).waiting(format!("{what}, {} left", text::seconds(*left)))
+            let text = format!("{what}, {} left", text::seconds(*left));
+            Page {
+                waiting: Some(Waiting {
+                    text: Some(text),
+                    part: listening_bar(screen),
+                }),
+                ..listening(protocol)
+            }
         }
         PairStage::Stopped { why } => stopped(protocol, why),
         PairStage::Connecting { name, start_again } => {
@@ -639,20 +698,28 @@ fn pair(screen: &PairScreen) -> Page {
 }
 
 /// How to make a device ready to pair.
-pub fn pairing_steps(protocol: Protocol) -> Vec<&'static str> {
+pub fn pairing_steps(protocol: Protocol) -> Vec<Step> {
     match protocol {
-        Protocol::Bluetooth => vec![
+        Protocol::Bluetooth => [
             "If it can remember several computers, choose a free place on it.",
             "Put it in pairing mode. Its manual says how.",
-        ],
-        Protocol::Unifying => vec![
+        ]
+        .map(Step::from)
+        .into(),
+        Protocol::Unifying => [
             "If it has Easy-Switch buttons, hold one until its light blinks fast.",
             "Switch the device off, then on again.",
-        ],
+        ]
+        .map(Step::from)
+        .into(),
         Protocol::Nuphy => vec![
-            "Bring it close to the dongle.",
-            "Switch it to 2.4G.",
-            HOLD_KEYS,
+            "Bring it close to the dongle.".into(),
+            "Switch it to 2.4G.".into(),
+            Step {
+                text: "Hold these keys for 3 seconds:",
+                keys: Some(["Fn", "4"]),
+                aloud: Some("Hold Fn and 4 for 3 seconds."),
+            },
         ],
     }
 }
@@ -692,7 +759,8 @@ fn stopped(protocol: Protocol, why: &Stopped) -> Page {
     if *why == Stopped::ListFull {
         page.steps.clear();
         page.links.clear();
-        page.main(Press::act(BACK, Action::Back))
+        page.main = Some(GO_BACK);
+        page
     } else {
         page.main(Press::act(TRY_AGAIN, Action::TryAgain))
     }
@@ -767,7 +835,8 @@ fn try_it(name: Option<&str>, kind: DeviceKind, another: bool) -> Page {
         .picture(Picture::Paired)
         .text(todo)
         .main(Press::act("Done", Action::Done));
-    page.own_back = true;
+    page.back = Back::Nowhere;
+    page.field = (kind == DeviceKind::Keyboard).then_some(TYPE_HERE);
     if another {
         page = page.link("Add another device", Action::AddDevice);
     }
@@ -776,7 +845,7 @@ fn try_it(name: Option<&str>, kind: DeviceKind, another: bool) -> Page {
 
 fn home(screen: &HomeScreen) -> Page {
     let mut page = Page {
-        adds: true,
+        add: Some(Press::act(ADD_DEVICE, Action::AddDevice)),
         banner: screen
             .radio_failed
             .then_some("The dongle’s radio didn’t start. Unplug it and plug it back in."),
@@ -842,7 +911,7 @@ pub fn aloud(page: &Page) -> String {
         return stopped.join(" ");
     }
     let texts = page.texts.iter().map(String::as_str);
-    let steps = page.steps.iter().map(|step| step_aloud(step));
+    let steps = page.steps.iter().map(|step| step.aloud());
     let facts = page.facts.iter().flat_map(|(what, why)| [*what, *why]);
     let said: Vec<&str> = page
         .heading
@@ -890,17 +959,35 @@ pub fn board_aloud(board: &ZephyrBoard) -> String {
     format!("{}. {}", display_name(board), board_tells(board))
 }
 
-/// Under a connection's name where one is chosen after setup.
-pub fn connection_subtitle(screen: &ConnectionScreen, protocol: Protocol) -> String {
-    if protocol == screen.running {
-        text::in_use(screen.paired)
-    } else {
-        suits(protocol).into()
-    }
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectionRow {
+    pub protocol: Protocol,
+    pub title: &'static str,
+    pub subtitle: String,
+    pub in_use: bool,
+    pub chosen: bool,
+}
+
+/// In the order they are offered.
+pub fn connections(screen: &ConnectionScreen) -> [ConnectionRow; 3] {
+    OFFERED.map(|protocol| {
+        let in_use = !screen.first && protocol == screen.running;
+        ConnectionRow {
+            protocol,
+            title: text::connection_name(protocol),
+            subtitle: if in_use {
+                text::in_use(screen.paired)
+            } else {
+                suits(protocol).into()
+            },
+            in_use,
+            chosen: protocol == screen.chosen,
+        }
+    })
 }
 
 /// How much of the dongle's listening is left, where that shows as a bar.
-pub fn listening_bar(screen: &PairScreen) -> Option<f64> {
+fn listening_bar(screen: &PairScreen) -> Option<f64> {
     match &screen.stage {
         PairStage::Looking { left, whole, .. } if screen.protocol != Protocol::Bluetooth => {
             let part = left.as_secs_f64() / whole.as_secs_f64().max(1.0);
@@ -910,25 +997,10 @@ pub fn listening_bar(screen: &PairScreen) -> Option<f64> {
     }
 }
 
-/// Keys drawn under the last step, to be held together.
-pub fn held_keys(protocol: Protocol) -> Option<[&'static str; 2]> {
-    (protocol == Protocol::Nuphy).then_some(["Fn", "4"])
-}
-
-/// A step as it is read, which for the one with keys under it names them.
-pub fn step_aloud(step: &'static str) -> &'static str {
-    if step == HOLD_KEYS {
-        "Hold Fn and 4 for 3 seconds."
-    } else {
-        step
-    }
-}
-
 fn heard_kind(device: &HeardDevice) -> &'static str {
-    match (&device.name, device.kind) {
-        (None, _) => "Gives no name",
-        (_, DeviceKind::Keyboard) => "Keyboard",
-        (_, DeviceKind::Mouse) => "Mouse",
+    match &device.name {
+        None => "Gives no name",
+        Some(_) => text::kind_word(device.kind),
     }
 }
 
@@ -964,7 +1036,7 @@ pub fn update_row(convert: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::drawings;
+    use crate::testing::{drawing_named, drawings};
 
     fn screens() -> impl Iterator<Item = (String, Screen)> {
         drawings().into_iter().flat_map(|drawing| {
@@ -990,7 +1062,8 @@ mod tests {
     fn no_page_on_windows_needs_a_terminal() {
         for (name, screen) in screens() {
             let page = page(&screen, System::Windows);
-            let more = [page.note, page.banner, page.waiting.as_deref()];
+            let waiting = page.waiting.as_ref().and_then(|w| w.text.as_deref());
+            let more = [page.note, page.banner, page.field, waiting];
             let labels = presses(&page).map(|press| &*press.label);
             let said = more
                 .into_iter()
@@ -1002,10 +1075,7 @@ mod tests {
                 assert!(!said.contains(word), "{name}: {said}");
             }
             assert!(page.folded.is_none(), "{name}");
-            assert!(
-                !presses(&page).any(|p| matches!(p.does, Does::Copy(_))),
-                "{name}"
-            );
+            assert!(page.command.is_none(), "{name}");
         }
     }
 
@@ -1027,6 +1097,7 @@ mod tests {
             label: "Download".into(),
             does: Does::Open("https://github.com/valeronm/spare-dongle/releases/latest"),
             enabled: true,
+            highlighted: true,
         };
         let cant_use = Screen::CantUse {
             details: "no answer".into(),
@@ -1059,15 +1130,28 @@ mod tests {
     }
 
     #[test]
+    fn a_command_stands_in_place_of_the_main_button() {
+        for (name, screen) in screens() {
+            let page = page(&screen, System::Linux);
+            assert!(page.command.is_none() || page.main.is_none(), "{name}");
+        }
+    }
+
+    #[test]
     fn linux_gives_a_command_to_copy() {
         let page = linux(Screen::UpdateApp);
-        let main = page.main.unwrap();
-        assert_eq!(main.label, "Copy");
-        assert_eq!(main.does, Does::Copy(text::UPDATE_APP_COMMAND.into()));
+        assert_eq!(page.main, None);
+        assert_eq!(page.command.as_deref(), Some(text::UPDATE_APP_COMMAND));
         assert_eq!(
             page.note,
             Some("Then close this window and open SpareDongle again.")
         );
+        let by_hand = linux(Screen::Access {
+            installing: false,
+            failed: Some(AccessFailure::NoPkexec),
+        });
+        assert_eq!(by_hand.main, None);
+        assert_eq!(by_hand.command, Some(text::access_command()));
         let refused = linux(Screen::Access {
             installing: false,
             failed: Some(AccessFailure::Refused),
@@ -1076,6 +1160,7 @@ mod tests {
         let folded = refused.folded.unwrap();
         assert_eq!(folded.show, "Use a terminal instead");
         assert_eq!(folded.command, text::access_command());
+        assert_eq!(refused.command, None);
     }
 
     fn home(dialog: Dialog) -> Screen {
@@ -1116,13 +1201,42 @@ mod tests {
     }
 
     #[test]
-    fn a_page_with_its_own_back_shows_none_at_the_top() {
+    fn back_stands_beside_try_again_and_nowhere_once_a_device_is_paired() {
         for (name, screen) in screens() {
-            let own = matches!(
+            let back = match screen {
+                Screen::WriteFailed { .. } | Screen::SwitchFailed { .. } => Back::BesideMain,
+                Screen::TryIt { .. } => Back::Nowhere,
+                _ => Back::Top,
+            };
+            let page = linux(screen);
+            assert_eq!(page.back, back, "{name}");
+            assert!(!page.links.contains(&GO_BACK), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_main_button_is_highlighted_unless_it_leads_back() {
+        for (name, screen) in screens() {
+            let page = linux(screen);
+            if let Some(main) = &page.main {
+                let leads_back = main.does == Does::Act(Action::Back);
+                assert_eq!(main.highlighted, !leads_back, "{name}");
+            }
+            assert!(page.links.iter().all(|link| !link.highlighted), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_a_paired_keyboard_has_a_field_to_type_in() {
+        for (name, screen) in screens() {
+            let types = matches!(
                 screen,
-                Screen::WriteFailed { .. } | Screen::SwitchFailed { .. } | Screen::TryIt { .. }
+                Screen::TryIt {
+                    kind: DeviceKind::Keyboard,
+                    ..
+                }
             );
-            assert_eq!(page(&screen, System::Linux).own_back, own, "{name}");
+            assert_eq!(linux(screen).field, types.then_some("Type here"), "{name}");
         }
     }
 
@@ -1130,7 +1244,8 @@ mod tests {
     fn only_home_offers_to_add_a_device() {
         for (name, screen) in screens() {
             let adds = matches!(screen, Screen::Home(_));
-            assert_eq!(page(&screen, System::Linux).adds, adds, "{name}");
+            let add = Press::act("Add Device", Action::AddDevice);
+            assert_eq!(linux(screen).add, adds.then_some(add), "{name}");
         }
     }
 
@@ -1138,14 +1253,14 @@ mod tests {
     fn the_window_stays_open_only_while_a_board_is_written() {
         for (name, screen) in screens() {
             let writes = matches!(screen, Screen::Writing { .. });
-            assert_eq!(page(&screen, System::Windows).closes, !writes, "{name}");
+            assert_eq!(page(&screen, System::Windows).stays_open, writes, "{name}");
         }
     }
 
     #[test]
     fn a_page_that_tells_of_an_error_keeps_its_own_text() {
         let told = |name: &str| {
-            let mut drawing = drawings().into_iter().find(|d| d.name == name).unwrap();
+            let mut drawing = drawing_named(name).unwrap();
             linux(drawing.screens.pop().unwrap()).details
         };
         for (name, part) in [
@@ -1183,6 +1298,20 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_write_stays_the_same_page_when_only_its_error_changes() {
+        let failed = |details: &str| {
+            identity(&Screen::WriteFailed {
+                setup: true,
+                failure: WriteFailure::BrokeOff {
+                    details: details.into(),
+                },
+                present: true,
+            })
+        };
+        assert_eq!(failed("the upload broke off"), failed("no answer"));
+    }
+
+    #[test]
     fn a_page_with_another_heading_or_other_controls_is_another_page() {
         let pages = [
             "plug-in",
@@ -1215,7 +1344,7 @@ mod tests {
         let identities: Vec<String> = pages
             .iter()
             .map(|page| {
-                let drawing = drawings().into_iter().find(|d| d.name == *page).unwrap();
+                let drawing = drawing_named(page).unwrap();
                 identity(drawing.screens.last().unwrap())
             })
             .collect();
@@ -1239,17 +1368,14 @@ mod tests {
                 failure: WriteFailure::NotBack,
                 present,
             });
-            assert_eq!(
-                labels(&page),
-                (Some("Try Again"), vec!["Back", "About the boards"])
-            );
+            assert_eq!(labels(&page), (Some("Try Again"), vec!["About the boards"]));
             assert_eq!(page.main.unwrap().enabled, present);
             let page = linux(Screen::SwitchFailed {
                 to: Protocol::Unifying,
                 trouble: None,
                 present,
             });
-            assert_eq!(labels(&page), (Some("Try Again"), vec!["Back"]));
+            assert_eq!(labels(&page), (Some("Try Again"), vec![]));
             assert_eq!(page.main.unwrap().enabled, present);
         }
     }
@@ -1276,7 +1402,7 @@ mod tests {
             }))
         };
         let full = stopped(Stopped::ListFull);
-        assert_eq!(full.steps, Vec::<&str>::new());
+        assert_eq!(full.steps, []);
         assert_eq!(labels(&full), (Some("Back"), vec![]));
         let ran_out = stopped(Stopped::TimeRanOut);
         assert_eq!(ran_out.steps.len(), 2);
@@ -1368,35 +1494,58 @@ mod tests {
             "Pair your NuPhy keyboard Bring it close to the dongle. Switch it to 2.4G. Hold Fn \
              and 4 for 3 seconds."
         );
-        assert_eq!(held_keys(Protocol::Nuphy), Some(["Fn", "4"]));
-        assert_eq!(held_keys(Protocol::Unifying), None);
+        let keys: Vec<_> = page.steps.iter().map(|step| step.keys).collect();
+        assert_eq!(keys, [None, None, Some(["Fn", "4"])]);
         let help = linux(Screen::PairHelp(Protocol::Unifying));
         assert!(aloud(&help).starts_with("Check these It has the Unifying logo Or its manual"));
     }
 
     #[test]
     fn the_time_left_is_a_bar_only_where_the_dongle_does_not_listen_for_many() {
-        let looking = |protocol| PairScreen {
-            protocol,
-            stage: PairStage::Looking {
+        let waiting = |protocol| {
+            let stage = PairStage::Looking {
                 left: Duration::from_secs(15),
                 whole: Duration::from_secs(60),
                 heard: vec![],
                 sole: None,
-            },
+            };
+            linux(Screen::Pair(PairScreen { protocol, stage })).waiting
         };
-        assert_eq!(listening_bar(&looking(Protocol::Bluetooth)), None);
-        assert_eq!(listening_bar(&looking(Protocol::Unifying)), Some(0.25));
-        let waiting = |protocol| linux(Screen::Pair(looking(protocol))).waiting.unwrap();
-        assert_eq!(waiting(Protocol::Bluetooth), "Listening, 15 seconds left");
+        let told = |text: &str, part| {
+            let text = Some(text.to_string());
+            Some(Waiting { text, part })
+        };
+        assert_eq!(
+            waiting(Protocol::Bluetooth),
+            told("Listening, 15 seconds left", None)
+        );
         assert_eq!(
             waiting(Protocol::Unifying),
-            "Looking for it, 15 seconds left"
+            told("Looking for it, 15 seconds left", Some(0.25))
         );
         assert_eq!(
             waiting(Protocol::Nuphy),
-            "Looking for the keyboard, 15 seconds left"
+            told("Looking for the keyboard, 15 seconds left", Some(0.25))
         );
+    }
+
+    #[test]
+    fn a_write_shows_how_far_it_is() {
+        let page = linux(Screen::Writing {
+            setup: true,
+            percent: 46,
+            convert: false,
+        });
+        let part = Some(0.46);
+        assert_eq!(page.waiting, Some(Waiting { text: None, part }));
+    }
+
+    #[test]
+    fn a_board_is_chosen_only_where_it_can_be_more_than_one() {
+        let (pro_micro, super52840) = (PRO_MICRO.clone(), SUPER52840.clone());
+        assert_eq!(board_choices(std::slice::from_ref(&pro_micro)), []);
+        let both = [pro_micro, super52840];
+        assert_eq!(board_choices(&both), both);
     }
 
     #[test]
@@ -1440,15 +1589,28 @@ mod tests {
 
     #[test]
     fn the_connection_in_use_tells_how_many_devices_it_has() {
-        let screen = ConnectionScreen {
-            running: Protocol::Unifying,
-            chosen: Protocol::Nuphy,
-            stops: vec![],
-            paired: 2,
-            first: false,
+        let rows = |first| {
+            connections(&ConnectionScreen {
+                running: Protocol::Unifying,
+                chosen: Protocol::Nuphy,
+                stops: vec![],
+                paired: 2,
+                first,
+            })
         };
-        let subtitle = |protocol| connection_subtitle(&screen, protocol);
-        assert_eq!(subtitle(Protocol::Unifying), "In use now, 2 devices paired");
-        assert_eq!(subtitle(Protocol::Nuphy), suits(Protocol::Nuphy));
+        let [bluetooth, unifying, nuphy] = rows(false);
+        assert_eq!(unifying.subtitle, "In use now, 2 devices paired");
+        assert_eq!(nuphy.subtitle, suits(Protocol::Nuphy));
+        let in_use = [&bluetooth, &unifying, &nuphy].map(|row| row.in_use);
+        assert_eq!(in_use, [false, true, false]);
+        let chosen = [&bluetooth, &unifying, &nuphy].map(|row| row.chosen);
+        assert_eq!(chosen, [false, false, true]);
+        for (row, protocol) in rows(true).into_iter().zip(OFFERED) {
+            assert_eq!(row.protocol, protocol);
+            assert_eq!(row.title, text::connection_name(protocol));
+            assert_eq!(row.subtitle, suits(protocol));
+            assert!(!row.in_use);
+            assert_eq!(row.chosen, protocol == Protocol::Nuphy);
+        }
     }
 }
