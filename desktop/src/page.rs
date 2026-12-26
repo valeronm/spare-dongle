@@ -909,20 +909,22 @@ fn forget(name: &str, trouble: Option<&Trouble>) -> Question {
 
 /// What a screen reader is told of the control that takes the focus.
 pub fn aloud(page: &Page) -> String {
+    let rest = aloud_under_heading(page);
+    match &page.heading {
+        Some(heading) if page.stopped.is_none() => format!("{heading} {rest}"),
+        _ => rest,
+    }
+}
+
+/// `aloud` for a control whose name is the heading.
+pub fn aloud_under_heading(page: &Page) -> String {
     if let Some(stopped) = &page.stopped {
         return stopped.join(" ");
     }
     let texts = page.texts.iter().map(String::as_str);
     let steps = page.steps.iter().map(|step| step.aloud());
     let facts = page.facts.iter().flat_map(|(what, why)| [*what, *why]);
-    let said: Vec<&str> = page
-        .heading
-        .as_deref()
-        .into_iter()
-        .chain(texts)
-        .chain(steps)
-        .chain(facts)
-        .collect();
+    let said: Vec<&str> = texts.chain(steps).chain(facts).collect();
     said.join(" ")
 }
 
@@ -1555,6 +1557,20 @@ mod tests {
         assert_eq!(board_choices(std::slice::from_ref(&pro_micro)), []);
         let both = [pro_micro, super52840];
         assert_eq!(board_choices(&both), both);
+    }
+
+    #[test]
+    fn a_control_named_by_the_heading_is_told_the_rest() {
+        let steps = linux(
+            drawing_named("pair-opening-nuphy")
+                .unwrap()
+                .screens
+                .remove(0),
+        );
+        assert_eq!(
+            aloud_under_heading(&steps),
+            "Bring it close to the dongle. Switch it to 2.4G. Hold Fn and 4 for 3 seconds."
+        );
     }
 
     #[test]
