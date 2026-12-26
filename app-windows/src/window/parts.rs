@@ -1,27 +1,27 @@
 //! What the pages are made of.
 
+use std::collections::HashSet;
+
+use diagclient::protocol::ZephyrBoard;
+use spare_dongle_desktop::focus::{By, Control, Focus, Place};
 use spare_dongle_desktop::page::{self, Back, Does, Page, Picture, Press, Step, Waiting};
 use spare_dongle_desktop::photos;
 use windows_reactor::*;
 
+use super::{Colors, Frame, Message, Targets};
 use crate::native;
 
 /// The window's width at first, and the most a page fills of a wider one.
 pub(super) const WIDTH: f64 = 460.0;
 
-const DIM: f64 = 0.7;
-
 thread_local! {
     pub(super) static OPENED: Context<bool> = Context::new(false);
 }
 
-pub(super) fn top(
-    words: &Page,
-    back: Option<Callback<()>>,
-    act: &impl Fn(Does) -> Callback<()>,
-) -> View {
+pub(super) fn top(draw: &Draw, back: Option<Callback<()>>) -> View {
     const BACK: &str = "\u{E72B}";
     const ADD: &str = "\u{E710}";
+    let words = draw.words;
     let mut row = vec![keyed(
         "title",
         TextBlock::new()
@@ -35,7 +35,7 @@ pub(super) fn top(
         row.push(keyed("back", icon_button(0, BACK, page::BACK, back)));
     }
     if let Some(press) = &words.add {
-        let add = act(press.does.clone());
+        let add = draw.act(press.does.clone());
         row.push(keyed("add", icon_button(2, ADD, &press.label, add)));
     }
     Grid::new()
@@ -64,14 +64,226 @@ pub(super) fn banner(failure: &str) -> InfoBar {
         .is_open(true)
 }
 
-pub(super) fn body(words: &Page, act: &impl Fn(Does) -> Callback<()>) -> View {
+/// What only one page has, by where it stands.
+#[derive(Default)]
+pub(super) struct Own {
+    pub(super) top: Option<View>,
+    /// Between the texts and the buttons.
+    pub(super) middle: Option<View>,
+    pub(super) end: Option<View>,
+}
+
+pub(super) struct Row<'a> {
+    pub(super) id: &'a str,
+    pub(super) place: Option<Place>,
+    pub(super) title: &'a str,
+    pub(super) subtitle: &'a str,
+    pub(super) does: Does,
+}
+
+pub(super) struct Draw<'a> {
+    pub(super) words: &'a Page,
+    pub(super) first: Place,
+    pub(super) focus: &'a Focus,
+    pub(super) targets: &'a Targets,
+    pub(super) colors: Colors,
+    pub(super) context: &'a ViewContext<Frame>,
+}
+
+impl Draw<'_> {
+    pub(super) fn act(&self, does: Does) -> Callback<()> {
+        self.context.message(Message::Does(does))
+    }
+
+    /// What a screen reader adds to the name of the control at `place`: the page's texts where it
+    /// takes the focus first or they are about it, then `own`.
+    pub(super) fn told(&self, place: Option<Place>, own: &str) -> String {
+        // A page without a heading has texts about its main button.
+        let about_main = place == Some(Place::Main) && self.words.heading.is_none();
+        let mut told = if place == Some(self.first) || about_main {
+            page::aloud(self.words)
+        } else {
+            String::new()
+        };
+        if !told.is_empty() && !own.is_empty() {
+            told.push(' ');
+        }
+        told + own
+    }
+
+    /// Reports when `view` gets and loses the focus.
+    pub(super) fn tracked(
+        &self,
+        id: &str,
+        control: impl Into<Control>,
+        view: impl Into<View>,
+    ) -> Border {
+        let control = control.into();
+        let (id, left) = (id.to_string(), id.to_string());
+        Border::new()
+            .on_got_focus(self.context.callback(move |info: FocusEventInfo| {
+                // From a control inside it, the state is not that control's.
+                let by = match info.state {
+                    ElementFocusState::Programmatic if info.is_direct => By::App,
+                    ElementFocusState::Keyboard if info.is_direct => By::Keyboard,
+                    _ => By::Unknown,
+                };
+                Message::Focused(id.clone(), control, by)
+            }))
+            .on_lost_focus(
+                self.context
+                    .callback(move |_: FocusEventInfo| Message::Left(left.clone())),
+            )
+            .content(view)
+    }
+
+    /// Holds the focus for `content` that has nothing to press, so that it is read out.
+    pub(super) fn reads(
+        &self,
+        id: &str,
+        place: Option<Place>,
+        name: &str,
+        description: &str,
+        content: impl Into<View>,
+    ) -> Border {
+        let ring: Brush = if self.focus.ring(id) {
+            ThemeBrush::PrimaryText.into()
+        } else {
+            Color::transparent().into()
+        };
+        let reads = self
+            .tracked(id, place, content)
+            .is_tab_stop(true)
+            .automation_name(name)
+            .automation_full_description(description)
+            .border_brush(ring)
+            .border_thickness(2.0)
+            .corner_radius(4.0);
+        match place {
+            Some(place) => reads.element_ref(self.targets.at(place)),
+            None => reads,
+        }
+    }
+
+    pub(super) fn small(&self, text: &str) -> TextBlock {
+        self::text(text).font_size(12.0).opacity(self.colors.dim)
+    }
+
+    pub(super) fn state(&self, text: &str, in_use: bool) -> TextBlock {
+        if in_use {
+            self::text(text)
+                .font_size(12.0)
+                .foreground(self.colors.success)
+        } else {
+            self.small(text)
+        }
+    }
+
+    pub(super) fn button(&self, press: &Press) -> Button {
+        let button = Button::new()
+            .is_enabled(press.enabled)
+            .on_click(self.act(press.does.clone()))
+            .content(&*press.label);
+        if press.highlighted {
+            button.style(ButtonStyle::Accent)
+        } else {
+            button
+        }
+    }
+
+    fn placed(&self, id: &str, place: Place, press: &Press) -> View {
+        let button = self
+            .button(press)
+            .automation_full_description(self.told(Some(place), ""))
+            .element_ref(self.targets.at(place));
+        self.tracked(id, Some(place), button).into()
+    }
+
+    /// A whole row to press, which opens another page.
+    pub(super) fn leads_on(&self, row: Row) -> View {
+        const NEXT: &str = "\u{E76C}";
+        let content = Grid::new()
+            .columns([GridLength::STAR, GridLength::Auto])
+            .column_spacing(12.0)
+            .children((
+                two_lines(row.title, self.small(row.subtitle)),
+                FontIcon::new().glyph(NEXT).font_size(12.0).grid_column(1),
+            ));
+        let button = Button::new()
+            .style(ButtonStyle::Subtle)
+            .automation_name(row.title)
+            .automation_full_description(self.told(row.place, row.subtitle))
+            .on_click(self.act(row.does))
+            .padding(Thickness::xy(14.0, 10.0))
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .content(content);
+        let button = match row.place {
+            Some(place) => button.element_ref(self.targets.at(place)),
+            None => button,
+        };
+        self.tracked(row.id, row.place, button).into()
+    }
+
+    fn heading(&self, heading: &str) -> View {
+        let shown = text(heading)
+            .font_size(28.0)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .automation_heading_level(AutomationHeadingLevel::Level1);
+        // The focus may still be on the heading when the page stops.
+        let holds = self.first == Place::Heading || self.words.stopped.is_some();
+        let (name, description) = if holds {
+            (heading, page::aloud_under_heading(self.words))
+        } else {
+            ("", String::new())
+        };
+        self.reads("heading", Some(Place::Heading), name, &description, shown)
+            .is_tab_stop(holds)
+            // Its text lines up with the page's.
+            .margin(Thickness::new(-2.0, 0.0, 0.0, 0.0))
+            .into()
+    }
+
+    fn link(&self, press: &Press, place: Option<Place>) -> View {
+        // The button pads its text in from the page's.
+        const INSET: f64 = 12.0;
+        let link = HyperlinkButton::new()
+            .is_enabled(press.enabled)
+            .on_click(self.act(press.does.clone()))
+            .margin(Thickness::new(-INSET, 0.0, 0.0, 0.0))
+            .automation_full_description(self.told(place, ""))
+            .content(&*press.label);
+        match place {
+            Some(place) => {
+                let link = link.element_ref(self.targets.at(place));
+                self.tracked("link", Some(place), link).into()
+            }
+            None => link.into(),
+        }
+    }
+
+    fn field(&self, label: &str) -> View {
+        let own = Some(Place::Own);
+        // The app never sets the text, so what the user typed stays.
+        let field = TextBox::new()
+            .automation_name(label)
+            .automation_full_description(self.told(own, ""))
+            .element_ref(self.targets.at(Place::Own))
+            .header(label);
+        self.tracked("field", own, field).into()
+    }
+}
+
+pub(super) fn body(draw: &Draw, own: Own) -> View {
+    let words = draw.words;
     let mut said = Vec::new();
     if let Some(picture) = words.picture.and_then(drawn) {
         said.push(keyed("picture", picture));
     }
     if let Some(heading) = &words.heading {
-        said.push(keyed("heading", self::heading(heading)));
+        said.push(keyed("heading", draw.heading(heading)));
     }
+    said.extend(own.top.map(|view| keyed("top", view)));
     for (at, line) in words.texts.iter().enumerate() {
         said.push(keyed(format!("text {at}"), text(line)));
     }
@@ -79,40 +291,40 @@ pub(super) fn body(words: &Page, act: &impl Fn(Does) -> Callback<()>) -> View {
         said.push(keyed(format!("step {at}"), numbered(at + 1, step)));
     }
     if !words.facts.is_empty() {
-        said.push(keyed("facts", facts(&words.facts)));
+        said.push(keyed("facts", facts(draw, &words.facts)));
     }
+    said.extend(own.middle.map(|view| keyed("middle", view)));
+    said.extend(words.field.map(|label| keyed("field", draw.field(label))));
     if let Some([what, todo]) = words.stopped {
-        let what = text(what)
-            .font_size(16.0)
-            .font_weight(FontWeight::SEMI_BOLD);
         let both = StackPanel::new().spacing(4.0).margin(above(8.0));
-        said.push(keyed("stopped", both.children((what, text(todo)))));
+        said.push(keyed("stopped", both.children((strong(what), text(todo)))));
     }
     if let Some(waiting) = &words.waiting {
         let heading = words.heading.as_deref().unwrap_or_default();
         said.push(keyed("waiting", waiting_for(waiting, heading)));
     }
-    let back = (words.back == Back::BesideMain).then_some(&page::GO_BACK);
-    let buttons: Vec<View> = words
-        .main
-        .iter()
+    let main = words.main.iter().map(|press| ("main", Place::Main, press));
+    let back = (words.back == Back::BesideMain).then_some(("back", Place::Back, &page::GO_BACK));
+    let buttons: Vec<KeyedView> = main
         .chain(back)
-        .map(|press| button(press, act).into())
+        .map(|(id, place, press)| keyed(id, draw.placed(id, place, press)))
         .collect();
     if !buttons.is_empty() {
         let row = StackPanel::new()
             .orientation(Orientation::Horizontal)
             .spacing(8.0)
             .margin(above(8.0));
-        said.push(keyed("buttons", row.children(buttons)));
+        said.push(keyed("buttons", row.keyed_children(buttons)));
     }
     if let Some(note) = words.note {
-        said.push(keyed("note", small(note)));
+        said.push(keyed("note", draw.small(note)));
     }
     for (at, press) in words.links.iter().enumerate() {
-        said.push(keyed(format!("link {at}"), link(press, act)));
+        let place = (at == 0 && draw.first == Place::Link).then_some(Place::Link);
+        said.push(keyed(format!("link {at}"), draw.link(press, place)));
     }
     said.extend(words.details.as_deref().map(details));
+    said.extend(own.end.map(|view| keyed("end", view)));
     Border::new()
         .max_width(WIDTH)
         .padding(Thickness::new(24.0, 8.0, 24.0, 24.0))
@@ -120,7 +332,66 @@ pub(super) fn body(words: &Page, act: &impl Fn(Does) -> Callback<()>) -> View {
         .into()
 }
 
-fn above(space: f64) -> Thickness {
+pub(super) fn photo(board: &ZephyrBoard, width: f64, height: f64) -> Option<Image> {
+    let png = photos::of(board)?;
+    let photo = Image::new().source_data(EncodedImage::from_static(png));
+    Some(photo.width(width).height(height))
+}
+
+pub(super) fn strong(text: &str) -> TextBlock {
+    self::text(text)
+        .font_size(16.0)
+        .font_weight(FontWeight::SEMI_BOLD)
+}
+
+pub(super) fn group(name: &str) -> TextBlock {
+    text(name)
+        .font_weight(FontWeight::SEMI_BOLD)
+        .automation_heading_level(AutomationHeadingLevel::Level2)
+}
+
+pub(super) fn two_lines(first: &str, second: TextBlock) -> StackPanel {
+    StackPanel::new()
+        .spacing(2.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .children((text(first), second))
+}
+
+/// A row with a button at its end.
+pub(super) fn offers(text: StackPanel, button: impl Into<View>) -> View {
+    Grid::new()
+        .columns([GridLength::STAR, GridLength::Auto])
+        .column_spacing(12.0)
+        .margin(Thickness::xy(14.0, 10.0))
+        .children((
+            text,
+            Border::new()
+                .vertical_alignment(VerticalAlignment::Center)
+                .grid_column(1)
+                .content(button),
+        ))
+        .into()
+}
+
+/// A card of rows, each with its key and parted by lines.
+pub(super) fn list(rows: impl IntoIterator<Item = (String, View)>) -> Border {
+    let mut seen = HashSet::new();
+    let rows = rows.into_iter().enumerate().map(|(at, (mut key, row))| {
+        // The library ends the program on a repeated key, and boards without a serial share one.
+        while !seen.insert(key.clone()) {
+            key.push('+');
+        }
+        let line = (at > 0).then(|| {
+            let line = Border::new().height(1.0);
+            keyed("line", line.background(ThemeBrush::CardStroke))
+        });
+        let row = line.into_iter().chain([keyed("row", row)]);
+        keyed(key, StackPanel::new().keyed_children(row))
+    });
+    card().content(StackPanel::new().keyed_children(rows))
+}
+
+pub(super) fn above(space: f64) -> Thickness {
     Thickness::new(0.0, space, 0.0, 0.0)
 }
 
@@ -136,34 +407,17 @@ fn drawn(picture: Picture) -> Option<View> {
             .into()
     };
     match picture {
-        Picture::Dongle(board) => photos::of(board).map(|png| {
-            Image::new()
-                .source_data(EncodedImage::from_static(png))
-                .width(100.0)
-                .height(132.0)
-                .horizontal_alignment(HorizontalAlignment::Left)
-                .into()
-        }),
+        Picture::Dongle(board) => photo(board, 100.0, 132.0)
+            .map(|photo| photo.horizontal_alignment(HorizontalAlignment::Left).into()),
         Picture::Warning => Some(icon(WARNING, ThemeBrush::SystemCritical)),
         Picture::Paired => Some(icon(COMPLETED, ThemeBrush::AccentText)),
     }
-}
-
-fn heading(text: &str) -> TextBlock {
-    self::text(text)
-        .font_size(28.0)
-        .font_weight(FontWeight::SEMI_BOLD)
-        .automation_heading_level(AutomationHeadingLevel::Level1)
 }
 
 pub(super) fn text(text: &str) -> TextBlock {
     TextBlock::new()
         .text(text)
         .text_wrapping(TextWrapping::Wrap)
-}
-
-fn small(text: &str) -> TextBlock {
-    self::text(text).font_size(12.0).opacity(DIM)
 }
 
 /// `text` wraps beside `first`, which it would not do in a horizontal panel.
@@ -191,7 +445,7 @@ fn numbered(number: usize, step: &Step) -> View {
     both.children((told, keys)).into()
 }
 
-fn key(name: &str) -> Border {
+pub(super) fn key(name: &str) -> Border {
     card()
         .min_width(48.0)
         .padding(Thickness::xy(12.0, 8.0))
@@ -202,7 +456,7 @@ fn key(name: &str) -> Border {
         )
 }
 
-fn card() -> Border {
+pub(super) fn card() -> Border {
     Border::new()
         .background(ThemeBrush::CardBackground)
         .border_brush(ThemeBrush::CardStroke)
@@ -210,13 +464,13 @@ fn card() -> Border {
         .corner_radius(4.0)
 }
 
-fn facts(facts: &[(&str, &str)]) -> Border {
+fn facts(draw: &Draw, facts: &[(&str, &str)]) -> Border {
     let rows: Vec<View> = facts
         .iter()
         .map(|(what, why)| {
             let what = text(what).font_weight(FontWeight::SEMI_BOLD);
             let row = StackPanel::new().spacing(2.0);
-            row.children((what, small(why))).into()
+            row.children((what, draw.small(why))).into()
         })
         .collect();
     card()
@@ -244,28 +498,6 @@ fn waiting_for(waiting: &Waiting, heading: &str) -> View {
     beside(ring, what.vertical_alignment(VerticalAlignment::Center))
         .margin(above(8.0))
         .into()
-}
-
-fn button(press: &Press, act: &impl Fn(Does) -> Callback<()>) -> Button {
-    let button = Button::new()
-        .is_enabled(press.enabled)
-        .on_click(act(press.does.clone()))
-        .content(&*press.label);
-    if press.highlighted {
-        button.style(ButtonStyle::Accent)
-    } else {
-        button
-    }
-}
-
-fn link(press: &Press, act: &impl Fn(Does) -> Callback<()>) -> HyperlinkButton {
-    // The button pads its text in from the page's.
-    const INSET: f64 = 12.0;
-    HyperlinkButton::new()
-        .is_enabled(press.enabled)
-        .on_click(act(press.does.clone()))
-        .margin(Thickness::new(-INSET, 0.0, 0.0, 0.0))
-        .content(&*press.label)
 }
 
 pub(super) fn details(text: &str) -> KeyedView {
