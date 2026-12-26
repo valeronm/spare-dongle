@@ -1,12 +1,12 @@
 use adw::prelude::*;
 use diagclient::protocol::ZephyrBoard;
-use spare_dongle_desktop::model::{Action, BoardRow, Screen, WriteFailure};
+use spare_dongle_desktop::model::{Action, BoardRow, Screen};
 use spare_dongle_desktop::{page, photos, text};
 use spare_dongle_host::board::display_name;
 
 use super::parts::{
-    Act, Details, Page, Placed, Retry, Rows, Words, command, dim, folded, leads_on, link,
-    main_button, note, photo, plain_row, text_of, words_of,
+    Act, Details, Live, Page, Placed, Retry, Rows, Words, command, dim, folded, leads_on, link,
+    note, photo, plain, plain_row, text_of,
 };
 
 pub(super) fn plug_in(words: &Words, act: &Act) -> Page {
@@ -16,10 +16,6 @@ pub(super) fn plug_in(words: &Words, act: &Act) -> Page {
         page = page.add(&help).first(&help);
     }
     page
-}
-
-pub(super) fn starting(words: &Words) -> Page {
-    Page::new(words).texts(words).waiting(words)
 }
 
 pub(super) fn boards(words: &Words, act: &Act, rows: &[BoardRow]) -> Page {
@@ -49,26 +45,20 @@ pub(super) fn boards(words: &Words, act: &Act, rows: &[BoardRow]) -> Page {
     if let Some(row) = shown.first() {
         page = page.first(&row);
     }
-    page.updated(move |screen| match screen {
-        Screen::Boards(rows) => {
+    page.updated(move |_, screen| {
+        if let Screen::Boards(rows) = screen {
             show(&shown, rows);
-            true
         }
-        _ => false,
     })
 }
 
 pub(super) fn access(words: &Words, act: &Act) -> Page {
-    let mut page = Page::new(words)
-        .texts(words)
-        .main(words, act)
-        .note(words)
-        .waiting(words);
+    let mut page = plain(words, act);
     if let Some(terminal) = &words.folded {
         let by_hand = gtk::Box::new(gtk::Orientation::Vertical, 6);
         by_hand.append(&dim(terminal.text));
         let allow = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        allow.append(&command(&terminal.command, page::COPY).0);
+        allow.append(&command(&terminal.command).0);
         allow.append(&note(terminal.note));
         by_hand.append(&allow);
         page = page.add(&folded(terminal.show, terminal.hide, &by_hand).0);
@@ -81,14 +71,13 @@ pub(super) fn set_up(
     act: &Act,
     boards: &[ZephyrBoard],
     chosen: Option<&ZephyrBoard>,
-    convert: bool,
 ) -> Page {
-    let page = Page::new(words).texts(words);
-    if boards.len() == 1 {
-        return page.main(words, act);
+    let choices = page::board_choices(boards);
+    if choices.is_empty() {
+        return plain(words, act);
     }
-    let set_up = main_button(words, act);
-    let cards = cards(act, boards);
+    let set_up = Live::main(words, act);
+    let cards = cards(act, choices);
     let choose = |cards: &[(ZephyrBoard, gtk::ToggleButton)], chosen: Option<&ZephyrBoard>| {
         for (board, card) in cards {
             card.set_active(chosen == Some(board));
@@ -103,23 +92,15 @@ pub(super) fn set_up(
     for (_, card) in &cards {
         row.append(card);
     }
-    let mut page = page.add(&row);
+    let mut page = Page::new(words).texts(words).add(&row);
     if let Some((_, card)) = cards.first() {
         page = page.first(card);
     }
-    let boards = boards.to_vec();
-    page.add(&set_up).updated(move |screen| match screen {
-        Screen::SetUp {
-            boards: b,
-            chosen,
-            convert: c,
-        } if (b, *c) == (&boards, convert) => {
+    page.add(&set_up.button).updated(move |words, screen| {
+        if let Screen::SetUp { chosen, .. } = screen {
             choose(&cards, chosen.as_ref());
-            let main = words_of(screen).main;
-            set_up.set_sensitive(main.is_some_and(|main| main.enabled));
-            true
         }
-        _ => false,
+        set_up.show(words.main.as_ref());
     })
 }
 
@@ -167,12 +148,7 @@ fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
     card
 }
 
-/// Asks where no other screen could show without the update.
-pub(super) fn update_needed(words: &Words, act: &Act) -> Page {
-    Page::new(words).texts(words).main(words, act)
-}
-
-pub(super) fn writing(words: &Words, setup: bool, percent: u8, convert: bool) -> Page {
+pub(super) fn writing(words: &Words) -> Page {
     let bar = gtk::ProgressBar::builder()
         .halign(gtk::Align::Center)
         .width_request(240)
@@ -181,53 +157,29 @@ pub(super) fn writing(words: &Words, setup: bool, percent: u8, convert: bool) ->
         .build();
     let heading = words.heading.as_deref().unwrap_or_default();
     bar.update_property(&[gtk::accessible::Property::Label(heading)]);
-    let fill = |bar: &gtk::ProgressBar, percent| bar.set_fraction(f64::from(percent) / 100.0);
-    fill(&bar, percent);
-    Page::new(words)
-        .add(&bar)
-        .texts(words)
-        .updated(move |screen| match screen {
-            Screen::Writing {
-                setup: s,
-                percent,
-                convert: c,
-            } if (*s, *c) == (setup, convert) => {
-                fill(&bar, *percent);
-                true
-            }
-            _ => false,
-        })
+    let page = Page::new(words).add(&bar).texts(words);
+    let fill = move |words: &Words| {
+        let part = words.waiting.as_ref().and_then(|waiting| waiting.part);
+        bar.set_fraction(part.unwrap_or_default());
+    };
+    fill(words);
+    page.updated(move |words, _| fill(words))
 }
 
-pub(super) fn write_failed(
-    words: &Words,
-    act: &Act,
-    placed: &Placed,
-    (setup, failure): (bool, &WriteFailure),
-) -> Page {
+pub(super) fn write_failed(words: &Words, act: &Act, placed: &Placed) -> Page {
     let what_to_do = dim(text_of(words));
     let retry = Retry::new(words, act, placed);
-    let mut page = Page::new(words)
+    let details = Details::new(words.details.as_deref());
+    Page::new(words)
         .said(what_to_do.clone())
         .add(&retry.widget)
-        .first(&retry.try_again)
-        .first(&retry.back)
-        .add(&Details::new(words.details.as_deref()).widget);
-    for more in words.links.iter().filter(|press| !press.leads_back()) {
-        page = page.add(&link(more, act));
-    }
-    let failure = failure.clone();
-    page.updated(move |screen| match screen {
-        Screen::WriteFailed {
-            setup: s,
-            failure: f,
-            ..
-        } if (*s, f) == (setup, &failure) => {
-            let words = words_of(screen);
-            what_to_do.set_label(text_of(&words));
-            retry.show(&words);
-            true
-        }
-        _ => false,
-    })
+        .first(&retry.try_again.button)
+        .first(&retry.back.button)
+        .add(&details.widget)
+        .links(words, act)
+        .updated(move |words, _| {
+            what_to_do.set_label(text_of(words));
+            retry.show(words);
+            details.show(words.details.as_deref());
+        })
 }

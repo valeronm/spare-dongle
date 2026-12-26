@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use gtk::glib;
 use spare_dongle_app::window::Window;
+use spare_dongle_desktop::page;
 use spare_dongle_desktop::session::Session;
 use spare_dongle_desktop::worker::{self, Order};
 use spare_dongle_host::seen;
@@ -13,7 +14,7 @@ use spare_dongle_host::seen;
 const APP_ID: &str = "io.github.valeronm.SpareDongle";
 
 fn main() -> glib::ExitCode {
-    glib::set_application_name("SpareDongle");
+    glib::set_application_name(page::APP);
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.set_version(env!("CARGO_PKG_VERSION"));
     app.connect_activate(|app| match app.windows().first() {

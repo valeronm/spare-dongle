@@ -8,15 +8,14 @@ use spare_dongle_desktop::model::{Action, HomeRow, HomeScreen, Screen};
 use spare_dongle_desktop::{page, text};
 
 use super::parts::{
-    Act, Live, Page, Rows, Words, boxed_list, leads_on, on_press, plain_row, set_class, words_of,
+    Act, Live, Page, Rows, Words, boxed_list, leads_on, on_press, plain_row, set_class,
 };
 
 type Show = Box<dyn Fn(&Words, &HomeScreen)>;
 
 pub(super) fn home(words: &Words, act: &Act, screen: &HomeScreen) -> Page {
     let banner = adw::Banner::new("");
-    let empty = screen.rows.is_empty();
-    let (page, show): (Page, Show) = if empty {
+    let (page, show): (Page, Show) = if screen.rows.is_empty() {
         nothing_paired(words, act)
     } else {
         devices(words, act)
@@ -30,12 +29,10 @@ pub(super) fn home(words: &Words, act: &Act, screen: &HomeScreen) -> Page {
         show(words, screen);
     };
     show(words, screen);
-    page.updated(move |screen| match screen {
-        Screen::Home(home) if home.rows.is_empty() == empty => {
-            show(&words_of(screen), home);
-            true
+    page.updated(move |words, screen| {
+        if let Screen::Home(screen) = screen {
+            show(words, screen);
         }
-        _ => false,
     })
 }
 

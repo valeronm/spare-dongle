@@ -14,7 +14,7 @@ mod shown {
 
     use spare_dongle_app_windows::window::{self, Shown};
     use spare_dongle_desktop::model::Screen;
-    use spare_dongle_desktop::testing::{Drawing, drawings};
+    use spare_dongle_desktop::testing::{Drawing, drawing_named, drawings};
     use windows_reactor::*;
 
     pub fn run() {
@@ -75,8 +75,7 @@ mod shown {
     }
 
     fn drawing(name: &str) -> Drawing {
-        let named = drawings().into_iter().find(|drawing| drawing.name == name);
-        named.unwrap_or_else(|| std::process::exit(2))
+        drawing_named(name).unwrap_or_else(|| std::process::exit(2))
     }
 
     impl Component for Program {

@@ -205,6 +205,10 @@ pub fn drawings() -> Vec<Drawing> {
     drawings
 }
 
+pub fn drawing_named(name: &str) -> Option<Drawing> {
+    drawings().into_iter().find(|drawing| drawing.name == name)
+}
+
 fn drawing(name: impl Into<String>, screens: impl Into<Vec<Screen>>) -> Drawing {
     Drawing {
         name: name.into(),
