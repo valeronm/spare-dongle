@@ -1,6 +1,11 @@
-# Usage: check.ps1 -Dir <folder with the built programs> -Out <folder for the pictures>
+# Usage: check.ps1 -Dir <folder with screens.exe> -Zip <the app's archive>
+#        -Out <folder for the pictures>
 # Runs every check whatever the ones before it did, and fails at the end if any of them failed.
-param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string]$Out)
+param(
+  [Parameter(Mandatory)][string]$Dir,
+  [Parameter(Mandatory)][string]$Zip,
+  [Parameter(Mandatory)][string]$Out
+)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Native -Name Window -MemberDefinition @'
@@ -21,10 +26,17 @@ public struct Point { public int X; public int Y; }
     byte key, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern IntPtr GetSystemMenu(IntPtr window, bool revert);
 [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+[DllImport("user32.dll")] public static extern IntPtr SendMessage(
+    IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
 '@
 
 $screens = Join-Path $Dir 'screens.exe'
-$program = Join-Path $Dir 'spare-dongle-app-windows.exe'
+$archive = @(Get-Item $Zip)
+if ($archive.Count -ne 1) { throw "$($archive.Count) files match $Zip, not one" }
+# The program's own checks run it unpacked, to catch a file the archive lacks.
+$unpacked = Join-Path ([System.IO.Path]::GetTempPath()) ([System.IO.Path]::GetRandomFileName())
+Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $unpacked
+$program = Join-Path $unpacked $archive[0].BaseName 'SpareDongle.exe'
 $Out = (New-Item -ItemType Directory -Force $Out).FullName
 $failed = [System.Collections.Generic.List[string]]::new()
 
@@ -474,7 +486,31 @@ Check-Screen 'Writing closes once it ends' @('writing-setup', 'light', '--writin
   Assert-Closes $app
 }
 
+Check 'The program has its name and version' {
+  $about = (Get-Item $program).VersionInfo
+  $version = $archive[0].BaseName -replace '^spare-dongle-app-(.+)-x86_64-windows$', '$1'
+  $expected = [ordered]@{
+    ProductName = 'SpareDongle'; FileDescription = 'SpareDongle'; ProductVersion = $version
+  }
+  foreach ($field in $expected.Keys) {
+    if ($about.$field -ne $expected[$field]) {
+      throw "its $field is '$($about.$field)', not '$($expected[$field])'"
+    }
+  }
+}
 $running = Start-Program $program
+Check 'The window has its icon' {
+  Wait-Windows $running
+  Assert-Shown $running
+  $getIcon = 0x7F
+  foreach ($size in @{ Name = 'small'; Id = 0 }, @{ Name = 'big'; Id = 1 }) {
+    $set = Wait-Until {
+      [Native.Window]::SendMessage(
+        $running.MainWindowHandle, $getIcon, [IntPtr]$size.Id, [IntPtr]::Zero) -ne [IntPtr]::Zero
+    }
+    if (-not $set) { throw "the window has no $($size.Name) icon" }
+  }
+}
 Check 'A second start brings the window back' {
   Wait-Windows $running
   Assert-Shown $running
@@ -497,6 +533,7 @@ Check 'The app closes' {
   Assert-Closes $running
 }
 Stop-Program $running
+Remove-Item -Recurse $unpacked -ErrorAction SilentlyContinue
 "The rest took $([int]$clock.Elapsed.TotalSeconds) seconds"
 
 if ($failed.Count) {

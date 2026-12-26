@@ -225,8 +225,33 @@ jobs:
           name: app-linux
           path: spare-dongle-app-*.tar.gz
 
+  app-windows:
+    needs: [check, bundle]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Links the C runtime in, so the app runs without the Visual C++ redistributable.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install "${{ needs.check.outputs.rust }}" --profile minimal
+          rustup default "${{ needs.check.outputs.rust }}"
+      - uses: actions/download-artifact@v8
+        with:
+          name: images
+      # Nothing checks a cached copy of Microsoft's runtime, so a release downloads its own.
+      - run: SPARE_DONGLE_IMAGES="$PWD/images.tar.xz" tools/build-windows-app.sh
+      - run: tools/pack-windows-app.sh target/release .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-windows
+          path: spare-dongle-app-*.zip
+
   publish:
-    needs: [ci, check, bootloader, firmware, reproducible, tool-linux, tool-macos, tool-windows, app-linux]
+    needs: [ci, check, bootloader, firmware, reproducible, tool-linux, tool-macos, tool-windows, app-linux, app-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -254,6 +279,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: app-linux
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-windows
           path: dist
       - uses: actions/download-artifact@v8
         with:
