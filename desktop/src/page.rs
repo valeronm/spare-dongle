@@ -1,5 +1,6 @@
 //! What each screen says and what can be pressed on it, free of any toolkit.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use diagclient::protocol::{DeviceKind, HeardDevice, PRO_MICRO, Protocol, SUPER52840, ZephyrBoard};
@@ -21,6 +22,8 @@ pub enum System {
 pub struct Page {
     /// The window's title while it shows.
     pub title: &'static str,
+    /// Above the heading.
+    pub picture: Option<Picture>,
     pub heading: Option<String>,
     /// In reading order.
     pub texts: Vec<String>,
@@ -34,17 +37,25 @@ pub struct Page {
     pub folded: Option<Folded>,
     /// Stays at the top while the page scrolls.
     pub banner: Option<&'static str>,
-    /// Beside a spinner.
     pub waiting: Option<String>,
+    /// Once a pairing stopped, what happened and what to do, in place of the time left.
+    pub stopped: Option<[&'static str; 2]>,
     /// Its own buttons lead away from it, so the window shows no Back at the top.
     pub own_back: bool,
     /// It offers to add a device at the top.
     pub adds: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picture {
+    Dongle,
+    Warning,
+    Paired,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Press {
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     pub does: Does,
     pub enabled: bool,
 }
@@ -132,16 +143,20 @@ pub fn suits(protocol: Protocol) -> &'static str {
 }
 
 impl Press {
-    fn new(label: &'static str, does: Does) -> Press {
+    fn new(label: impl Into<Cow<'static, str>>, does: Does) -> Press {
         Press {
-            label,
+            label: label.into(),
             does,
             enabled: true,
         }
     }
 
-    fn act(label: &'static str, action: Action) -> Press {
+    fn act(label: impl Into<Cow<'static, str>>, action: Action) -> Press {
         Press::new(label, Does::Act(action))
+    }
+
+    pub fn leads_back(&self) -> bool {
+        self.does == Does::Act(Action::Back)
     }
 }
 
@@ -149,6 +164,7 @@ impl Page {
     fn bare(title: &'static str) -> Page {
         Page {
             title,
+            picture: None,
             heading: None,
             texts: Vec::new(),
             steps: Vec::new(),
@@ -159,6 +175,7 @@ impl Page {
             folded: None,
             banner: None,
             waiting: None,
+            stopped: None,
             own_back: false,
             adds: false,
         }
@@ -181,7 +198,7 @@ impl Page {
         self
     }
 
-    fn link(mut self, label: &'static str, action: Action) -> Page {
+    fn link(mut self, label: impl Into<Cow<'static, str>>, action: Action) -> Page {
         self.links.push(Press::act(label, action));
         self
     }
@@ -191,7 +208,13 @@ impl Page {
         self
     }
 
+    fn picture(mut self, picture: Picture) -> Page {
+        self.picture = Some(picture);
+        self
+    }
+
     fn retry(mut self, present: bool) -> Page {
+        self.picture = Some(Picture::Warning);
         self.own_back = true;
         let try_again = Press {
             enabled: present,
@@ -204,6 +227,7 @@ impl Page {
 pub fn page(screen: &Screen, system: System) -> Page {
     match screen {
         Screen::PlugIn => Page::new(APP, "Plug in your dongle")
+            .picture(Picture::Dongle)
             .text("A new board or one that already runs SpareDongle.")
             .link("My board is plugged in but not found", Action::OpenHelp),
         Screen::NotFoundHelp => Page {
@@ -246,6 +270,7 @@ pub fn page(screen: &Screen, system: System) -> Page {
             })
         }
         Screen::Ended { writing } => Page::new(APP, "The app stopped working")
+            .picture(Picture::Warning)
             .text(if *writing {
                 "The board may not be finished. Leave it plugged in, close this window and open \
                  SpareDongle again to finish it."
@@ -260,10 +285,12 @@ pub fn page(screen: &Screen, system: System) -> Page {
         } => write_failed(*setup, failure, *present),
         Screen::UpdateApp => update_app(system),
         Screen::CantUse { .. } => cant_use(system),
-        Screen::CantList { .. } => Page::new(APP, "Can’t look for boards").text(
-            "Your computer doesn’t let the app see what is plugged in. The app keeps trying and \
-             goes on by itself. If this page stays, restart the computer.",
-        ),
+        Screen::CantList { .. } => Page::new(APP, "Can’t look for boards")
+            .picture(Picture::Warning)
+            .text(
+                "Your computer doesn’t let the app see what is plugged in. The app keeps trying \
+                 and goes on by itself. If this page stays, restart the computer.",
+            ),
         Screen::Starting => Page::new(APP, "Getting ready")
             .text("This takes a few seconds.")
             .waiting("Looking for the dongle"),
@@ -344,6 +371,7 @@ fn access(installing: bool, failed: Option<&AccessFailure>) -> Page {
                 .main(copy())
         },
         Some(AccessFailure::Failed { .. }) => page("Access could not be allowed")
+            .picture(Picture::Warning)
             .text(
                 "Something went wrong on your computer. Try again, and if it keeps failing, ask \
                  the person who manages this computer.",
@@ -481,14 +509,8 @@ fn connection(screen: &ConnectionScreen) -> Page {
             .main(Press::act("Continue", Action::Continue));
     }
     let keeps = screen.chosen == screen.running;
-    let label = match (keeps, screen.chosen) {
-        (true, Protocol::Bluetooth) => "Keep Bluetooth",
-        (true, Protocol::Unifying) => "Keep Unifying",
-        (true, Protocol::Nuphy) => "Keep NuPhy 2.4G",
-        (false, Protocol::Bluetooth) => "Switch to Bluetooth",
-        (false, Protocol::Unifying) => "Switch to Unifying",
-        (false, Protocol::Nuphy) => "Switch to NuPhy 2.4G",
-    };
+    let verb = if keeps { "Keep" } else { "Switch to" };
+    let label = format!("{verb} {}", text::connection_word(screen.chosen));
     let mut page = Page::bare(CONNECTION).main(Press::act(label, Action::ConfirmSwitch));
     page.texts
         .extend(text::stops(&screen.stops, screen.running));
@@ -540,14 +562,9 @@ fn pair(screen: &PairScreen) -> Page {
     }
 }
 
-/// Waiting for a device, or stopped without one.
-fn listening(protocol: Protocol) -> Page {
-    let (heading, help) = match protocol {
-        Protocol::Bluetooth => ("Pair your device", "My device isn’t listed"),
-        Protocol::Unifying => ("Pair your Logitech device", "It doesn’t pair"),
-        Protocol::Nuphy => ("Pair your NuPhy keyboard", "It doesn’t pair"),
-    };
-    let steps = match protocol {
+/// How to make a device ready to pair.
+pub fn pairing_steps(protocol: Protocol) -> Vec<&'static str> {
+    match protocol {
         Protocol::Bluetooth => vec![
             "If it can remember several computers, choose a free place on it.",
             "Put it in pairing mode. Its manual says how.",
@@ -561,9 +578,17 @@ fn listening(protocol: Protocol) -> Page {
             "Switch it to 2.4G.",
             HOLD_KEYS,
         ],
+    }
+}
+
+fn listening(protocol: Protocol) -> Page {
+    let (heading, help) = match protocol {
+        Protocol::Bluetooth => ("Pair your device", "My device isn’t listed"),
+        Protocol::Unifying => ("Pair your Logitech device", "It doesn’t pair"),
+        Protocol::Nuphy => ("Pair your NuPhy keyboard", "It doesn’t pair"),
     };
     Page {
-        steps,
+        steps: pairing_steps(protocol),
         ..Page::new(PAIR, heading).link(help, Action::OpenHelp)
     }
 }
@@ -581,7 +606,10 @@ fn stopped(protocol: Protocol, why: &Stopped) -> Page {
         ),
         Stopped::Other(_) => ("The dongle can’t pair now", text::TRY_THEN_REPLUG),
     };
-    let mut page = listening(protocol).text(what).text(todo);
+    let mut page = Page {
+        stopped: Some([what, todo]),
+        ..listening(protocol)
+    };
     if *why == Stopped::ListFull {
         page.steps.clear();
         page.links.clear();
@@ -657,6 +685,7 @@ fn try_it(name: Option<&str>, kind: DeviceKind, another: bool) -> Page {
         ),
     };
     let mut page = Page::new(PAIR, heading)
+        .picture(Picture::Paired)
         .text(todo)
         .main(Press::act("Done", Action::Done));
     page.own_back = true;
@@ -677,11 +706,7 @@ fn home(screen: &HomeScreen) -> Page {
     if !screen.rows.is_empty() {
         return page;
     }
-    let connection = match screen.connection {
-        Protocol::Bluetooth => "Connection: Bluetooth",
-        Protocol::Unifying => "Connection: Logitech Unifying",
-        Protocol::Nuphy => "Connection: NuPhy 2.4G",
-    };
+    let connection = format!("{CONNECTION}: {}", text::connection_name(screen.connection));
     page.heading = Some("No devices yet".into());
     page.text("Pair a keyboard or a mouse to use it with this dongle.")
         .main(Press::act(ADD_DEVICE, Action::AddDevice))
@@ -758,6 +783,9 @@ pub fn details(screen: &Screen) -> Option<&str> {
 
 /// What a screen reader is told of the control that takes the focus.
 pub fn aloud(page: &Page) -> String {
+    if let Some(stopped) = &page.stopped {
+        return stopped.join(" ");
+    }
     let texts = page.texts.iter().map(String::as_str);
     let steps = page.steps.iter().map(|step| step_aloud(step));
     let facts = page.facts.iter().flat_map(|(what, why)| [*what, *why]);
@@ -900,9 +928,9 @@ mod tests {
         page.main.iter().chain(&page.links).chain(folded)
     }
 
-    fn labels(page: &Page) -> (Option<&'static str>, Vec<&'static str>) {
-        let main = page.main.as_ref().map(|press| press.label);
-        (main, page.links.iter().map(|press| press.label).collect())
+    fn labels(page: &Page) -> (Option<&str>, Vec<&str>) {
+        let main = page.main.as_ref().map(|press| &*press.label);
+        (main, page.links.iter().map(|press| &*press.label).collect())
     }
 
     fn linux(screen: Screen) -> Page {
@@ -914,7 +942,7 @@ mod tests {
         for (name, screen) in screens() {
             let page = page(&screen, System::Windows);
             let more = [page.note, page.banner, page.waiting.as_deref()];
-            let labels = presses(&page).map(|press| press.label);
+            let labels = presses(&page).map(|press| &*press.label);
             let said = more
                 .into_iter()
                 .flatten()
@@ -947,7 +975,7 @@ mod tests {
     #[test]
     fn windows_sends_the_user_to_download_the_new_app() {
         let download = Press {
-            label: "Download",
+            label: "Download".into(),
             does: Does::Open("https://github.com/valeronm/spare-dongle/releases/latest"),
             enabled: true,
         };
@@ -1089,7 +1117,7 @@ mod tests {
                 convert: false,
             });
             let main = page.main.unwrap();
-            assert_eq!((main.label, main.enabled), ("Set Up", chosen.is_some()));
+            assert_eq!((&*main.label, main.enabled), ("Set Up", chosen.is_some()));
         }
     }
 
@@ -1110,10 +1138,40 @@ mod tests {
             labels(&ran_out),
             (Some("Try Again"), vec!["My device isn’t listed"])
         );
-        assert_eq!(
-            ran_out.texts,
-            ["The time ran out", "Try again and follow the steps."]
-        );
+    }
+
+    #[test]
+    fn a_stopped_pairing_reads_only_what_happened_and_what_to_do() {
+        let ran_out = drawings()
+            .into_iter()
+            .filter(|drawing| drawing.name.starts_with("pair-ran-out-"));
+        let mut seen = 0;
+        for mut drawing in ran_out {
+            let (name, page) = (drawing.name, linux(drawing.screens.pop().unwrap()));
+            let said = "The time ran out Try again and follow the steps.";
+            assert_eq!(aloud(&page), said, "{name}");
+            assert!(page.texts.is_empty(), "{name}");
+            assert!(!page.steps.is_empty(), "{name}");
+            seen += 1;
+        }
+        assert_eq!(seen, OFFERED.len());
+    }
+
+    #[test]
+    fn a_failure_warns_and_only_the_first_and_the_last_page_have_a_photo_or_a_check_mark() {
+        for (name, screen) in screens() {
+            let warns = ["access-failed", "cant-list", "ended", "failed-", "switch-"];
+            let picture = if name == "plug-in" {
+                Some(Picture::Dongle)
+            } else if name.starts_with("try-") {
+                Some(Picture::Paired)
+            } else if warns.iter().any(|start| name.starts_with(start)) {
+                Some(Picture::Warning)
+            } else {
+                None
+            };
+            assert_eq!(linux(screen).picture, picture, "{name}");
+        }
     }
 
     #[test]

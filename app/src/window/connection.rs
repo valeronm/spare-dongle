@@ -1,34 +1,20 @@
 use adw::prelude::*;
 use diagclient::protocol::Protocol;
-use spare_dongle_desktop::model::{Action, ConnectionScreen, Screen, Trouble};
-use spare_dongle_desktop::text;
+use spare_dongle_desktop::model::{Action, ConnectionScreen, Screen};
+use spare_dongle_desktop::{page, text};
 
 use super::parts::{
-    Act, Details, Page, Placed, Retry, boxed_list, dim, main_button, set_class, waiting,
-    warning_icon,
+    Act, Details, Page, Placed, Retry, Words, boxed_list, dim, main_button, set_class, text_of,
+    words_of,
 };
 
-const CONNECTION: &str = "Connection";
-
-/// In the order they are offered.
-const OFFERED: [Protocol; 3] = [Protocol::Bluetooth, Protocol::Unifying, Protocol::Nuphy];
-
-fn suits(protocol: Protocol) -> &'static str {
-    match protocol {
-        Protocol::Bluetooth => "Keyboards and mice from any maker, up to four connected at once",
-        Protocol::Unifying => "Logitech devices with the orange Unifying logo, up to six",
-        Protocol::Nuphy => "One NuPhy keyboard with QMK, such as the Air75 V2",
-    }
-}
-
-pub(super) fn first_choice(act: &Act, chosen: Protocol) -> Page {
+pub(super) fn first_choice(words: &Words, act: &Act, chosen: Protocol) -> Page {
     let radios = Radios::new(act, chosen);
-    let go_on = main_button("Continue", act, Action::Continue);
     radios.list.set_margin_bottom(6);
-    Page::new("Set Up", "How will your devices connect?")
-        .text("The dongle uses one connection at a time. You can change it later.")
+    Page::new(words)
+        .texts(words)
         .add(&radios.list)
-        .add(&go_on)
+        .add(&main_button(words, act))
         .first(radios.row(chosen))
         .updated(move |screen| match screen {
             Screen::Connection(screen) if screen.first => {
@@ -39,42 +25,33 @@ pub(super) fn first_choice(act: &Act, chosen: Protocol) -> Page {
         })
 }
 
-pub(super) fn choice(act: &Act, screen: &ConnectionScreen) -> Page {
+pub(super) fn choice(words: &Words, act: &Act, screen: &ConnectionScreen) -> Page {
     let radios = Radios::new(act, screen.chosen);
     let stops = dim("");
-    let switch = main_button("", act, Action::ConfirmSwitch);
-    let page = Page::bare(CONNECTION)
+    let switch = main_button(words, act);
+    let page = Page::new(words)
         .at_top()
         .add(&radios.list)
         .add(&stops)
         .add(&switch)
         .told(&switch, &[&stops])
         .first(radios.row(screen.chosen));
-    let show = move |screen: &ConnectionScreen| {
+    let show = move |words: &Words, screen: &ConnectionScreen| {
         for (protocol, row, _) in &radios.rows {
-            let runs = *protocol == screen.running;
-            set_class(row, "connected", runs);
-            if runs {
-                row.set_subtitle(&text::in_use(screen.paired));
-            } else {
-                row.set_subtitle(suits(*protocol));
-            }
+            set_class(row, "connected", *protocol == screen.running);
+            row.set_subtitle(&page::connection_subtitle(screen, *protocol));
         }
         radios.choose(screen.chosen);
-        let stopping = text::stops(&screen.stops, screen.running);
-        stops.set_visible(stopping.is_some());
-        stops.set_label(&stopping.unwrap_or_default());
-        let to = text::connection_word(screen.chosen);
-        switch.set_label(&if screen.chosen == screen.running {
-            format!("Keep {to}")
-        } else {
-            format!("Switch to {to}")
-        });
+        stops.set_visible(!words.texts.is_empty());
+        stops.set_label(text_of(words));
+        if let Some(main) = &words.main {
+            switch.set_label(&main.label);
+        }
     };
-    show(screen);
+    show(words, screen);
     page.updated(move |screen| match screen {
-        Screen::Connection(screen) if !screen.first => {
-            show(screen);
+        Screen::Connection(connection) if !connection.first => {
+            show(&words_of(screen), connection);
             true
         }
         _ => false,
@@ -90,7 +67,7 @@ impl Radios {
     fn new(act: &Act, chosen: Protocol) -> Radios {
         let list = boxed_list();
         let group = gtk::CheckButton::new();
-        let rows = OFFERED
+        let rows = page::OFFERED
             .map(|protocol| {
                 let radio = gtk::CheckButton::builder()
                     .valign(gtk::Align::Center)
@@ -106,7 +83,7 @@ impl Radios {
                     .activatable(true)
                     .accessible_role(gtk::AccessibleRole::Radio)
                     .title(text::connection_name(protocol))
-                    .subtitle(suits(protocol))
+                    .subtitle(page::suits(protocol))
                     .build();
                 row.add_suffix(&radio);
                 let act = act.clone();
@@ -139,48 +116,34 @@ impl Radios {
     }
 }
 
-pub(super) fn switching(to: Protocol) -> Page {
-    let to = text::connection_word(to);
-    Page::new(CONNECTION, "Changing the connection")
-        .text(&format!(
-            "The dongle restarts to use {to}. Leave it plugged in."
-        ))
-        .add(&waiting("Waiting for the dongle"))
+pub(super) fn switching(words: &Words) -> Page {
+    Page::new(words).texts(words).waiting(words)
 }
 
 pub(super) fn switch_failed(
+    words: &Words,
     act: &Act,
     placed: &Placed,
+    details: Option<&str>,
     to: Protocol,
-    trouble: Option<&Trouble>,
-    present: bool,
 ) -> Page {
-    let refused = |trouble: Option<&Trouble>| trouble.is_some_and(Trouble::refused);
-    let (heading, todo) = text::switch_failed(to, refused(trouble), present);
-    let todo = dim(&todo);
-    let retry = Retry::new(act, placed, present);
-    let details = Details::new(trouble.and_then(Trouble::details));
-    let page = Page::new(CONNECTION, heading);
+    let todo = dim(text_of(words));
+    let retry = Retry::new(words, act, placed);
+    let details = Details::new(details);
+    let page = Page::new(words);
     let title = page.heading();
-    page.above(&warning_icon())
-        .said(todo.clone())
+    page.said(todo.clone())
         .add(&retry.widget)
         .add(&details.widget)
         .first(&retry.try_again)
         .first(&retry.back)
-        .own_back()
         .updated(move |screen| match screen {
-            Screen::SwitchFailed {
-                to: t,
-                trouble,
-                present,
-            } if *t == to => {
-                let trouble = trouble.as_ref();
-                let (heading, text) = text::switch_failed(to, refused(trouble), *present);
-                title.set_label(heading);
-                todo.set_label(&text);
-                retry.show(*present);
-                details.show(trouble.and_then(Trouble::details));
+            Screen::SwitchFailed { to: t, .. } if *t == to => {
+                let words = words_of(screen);
+                title.set_label(words.heading.as_deref().unwrap_or_default());
+                todo.set_label(text_of(&words));
+                retry.show(&words);
+                details.show(page::details(screen));
                 true
             }
             _ => false,

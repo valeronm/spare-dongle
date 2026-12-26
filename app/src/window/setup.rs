@@ -1,40 +1,29 @@
 use adw::prelude::*;
 use diagclient::protocol::{PRO_MICRO, SUPER52840, ZephyrBoard};
-use gtk::{gdk, glib};
-use spare_dongle_desktop::model::{
-    AccessFailure, Action, BoardRow, BoardState, Screen, WriteFailure,
-};
+use spare_dongle_desktop::model::{Action, BoardRow, Screen, WriteFailure};
+use spare_dongle_desktop::page::{self, Does};
 use spare_dongle_desktop::{photos, text};
-use spare_dongle_host::board::{also_sold_as, display_name};
+use spare_dongle_host::board::display_name;
 
 use super::parts::{
-    Act, Details, Page, Placed, Retry, Rows, TRY_AGAIN, command, dim, folded, leads_on, link,
-    main_button, note, plain_row, waiting, warning_icon,
+    Act, Details, Page, Placed, Retry, Rows, Words, command, dim, folded, leads_on, link,
+    main_button, note, photo, plain_row, text_of, words_of,
 };
 
-const SET_UP: &str = "Set Up";
-const UPDATE: &str = "Update";
-
-pub(super) fn plug_in(act: &Act) -> Page {
-    let help = link(
-        "My board is plugged in but not found",
-        act,
-        Action::OpenHelp,
-    );
-    Page::new("SpareDongle", "Plug in your dongle")
-        .above(&photo(photos::HOLYIOT, 100, 132))
-        .text("A new board or one that already runs SpareDongle.")
-        .add(&help)
-        .first(&help)
+pub(super) fn plug_in(words: &Words, act: &Act) -> Page {
+    let mut page = Page::new(words).texts(words);
+    for press in &words.links {
+        let help = link(press, act);
+        page = page.add(&help).first(&help);
+    }
+    page
 }
 
-pub(super) fn starting() -> Page {
-    Page::new("SpareDongle", "Getting ready")
-        .text("This takes a few seconds.")
-        .add(&waiting("Looking for the dongle"))
+pub(super) fn starting(words: &Words) -> Page {
+    Page::new(words).texts(words).waiting(words)
 }
 
-pub(super) fn boards(act: &Act, rows: &[BoardRow]) -> Page {
+pub(super) fn boards(words: &Words, act: &Act, rows: &[BoardRow]) -> Page {
     let shown = Rows::new();
     let act = act.clone();
     let row = move |serial: &Option<String>| {
@@ -52,14 +41,12 @@ pub(super) fn boards(act: &Act, rows: &[BoardRow]) -> Page {
             &row,
             |row, board| {
                 row.set_title(&text::board_name(&board.names));
-                row.set_subtitle(&subtitle(board));
+                row.set_subtitle(&page::board_subtitle(board));
             },
         );
     };
     show(&shown, rows);
-    let mut page = Page::new("SpareDongle", "Choose a board")
-        .text("Pick the one you want to use or set up.")
-        .add(&shown.list);
+    let mut page = Page::new(words).texts(words).add(&shown.list);
     if let Some(row) = shown.first() {
         page = page.first(&row);
     }
@@ -72,122 +59,38 @@ pub(super) fn boards(act: &Act, rows: &[BoardRow]) -> Page {
     })
 }
 
-fn subtitle(board: &BoardRow) -> String {
-    let state = match board.state {
-        BoardState::Starting => "Getting ready",
-        BoardState::Working => "Ready to use",
-        BoardState::UpdateAvailable => "Update available",
-        BoardState::NeedsSetup => "Not set up yet",
-        BoardState::NeedsAccess => "Needs your permission",
-        BoardState::CantUse => "Can’t be used",
-    };
-    match &board.serial_end {
-        Some(end) => format!("{state}, serial number ends in {end}"),
-        None => state.into(),
+pub(super) fn access(words: &Words, act: &Act, details: Option<&str>) -> Page {
+    let mut page = Page::new(words)
+        .texts(words)
+        .main(words, act)
+        .note(words)
+        .waiting(words);
+    if let Some(terminal) = &words.folded
+        && let Does::Copy(text) = &terminal.copy.does
+    {
+        let by_hand = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        by_hand.append(&dim(terminal.text));
+        let allow = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        allow.append(&command(text, &terminal.copy.label).0);
+        allow.append(&note(terminal.note));
+        by_hand.append(&allow);
+        page = page.add(&folded(terminal.show, terminal.hide, &by_hand).0);
     }
+    page.add(&Details::new(details).widget)
 }
-
-pub(super) fn access(act: &Act, installing: bool, failed: Option<&AccessFailure>) -> Page {
-    const ALLOW: &str = "Allow access to the dongle";
-    let page = |heading| Page::new("SpareDongle", heading);
-    let try_again = || main_button(TRY_AGAIN, act, Action::TryAgain);
-    if installing {
-        return page("Enter your password")
-            .text(
-                "Your computer asks for it in a window of its own. If you don’t see that window, \
-                 look behind this one.",
-            )
-            .add(&waiting("Waiting for the password window"));
-    }
-    match failed {
-        None => {
-            let allow = main_button("Allow…", act, Action::AllowAccess);
-            page(ALLOW)
-                .text(
-                    "Your computer blocks apps from using new USB devices. Allow it once and \
-                     SpareDongle can set up and update the dongle.",
-                )
-                .add(&allow)
-                .add(&note("You will be asked for your password."))
-                .first(&allow)
-        }
-        Some(AccessFailure::Refused) => {
-            const TERMINAL: &str = "Use a terminal instead";
-            let try_again = try_again();
-            let by_hand = gtk::Box::new(gtk::Orientation::Vertical, 6);
-            by_hand.append(&dim(
-                "Paste this command into a terminal and press Enter. It asks for your password.",
-            ));
-            by_hand.append(&allow_by_hand().0);
-            page("Access was not allowed")
-                .text(
-                    "The app can’t reach the dongle without it. If you don’t know the password, \
-                     ask the person who manages this computer.",
-                )
-                .add(&try_again)
-                .add(&folded(TERMINAL, "Hide the command", &by_hand).0)
-                .first(&try_again)
-        }
-        Some(AccessFailure::NoPkexec) => {
-            let (by_hand, copy) = allow_by_hand();
-            page(ALLOW)
-                .text(
-                    "Your computer blocks apps from using new USB devices. To allow it once, paste \
-                     this command into a terminal and press Enter. It asks for your password.",
-                )
-                .add(&by_hand)
-                .first(&copy)
-        }
-        Some(AccessFailure::Failed { details: why }) => {
-            let try_again = try_again();
-            page("Access could not be allowed")
-                .above(&warning_icon())
-                .text(
-                    "Something went wrong on your computer. Try again, and if it keeps failing, \
-                     ask the person who manages this computer.",
-                )
-                .add(&try_again)
-                .add(&Details::new(Some(why)).widget)
-                .first(&try_again)
-        }
-    }
-}
-
-/// The command that allows access, and the button that copies it.
-fn allow_by_hand() -> (gtk::Box, gtk::Button) {
-    let (command, copy) = command(&text::access_command());
-    let by_hand = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    by_hand.append(&command);
-    by_hand.append(&note("The app goes on by itself once it is allowed."));
-    (by_hand, copy)
-}
-
-const KEEP_PLUGGED_IN: &str = "Keep it plugged in until this is done. Unplugging it earlier can \
-     leave it unusable.";
 
 pub(super) fn set_up(
+    words: &Words,
     act: &Act,
     boards: &[ZephyrBoard],
     chosen: Option<&ZephyrBoard>,
     convert: bool,
 ) -> Page {
-    let set_up = main_button(SET_UP, act, Action::SetUp);
-    set_up.set_sensitive(chosen.is_some());
-    let mut page = match boards {
-        [only] => {
-            let heading = format!("Set up your {}", display_name(only));
-            Page::new(SET_UP, &heading)
-                .text("This puts SpareDongle on it, so your keyboard and mouse can use it.")
-                .first(&set_up)
-        }
-        _ => Page::new(SET_UP, "Which board is it?").text("Compare yours with the photos."),
-    };
-    if convert {
-        page = page.text(KEEP_PLUGGED_IN);
-    }
+    let page = Page::new(words).texts(words);
     if boards.len() == 1 {
-        return page.add(&set_up);
+        return page.main(words, act);
     }
+    let set_up = main_button(words, act);
     let cards = cards(act, boards);
     let choose = |cards: &[(ZephyrBoard, gtk::ToggleButton)], chosen: Option<&ZephyrBoard>| {
         for (board, card) in cards {
@@ -203,24 +106,24 @@ pub(super) fn set_up(
     for (_, card) in &cards {
         row.append(card);
     }
+    let mut page = page.add(&row);
     if let Some((_, card)) = cards.first() {
         page = page.first(card);
     }
     let boards = boards.to_vec();
-    page.add(&row)
-        .add(&set_up)
-        .updated(move |screen| match screen {
-            Screen::SetUp {
-                boards: b,
-                chosen,
-                convert: c,
-            } if (b, *c) == (&boards, convert) => {
-                choose(&cards, chosen.as_ref());
-                set_up.set_sensitive(chosen.is_some());
-                true
-            }
-            _ => false,
-        })
+    page.add(&set_up).updated(move |screen| match screen {
+        Screen::SetUp {
+            boards: b,
+            chosen,
+            convert: c,
+        } if (b, *c) == (&boards, convert) => {
+            choose(&cards, chosen.as_ref());
+            let main = words_of(screen).main;
+            set_up.set_sensitive(main.is_some_and(|main| main.enabled));
+            true
+        }
+        _ => false,
+    })
 }
 
 fn cards(act: &Act, boards: &[ZephyrBoard]) -> Vec<(ZephyrBoard, gtk::ToggleButton)> {
@@ -239,17 +142,12 @@ fn cards(act: &Act, boards: &[ZephyrBoard]) -> Vec<(ZephyrBoard, gtk::ToggleButt
 }
 
 fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
-    let name = display_name(board);
-    let (png, tell) = if *board == PRO_MICRO {
-        (Some(photos::PRO_MICRO), "No buttons.")
+    let png = if *board == PRO_MICRO {
+        Some(photos::PRO_MICRO)
     } else if *board == SUPER52840 {
-        (Some(photos::SUPER52840), "Has a reset button.")
+        Some(photos::SUPER52840)
     } else {
-        (None, "")
-    };
-    let tell = match also_sold_as(board) {
-        Some(other) => format!("{tell} Also sold as {other}."),
-        None => tell.to_string(),
+        None
     };
     let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
     if let Some(png) = png {
@@ -257,14 +155,14 @@ fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
     }
     content.append(
         &gtk::Label::builder()
-            .label(name)
+            .label(display_name(board))
             .margin_top(10)
             .css_classes(["heading"])
             .build(),
     );
     content.append(
         &gtk::Label::builder()
-            .label(&tell)
+            .label(page::board_tells(board))
             .wrap(true)
             .justify(gtk::Justification::Center)
             .margin_bottom(10)
@@ -275,73 +173,29 @@ fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
         .child(&content)
         .css_classes(["card", "board"])
         .build();
-    card.update_property(&[gtk::accessible::Property::Label(&format!("{name}. {tell}"))]);
+    card.update_property(&[gtk::accessible::Property::Label(&page::board_aloud(board))]);
     card
 }
 
-fn photo(png: &'static [u8], width: i32, height: i32) -> gtk::Overlay {
-    // A picture grows to its paintable's size, while an overlay keeps its child's.
-    let space = gtk::Box::builder()
-        .width_request(width)
-        .height_request(height)
-        .build();
-    let photo = gtk::Overlay::builder()
-        .child(&space)
-        .halign(gtk::Align::Center)
-        .margin_top(12)
-        .build();
-    let texture = gdk::Texture::from_bytes(&glib::Bytes::from_static(png));
-    let picture = gtk::Picture::builder()
-        .accessible_role(gtk::AccessibleRole::Presentation)
-        .build();
-    picture.set_paintable(texture.ok().as_ref());
-    photo.add_overlay(&picture);
-    photo
-}
-
-pub(super) const ASK_UPDATE: &str = "Update the dongle?";
-
-pub(super) fn update_warning(convert: bool) -> String {
-    const STOPS: &str = "Your keyboard and mouse stop working while it updates";
-    if convert {
-        format!("{STOPS}, and you may have to pair them again. {KEEP_PLUGGED_IN}")
-    } else {
-        format!("{STOPS}, then reconnect by themselves. Leave the dongle plugged in.")
-    }
-}
-
 /// Asks where no other screen could show without the update.
-pub(super) fn update_needed(act: &Act, convert: bool) -> Page {
-    let update = main_button(UPDATE, act, Action::Update);
-    Page::new(UPDATE, ASK_UPDATE)
-        .text("It runs a SpareDongle that is too old for this app.")
-        .text(&update_warning(convert))
-        .add(&update)
-        .first(&update)
+pub(super) fn update_needed(words: &Words, act: &Act) -> Page {
+    Page::new(words).texts(words).main(words, act)
 }
 
-pub(super) fn writing(setup: bool, percent: u8, convert: bool) -> Page {
-    let (title, heading) = if setup {
-        (SET_UP, "Setting up the board")
-    } else {
-        (UPDATE, "Updating the dongle")
-    };
+pub(super) fn writing(words: &Words, setup: bool, percent: u8, convert: bool) -> Page {
     let bar = gtk::ProgressBar::builder()
         .halign(gtk::Align::Center)
         .width_request(240)
         .margin_top(6)
         .margin_bottom(6)
         .build();
+    let heading = words.heading.as_deref().unwrap_or_default();
     bar.update_property(&[gtk::accessible::Property::Label(heading)]);
     let fill = |bar: &gtk::ProgressBar, percent| bar.set_fraction(f64::from(percent) / 100.0);
     fill(&bar, percent);
-    Page::new(title, heading)
+    Page::new(words)
         .add(&bar)
-        .text(if convert {
-            "Leave it plugged in, and don’t plug in another board until this is done."
-        } else {
-            "Leave it plugged in."
-        })
+        .texts(words)
         .updated(move |screen| match screen {
             Screen::Writing {
                 setup: s,
@@ -356,80 +210,35 @@ pub(super) fn writing(setup: bool, percent: u8, convert: bool) -> Page {
 }
 
 pub(super) fn write_failed(
+    words: &Words,
     act: &Act,
     placed: &Placed,
-    setup: bool,
-    failure: &WriteFailure,
-    present: bool,
+    details: Option<&str>,
+    (setup, failure): (bool, &WriteFailure),
 ) -> Page {
-    let (title, heading) = match (setup, failure) {
-        (true, WriteFailure::BrokeOff { .. }) => (SET_UP, "The setup didn’t finish"),
-        (false, WriteFailure::BrokeOff { .. }) => (UPDATE, "The update didn’t finish"),
-        (true, WriteFailure::Unchanged { .. }) => (SET_UP, "The setup didn’t work"),
-        (false, WriteFailure::Unchanged { .. }) => (UPDATE, "The update didn’t work"),
-        (true, WriteFailure::NotBack) => (SET_UP, "The board didn’t come back"),
-        (false, WriteFailure::NotBack) => (UPDATE, "The dongle didn’t come back"),
-    };
-    let what_to_do = dim(&failed_text(setup, failure, present));
-    let retry = Retry::new(act, placed, present);
-    let mut page = Page::new(title, heading)
-        .above(&warning_icon())
+    let what_to_do = dim(text_of(words));
+    let retry = Retry::new(words, act, placed);
+    let mut page = Page::new(words)
         .said(what_to_do.clone())
         .add(&retry.widget)
         .first(&retry.try_again)
         .first(&retry.back)
-        .own_back();
-    page = match failure {
-        WriteFailure::Unchanged { details: why } | WriteFailure::BrokeOff { details: why } => {
-            page.add(&Details::new(Some(why)).widget)
-        }
-        WriteFailure::NotBack => page.add(&gtk::LinkButton::with_label(
-            text::BOARDS_PAGE,
-            "About the boards",
-        )),
-    };
+        .add(&Details::new(details).widget);
+    for more in words.links.iter().filter(|press| !press.leads_back()) {
+        page = page.add(&link(more, act));
+    }
     let failure = failure.clone();
     page.updated(move |screen| match screen {
         Screen::WriteFailed {
             setup: s,
             failure: f,
-            present,
+            ..
         } if (*s, f) == (setup, &failure) => {
-            what_to_do.set_label(&failed_text(setup, &failure, *present));
-            retry.show(*present);
+            let words = words_of(screen);
+            what_to_do.set_label(text_of(&words));
+            retry.show(&words);
             true
         }
         _ => false,
     })
-}
-
-fn failed_text(setup: bool, failure: &WriteFailure, present: bool) -> String {
-    let it = if setup { "board" } else { "dongle" };
-    let state = match failure {
-        WriteFailure::BrokeOff { .. } if setup => "The board can’t be used until it does. ",
-        WriteFailure::BrokeOff { .. } => {
-            "Your keyboard and mouse can’t use the dongle until it does. "
-        }
-        WriteFailure::Unchanged { .. } => "Nothing on it has changed. ",
-        WriteFailure::NotBack => "",
-    };
-    let todo = match (failure, present) {
-        (WriteFailure::NotBack, false) => format!(
-            "{} If Try Again stays off, press Back and choose the {it}.",
-            text::replug(it)
-        ),
-        (_, false) => text::replug(it),
-        (WriteFailure::Unchanged { .. }, true) => {
-            format!("Try again. If it keeps failing, unplug the {it} and plug it back in.")
-        }
-        (_, true) => format!("Unplug the {it}, plug it back in, then try again."),
-    };
-    let blinks = match failure {
-        WriteFailure::NotBack => {
-            " If its light blinks three times over and over, it can only be repaired with a \
-             hardware programmer."
-        }
-        _ => "",
-    };
-    format!("{state}{todo}{blinks}")
 }

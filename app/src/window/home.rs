@@ -4,74 +4,63 @@ use std::rc::Rc;
 use adw::prelude::*;
 use diagclient::protocol::DeviceAddr;
 use gtk::{cairo, gio};
-use spare_dongle_desktop::model::{Action, HomeRow, HomeScreen, Screen, Trouble};
-use spare_dongle_desktop::text;
+use spare_dongle_desktop::model::{Action, HomeRow, HomeScreen, Screen};
+use spare_dongle_desktop::{page, text};
 
-use super::Question;
 use super::parts::{
-    Act, Page, Rows, TRY_AGAIN, boxed_list, leads_on, link, main_button, plain_row, set_class,
+    Act, Live, Page, Rows, Words, boxed_list, leads_on, on_press, plain_row, set_class, words_of,
 };
 
-const HOME: &str = "SpareDongle";
+type Show = Box<dyn Fn(&Words, &HomeScreen)>;
 
-/// Brings what a page shows up to date.
-type Show = Box<dyn Fn(&HomeScreen)>;
-
-pub(super) fn home(act: &Act, screen: &HomeScreen) -> Page {
-    let banner = adw::Banner::builder()
-        .title("The dongle’s radio didn’t start. Unplug it and plug it back in.")
-        .build();
+pub(super) fn home(words: &Words, act: &Act, screen: &HomeScreen) -> Page {
+    let banner = adw::Banner::new("");
     let empty = screen.rows.is_empty();
     let (page, show): (Page, Show) = if empty {
-        nothing_paired(act)
+        nothing_paired(words, act)
     } else {
-        devices(act)
+        devices(words, act)
     };
     let page = page.banner(&banner);
-    let show = move |screen: &HomeScreen| {
-        banner.set_revealed(screen.radio_failed);
-        show(screen);
+    let show = move |words: &Words, screen: &HomeScreen| {
+        if let Some(failure) = words.banner {
+            banner.set_title(failure);
+        }
+        banner.set_revealed(words.banner.is_some());
+        show(words, screen);
     };
-    show(screen);
-    page.adds().updated(move |screen| match screen {
-        Screen::Home(screen) if screen.rows.is_empty() == empty => {
-            show(screen);
+    show(words, screen);
+    page.updated(move |screen| match screen {
+        Screen::Home(home) if home.rows.is_empty() == empty => {
+            show(&words_of(screen), home);
             true
         }
         _ => false,
     })
 }
 
-fn nothing_paired(act: &Act) -> (Page, Show) {
-    let add = main_button("Add Device", act, Action::AddDevice);
-    let connection = link("", act, Action::ChangeConnection);
+fn nothing_paired(words: &Words, act: &Act) -> (Page, Show) {
+    let connection = Live::link(act);
     let update = UpdateRow::new(act);
     let list = boxed_list();
     list.append(&update.row);
-    let page = Page::new(HOME, "No devices yet")
-        .text("Pair a keyboard or a mouse to use it with this dongle.")
-        .add(&add)
-        .add(&connection)
-        .add(&list)
-        .first(&add);
-    let label = connection.child().and_downcast::<gtk::Label>();
-    let show = move |screen: &HomeScreen| {
-        if let Some(label) = &label {
-            label.set_label(&format!(
-                "Connection: {}",
-                text::connection_name(screen.connection)
-            ));
-        }
+    let page = Page::new(words)
+        .texts(words)
+        .main(words, act)
+        .add(&connection.button)
+        .add(&list);
+    let show = move |words: &Words, screen: &HomeScreen| {
+        connection.show(words.links.first());
         list.set_visible(screen.update.is_some());
         update.show(screen.update);
     };
     (page, Box::new(show))
 }
 
-fn devices(act: &Act) -> (Page, Show) {
+fn devices(words: &Words, act: &Act) -> (Page, Show) {
     let shown = Rows::new();
     let connection = plain_row();
-    connection.set_title("Connection");
+    connection.set_title(page::CONNECTION);
     connection.set_activatable(true);
     connection.add_suffix(&leads_on());
     let change = act.clone();
@@ -80,14 +69,14 @@ fn devices(act: &Act) -> (Page, Show) {
     let dongle = boxed_list();
     dongle.append(&connection);
     dongle.append(&update.row);
-    let page = Page::bare(HOME)
+    let page = Page::new(words)
         .at_top()
-        .add(&group("Devices"))
+        .add(&group(page::DEVICES))
         .add(&shown.list)
-        .add(&group("Dongle"))
+        .add(&group(page::DONGLE))
         .add(&dongle);
     let act = act.clone();
-    let show = move |screen: &HomeScreen| {
+    let show = move |_: &Words, screen: &HomeScreen| {
         shown.show(
             &screen.rows,
             |row| row.addr.clone(),
@@ -98,29 +87,6 @@ fn devices(act: &Act) -> (Page, Show) {
         update.show(screen.update);
     };
     (page, Box::new(show))
-}
-
-pub(super) fn forget(name: &str, trouble: Option<&Trouble>) -> Question {
-    let action = Action::Forget;
-    let Some(trouble) = trouble else {
-        return Question {
-            heading: format!("Forget {name}?"),
-            body: "It stops working through the dongle until you pair it again.".into(),
-            confirm: "Forget",
-            appearance: adw::ResponseAppearance::Destructive,
-            action,
-            details: None,
-        };
-    };
-    let (heading, body) = text::forget_failed(name, trouble.refused());
-    Question {
-        heading,
-        body,
-        confirm: TRY_AGAIN,
-        appearance: adw::ResponseAppearance::Suggested,
-        action,
-        details: trouble.details().map(str::to_string),
-    }
 }
 
 fn group(name: &str) -> gtk::Label {
@@ -139,28 +105,26 @@ struct UpdateRow {
 
 impl UpdateRow {
     fn new(act: &Act) -> UpdateRow {
+        let (title, _, press) = page::update_row(false);
         let update = gtk::Button::builder()
-            .label("Update")
+            .label(&*press.label)
             .valign(gtk::Align::Center)
             .build();
-        let act = act.clone();
-        update.connect_clicked(move |_| act(Action::AskUpdate));
+        on_press(&update, &press.does, act);
         let row = plain_row();
-        row.set_title("Update available");
+        row.set_title(title);
         row.add_suffix(&update);
         row.set_activatable_widget(Some(&update));
         row.set_focusable(false);
         UpdateRow { row }
     }
 
-    /// `update` is whether it converts the board, which may cost the pairings.
+    /// `update` is whether it converts the board.
     fn show(&self, update: Option<bool>) {
         self.row.set_visible(update.is_some());
-        self.row.set_subtitle(if update == Some(true) {
-            "You may have to pair your devices again"
-        } else {
-            "Keeps your paired devices"
-        });
+        if let Some(convert) = update {
+            self.row.set_subtitle(page::update_row(convert).1);
+        }
     }
 }
 
@@ -198,7 +162,7 @@ impl DeviceRow {
         let actions = gio::SimpleActionGroup::new();
         actions.add_action(&forget);
         let items = gio::Menu::new();
-        items.append(Some("Forget…"), Some("device.forget"));
+        items.append(Some(page::FORGET_ITEM), Some("device.forget"));
         let menu = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .menu_model(&items)
@@ -249,7 +213,7 @@ impl DeviceRow {
             self.percent.set_label(&format!("{percent}%"));
             set_class(&self.percent, "error", low);
         }
-        let more = format!("Menu of {}", device.name);
+        let more = page::device_menu(&device.name);
         self.menu
             .update_property(&[gtk::accessible::Property::Label(&more)]);
     }

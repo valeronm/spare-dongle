@@ -34,6 +34,10 @@
   `desktop/src/model` decides what an app shows and asks of the dongle, and uses no USB, threads or
   clock: the time comes in as an argument, so its tests need no board and no display.
   `desktop/src/worker.rs` is the only file that reaches USB, on a thread of its own.
+- `desktop/src/page.rs` holds the words of every page and question, their buttons and the rules for
+  when each shows, for the windows of all systems. A window holds layout, focus and drawing, and
+  takes everything it says from there or from `desktop/src/text.rs`, also when it updates a page in
+  place.
 - `app` is the desktop app for Linux, and only `app/src/window` and `app/src/main.rs` use GTK.
 - `app` stays out of the workspace's `default-members`, so `cargo test` and `mise run lint` need no
   GTK. It calls nothing newer than GTK 4.14, libadwaita 1.5 and GLib 2.80, the versions of Ubuntu

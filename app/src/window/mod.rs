@@ -12,9 +12,10 @@ use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use spare_dongle_desktop::model::{Action, Dialog, HomeScreen, Screen};
+use spare_dongle_desktop::model::{Action, Screen};
+use spare_dongle_desktop::page::{self, Question};
 
-use parts::{Act, Details, Page, Placed};
+use parts::{Act, Details, Page, Placed, words_of};
 
 pub struct Window(Rc<Inner>);
 
@@ -52,10 +53,10 @@ impl Window {
     /// `act` is called from inside GTK's signals, so it must not call `show`.
     pub fn new(app: &adw::Application, act: impl Fn(Action) + 'static) -> Window {
         let act: Act = Rc::new(act);
-        let title = adw::WindowTitle::new("SpareDongle", "");
+        let title = adw::WindowTitle::new(page::APP, "");
         let back = gtk::Button::builder()
             .icon_name("go-previous-symbolic")
-            .tooltip_text("Back")
+            .tooltip_text(page::BACK)
             .visible(false)
             .build();
         let to_back = act.clone();
@@ -64,7 +65,7 @@ impl Window {
         header.pack_start(&back);
         let add = gtk::Button::builder()
             .icon_name("list-add-symbolic")
-            .tooltip_text("Add Device")
+            .tooltip_text(page::ADD_DEVICE)
             .visible(false)
             .build();
         let to_add = act.clone();
@@ -75,7 +76,7 @@ impl Window {
         content.add_top_bar(&header);
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title("SpareDongle")
+            .title(page::APP)
             .default_width(460)
             .default_height(620)
             .width_request(360)
@@ -131,8 +132,8 @@ impl Window {
         inner.goes_back.set(goes_back);
         let mut shown = inner.shown.borrow_mut();
         if shown.as_ref().is_none_or(|s| s.screen != *screen) {
-            let question = Question::of(screen);
-            let asks = shown.as_ref().and_then(|s| Question::of(&s.screen)) != question;
+            let question = page::question(screen);
+            let asks = shown.as_ref().and_then(|s| page::question(&s.screen)) != question;
             if asks && let Some(answered) = inner.question.take() {
                 answered.force_close();
             }
@@ -166,52 +167,43 @@ impl Window {
 impl Inner {
     fn page(&self, screen: &Screen) -> Page {
         let (act, placed) = (&self.act, &self.placed);
+        let (words, details) = (&words_of(screen), page::details(screen));
         match screen {
-            Screen::PlugIn => setup::plug_in(act),
-            Screen::NotFoundHelp => help::not_found(),
-            Screen::Boards(rows) => setup::boards(act, rows),
-            Screen::Access { installing, failed } => {
-                setup::access(act, *installing, failed.as_ref())
-            }
+            Screen::PlugIn => setup::plug_in(words, act),
+            Screen::NotFoundHelp => help::not_found(words),
+            Screen::Boards(rows) => setup::boards(words, act, rows),
+            Screen::Access { .. } => setup::access(words, act, details),
             Screen::SetUp {
                 boards,
                 chosen,
                 convert,
-            } => setup::set_up(act, boards, chosen.as_ref(), *convert),
-            Screen::AskUpdate { convert } => setup::update_needed(act, *convert),
+            } => setup::set_up(words, act, boards, chosen.as_ref(), *convert),
+            Screen::AskUpdate { .. } => setup::update_needed(words, act),
             Screen::Writing {
                 setup,
                 percent,
                 convert,
-            } => setup::writing(*setup, *percent, *convert),
-            Screen::Ended { writing } => help::ended(*writing, &self.close_button()),
-            Screen::WriteFailed {
-                setup,
-                failure,
-                present,
-            } => setup::write_failed(act, placed, *setup, failure, *present),
-            Screen::UpdateApp => help::update_app(),
-            Screen::CantUse { details } => help::cant_use(details),
-            Screen::CantList { details } => help::cant_list(details),
-            Screen::Starting => setup::starting(),
-            Screen::Connection(screen) if screen.first => {
-                connection::first_choice(act, screen.chosen)
+            } => setup::writing(words, *setup, *percent, *convert),
+            Screen::Ended { .. } => help::ended(words, act),
+            Screen::WriteFailed { setup, failure, .. } => {
+                setup::write_failed(words, act, placed, details, (*setup, failure))
             }
-            Screen::Connection(screen) => connection::choice(act, screen),
-            Screen::Switching { to } => connection::switching(*to),
-            Screen::SwitchFailed {
-                to,
-                trouble,
-                present,
-            } => connection::switch_failed(act, placed, *to, trouble.as_ref(), *present),
-            Screen::Pair(screen) => pair::pair(act, placed, screen),
-            Screen::PairHelp(protocol) => pair::pair_help(act, *protocol),
-            Screen::TryIt {
-                name,
-                kind,
-                another,
-            } => pair::try_it(act, name.as_deref(), *kind, *another),
-            Screen::Home(screen) => home::home(act, screen),
+            Screen::UpdateApp => help::update_app(words, act),
+            Screen::CantUse { .. } => help::cant_use(words, details, act),
+            Screen::CantList { .. } => help::cant_list(words, details),
+            Screen::Starting => setup::starting(words),
+            Screen::Connection(screen) if screen.first => {
+                connection::first_choice(words, act, screen.chosen)
+            }
+            Screen::Connection(screen) => connection::choice(words, act, screen),
+            Screen::Switching { .. } => connection::switching(words),
+            Screen::SwitchFailed { to, .. } => {
+                connection::switch_failed(words, act, placed, details, *to)
+            }
+            Screen::Pair(screen) => pair::pair(words, act, placed, details, screen),
+            Screen::PairHelp(_) => pair::pair_help(words, act),
+            Screen::TryIt { kind, another, .. } => pair::try_it(words, act, *kind, *another),
+            Screen::Home(screen) => home::home(words, act, screen),
         }
     }
 
@@ -232,30 +224,23 @@ impl Inner {
         self.placed.set(true);
     }
 
-    fn close_button(&self) -> gtk::Button {
-        let close = gtk::Button::builder()
-            .label("Close")
-            .halign(gtk::Align::Center)
-            .css_classes(["pill", "suggested-action"])
-            .build();
-        let window = self.window.downgrade();
-        close.connect_clicked(move |_| {
-            if let Some(window) = window.upgrade() {
-                window.close();
-            }
-        });
-        close
-    }
-
     fn ask(self: &Rc<Self>, question: Question) {
         const CANCEL: &str = "cancel";
         const CONFIRM: &str = "confirm";
         let dialog = adw::AlertDialog::new(Some(&question.heading), Some(&question.body));
-        dialog.add_responses(&[(CANCEL, "Cancel"), (CONFIRM, question.confirm)]);
-        dialog.set_response_appearance(CONFIRM, question.appearance);
-        dialog.set_default_response(Some(match question.appearance {
-            adw::ResponseAppearance::Destructive => CANCEL,
-            _ => CONFIRM,
+        dialog.add_responses(&[(CANCEL, page::CANCEL), (CONFIRM, question.confirm)]);
+        dialog.set_response_appearance(
+            CONFIRM,
+            if question.destructive {
+                adw::ResponseAppearance::Destructive
+            } else {
+                adw::ResponseAppearance::Suggested
+            },
+        );
+        dialog.set_default_response(Some(if question.cancel_is_default() {
+            CANCEL
+        } else {
+            CONFIRM
         }));
         dialog.set_close_response(CANCEL);
         if let Some(details) = &question.details {
@@ -274,40 +259,6 @@ impl Inner {
         });
         dialog.present(Some(&self.window));
         self.question.replace(Some(dialog));
-    }
-}
-
-/// Asked over Home.
-#[derive(PartialEq)]
-struct Question {
-    heading: String,
-    body: String,
-    confirm: &'static str,
-    appearance: adw::ResponseAppearance,
-    action: Action,
-    details: Option<String>,
-}
-
-impl Question {
-    fn of(screen: &Screen) -> Option<Question> {
-        let Screen::Home(HomeScreen {
-            dialog: Some(dialog),
-            ..
-        }) = screen
-        else {
-            return None;
-        };
-        Some(match dialog {
-            Dialog::Update { convert } => Question {
-                heading: setup::ASK_UPDATE.into(),
-                body: setup::update_warning(*convert),
-                confirm: "Update",
-                appearance: adw::ResponseAppearance::Suggested,
-                action: Action::Update,
-                details: None,
-            },
-            Dialog::Forget { name, trouble } => home::forget(name, trouble.as_ref()),
-        })
     }
 }
 

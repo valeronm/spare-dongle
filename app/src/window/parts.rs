@@ -5,23 +5,33 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{glib, pango};
+use gtk::{gdk, gio, glib, pango};
 use spare_dongle_desktop::model::{Action, Screen};
+use spare_dongle_desktop::page::{self, Does, Picture, Press, System};
+use spare_dongle_desktop::photos;
+
+pub(super) use spare_dongle_desktop::page::Page as Words;
 
 pub(super) type Act = Rc<dyn Fn(Action)>;
 
 /// Whether the focus is where the app put it, so moving it on takes nothing from the user.
 pub(super) type Placed = Rc<Cell<bool>>;
 
+pub(super) fn words_of(screen: &Screen) -> Words {
+    page::page(screen, System::Linux)
+}
+
+/// Only for a page with no more than one text.
+pub(super) fn text_of(words: &Words) -> &str {
+    words.texts.first().map_or("", String::as_str)
+}
+
 pub(super) struct Page {
-    /// The window's title while it shows.
     pub(super) title: &'static str,
     pub(super) widget: gtk::Widget,
     /// The first of these that can takes the focus.
     pub(super) first: Vec<gtk::Widget>,
-    /// It has a button of its own that leads back, so the header bar shows none.
     pub(super) own_back: bool,
-    /// The header bar shows the button that adds a device.
     pub(super) adds: bool,
     body: gtk::Box,
     /// The heading, and what holds the focus for it.
@@ -34,18 +44,8 @@ pub(super) struct Page {
 }
 
 impl Page {
-    pub(super) fn new(title: &'static str, heading: &str) -> Page {
-        let label = self::heading(heading);
-        let read = read_out(&label);
-        read.set_focusable(false);
-        read.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
-        let mut page = Page::bare(title).add(&read);
-        page.texts.push(label.clone().upcast());
-        page.heading = Some((label, read));
-        page
-    }
-
-    pub(super) fn bare(title: &'static str) -> Page {
+    /// Adds only the picture and heading; the caller places the rest.
+    pub(super) fn new(words: &Words) -> Page {
         let body = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(12)
@@ -65,18 +65,31 @@ impl Page {
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&whole)
             .build();
-        Page {
-            title,
+        let mut page = Page {
+            title: words.title,
             widget: widget.upcast(),
             first: Vec::new(),
-            own_back: false,
-            adds: false,
+            own_back: words.own_back,
+            adds: words.adds,
             body,
             heading: None,
             texts: Vec::new(),
             told: Vec::new(),
             update: Box::new(|_| false),
+        };
+        if let Some(picture) = words.picture {
+            page = page.add(&drawn(picture));
         }
+        if let Some(heading) = &words.heading {
+            let label = self::heading(heading);
+            let read = read_out(&label);
+            read.set_focusable(false);
+            read.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
+            page = page.add(&read);
+            page.texts.push(label.clone().upcast());
+            page.heading = Some((label, read));
+        }
+        page
     }
 
     /// Fills the page from the top instead of its middle.
@@ -95,24 +108,50 @@ impl Page {
         self
     }
 
-    pub(super) fn adds(mut self) -> Page {
-        self.adds = true;
-        self
-    }
-
     pub(super) fn add(self, widget: &impl IsA<gtk::Widget>) -> Page {
         self.body.append(widget);
         self
     }
 
-    /// Stands above the heading.
-    pub(super) fn above(self, widget: &impl IsA<gtk::Widget>) -> Page {
-        self.body.prepend(widget);
-        self
+    pub(super) fn texts(self, words: &Words) -> Page {
+        words
+            .texts
+            .iter()
+            .fold(self, |page, text| page.said(dim(text)))
     }
 
-    pub(super) fn text(self, text: &str) -> Page {
-        self.said(dim(text))
+    /// A main button that copies stands under the text it copies.
+    pub(super) fn main(self, words: &Words, act: &Act) -> Page {
+        let Some(main) = &words.main else {
+            return self;
+        };
+        if let Does::Copy(text) = &main.does {
+            let (shown, copy) = command(text, &main.label);
+            return self.add(&shown).first(&copy);
+        }
+        let button = main_button(words, act);
+        self.add(&button).first(&button)
+    }
+
+    pub(super) fn links(self, words: &Words, act: &Act) -> Page {
+        words
+            .links
+            .iter()
+            .fold(self, |page, press| page.add(&link(press, act)))
+    }
+
+    pub(super) fn note(self, words: &Words) -> Page {
+        match words.note {
+            Some(text) => self.add(&note(text)),
+            None => self,
+        }
+    }
+
+    pub(super) fn waiting(self, words: &Words) -> Page {
+        match &words.waiting {
+            Some(text) => self.add(&waiting_for(text).0),
+            None => self,
+        }
     }
 
     /// Text a screen reader says when the page opens.
@@ -194,11 +233,6 @@ impl Page {
         self.first(&read)
     }
 
-    pub(super) fn own_back(mut self) -> Page {
-        self.own_back = true;
-        self
-    }
-
     /// `update` shows another screen in place, or returns false if that takes another page.
     pub(super) fn updated(mut self, update: impl Fn(&Screen) -> bool + 'static) -> Page {
         self.update = Box::new(update);
@@ -257,19 +291,48 @@ pub(super) fn note(text: &str) -> gtk::Label {
     label
 }
 
-pub(super) fn button(label: &str, act: &Act, action: Action) -> gtk::Button {
-    let button = gtk::Button::builder()
+fn press(button: &gtk::Button, does: &Does, act: &Act) {
+    let window = || button.root().and_downcast::<gtk::Window>();
+    match does {
+        Does::Act(action) => act(action.clone()),
+        Does::Close => {
+            if let Some(window) = window() {
+                window.close();
+            }
+        }
+        Does::Open(page) => {
+            gtk::UriLauncher::new(page).launch(window().as_ref(), gio::Cancellable::NONE, |_| {});
+        }
+        Does::Copy(text) => button.clipboard().set_text(text),
+    }
+}
+
+pub(super) fn on_press(button: &gtk::Button, does: &Does, act: &Act) {
+    let (does, act) = (does.clone(), act.clone());
+    button.connect_clicked(move |button| press(button, &does, &act));
+}
+
+fn pill(label: &str) -> gtk::Button {
+    gtk::Button::builder()
         .label(label)
         .halign(gtk::Align::Center)
         .css_classes(["pill"])
-        .build();
-    let act = act.clone();
-    button.connect_clicked(move |_| act(action.clone()));
+        .build()
+}
+
+/// Hidden where there is nothing to press.
+fn button(press: Option<&Press>, act: &Act) -> gtk::Button {
+    let button = pill(press.map_or("", |press| &press.label));
+    button.set_visible(press.is_some());
+    if let Some(press) = press {
+        button.set_sensitive(press.enabled);
+        on_press(&button, &press.does, act);
+    }
     button
 }
 
-pub(super) fn main_button(label: &str, act: &Act, action: Action) -> gtk::Button {
-    let button = button(label, act, action);
+pub(super) fn main_button(words: &Words, act: &Act) -> gtk::Button {
+    let button = button(words.main.as_ref(), act);
     button.add_css_class("suggested-action");
     button
 }
@@ -289,20 +352,99 @@ fn link_button(text: &str) -> (gtk::Button, gtk::Label) {
     (button, label)
 }
 
-pub(super) fn link(text: &str, act: &Act, action: Action) -> gtk::Button {
-    let (button, _) = link_button(text);
-    let act = act.clone();
-    button.connect_clicked(move |_| act(action.clone()));
+pub(super) fn link(press: &Press, act: &Act) -> gtk::Button {
+    if let Does::Open(page) = press.does {
+        return gtk::LinkButton::with_label(page, &press.label).upcast();
+    }
+    let (button, _) = link_button(&press.label);
+    button.set_sensitive(press.enabled);
+    on_press(&button, &press.does, act);
     button
 }
 
-pub(super) fn warning_icon() -> gtk::Image {
-    gtk::Image::builder()
-        .icon_name("dialog-warning-symbolic")
-        .pixel_size(72)
-        .css_classes(["warning"])
+/// A button that comes, goes or changes while the page stays, hidden at first.
+pub(super) struct Live {
+    pub(super) button: gtk::Button,
+    label: gtk::Label,
+    does: Rc<RefCell<Option<Does>>>,
+}
+
+impl Live {
+    pub(super) fn link(act: &Act) -> Live {
+        Live::new(link_button("").0, act)
+    }
+
+    pub(super) fn pill(act: &Act) -> Live {
+        Live::new(pill(""), act)
+    }
+
+    fn new(button: gtk::Button, act: &Act) -> Live {
+        let label = button.child().and_downcast().unwrap_or_default();
+        button.set_visible(false);
+        let does = Rc::new(RefCell::new(None));
+        let (shown, act) = (does.clone(), act.clone());
+        button.connect_clicked(move |button| {
+            let does = shown.borrow().clone();
+            if let Some(does) = does {
+                press(button, &does, &act);
+            }
+        });
+        Live {
+            button,
+            label,
+            does,
+        }
+    }
+
+    pub(super) fn show(&self, press: Option<&Press>) {
+        self.button.set_visible(press.is_some());
+        if let Some(press) = press {
+            self.label.set_label(&press.label);
+            self.button.set_sensitive(press.enabled);
+            self.does.replace(Some(press.does.clone()));
+        }
+    }
+}
+
+fn drawn(picture: Picture) -> gtk::Widget {
+    match picture {
+        Picture::Dongle => photo(photos::HOLYIOT, 100, 132).upcast(),
+        Picture::Warning => gtk::Image::builder()
+            .icon_name("dialog-warning-symbolic")
+            .pixel_size(72)
+            .css_classes(["warning"])
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build()
+            .upcast(),
+        Picture::Paired => gtk::Image::builder()
+            .icon_name("object-select-symbolic")
+            .pixel_size(40)
+            .halign(gtk::Align::Center)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .css_classes(["paired"])
+            .build()
+            .upcast(),
+    }
+}
+
+pub(super) fn photo(png: &'static [u8], width: i32, height: i32) -> gtk::Overlay {
+    // A picture grows to its paintable's size, while an overlay keeps its child's.
+    let space = gtk::Box::builder()
+        .width_request(width)
+        .height_request(height)
+        .build();
+    let photo = gtk::Overlay::builder()
+        .child(&space)
+        .halign(gtk::Align::Center)
+        .margin_top(12)
+        .build();
+    let texture = gdk::Texture::from_bytes(&glib::Bytes::from_static(png));
+    let picture = gtk::Picture::builder()
         .accessible_role(gtk::AccessibleRole::Presentation)
-        .build()
+        .build();
+    picture.set_paintable(texture.ok().as_ref());
+    photo.add_overlay(&picture);
+    photo
 }
 
 pub(super) fn numbered<'a>(
@@ -331,10 +473,6 @@ pub(super) fn numbered<'a>(
     (list, texts)
 }
 
-pub(super) fn waiting(text: &str) -> gtk::Box {
-    waiting_for(text).0
-}
-
 /// The row that says the app waits, and its text.
 pub(super) fn waiting_for(text: &str) -> (gtk::Box, gtk::Label) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -348,7 +486,7 @@ pub(super) fn waiting_for(text: &str) -> (gtk::Box, gtk::Label) {
 }
 
 /// Text to be taken elsewhere, with the button that copies it.
-fn copy_box(text: &str, copy: &'static str) -> CopyBox {
+fn copy_box(text: &str, copy: &str) -> CopyBox {
     let label = gtk::Label::builder()
         .label(text)
         .selectable(true)
@@ -369,19 +507,15 @@ fn copy_box(text: &str, copy: &'static str) -> CopyBox {
         .overflow(gtk::Overflow::Hidden)
         .css_classes(["card", "undershoot-top", "undershoot-bottom"])
         .build();
-    let button = gtk::Button::builder()
-        .label(copy)
-        .halign(gtk::Align::Center)
-        .css_classes(["pill"])
-        .build();
-    let text = label.clone();
+    let button = pill(copy);
+    let (text, copy) = (label.clone(), copy.to_string());
     button.connect_clicked(move |button| {
         button.clipboard().set_text(&text.label());
-        button.set_label(COPIED);
-        let button = button.downgrade();
+        button.set_label(page::COPIED);
+        let (button, copy) = (button.downgrade(), copy.clone());
         glib::timeout_add_local_once(Duration::from_secs(2), move || {
             if let Some(button) = button.upgrade() {
-                button.set_label(copy);
+                button.set_label(&copy);
             }
         });
     });
@@ -402,14 +536,12 @@ struct CopyBox {
 }
 
 /// A command to paste into a terminal.
-pub(super) fn command(command: &str) -> (gtk::Box, gtk::Button) {
-    let shown = copy_box(command, "Copy");
+pub(super) fn command(command: &str, copy: &str) -> (gtk::Box, gtk::Button) {
+    let shown = copy_box(command, copy);
     (shown.widget, shown.copy)
 }
 
-const COPIED: &str = "Copied";
-
-/// An error's own text behind "Show details".
+/// An error's own text behind a link.
 pub(super) struct Details {
     pub(super) widget: gtk::Box,
     pub(super) button: gtk::Button,
@@ -419,8 +551,8 @@ pub(super) struct Details {
 impl Details {
     /// Hidden while there are none.
     pub(super) fn new(text: Option<&str>) -> Details {
-        let shown = copy_box("", "Copy Details");
-        let (widget, button) = folded("Show details", "Hide details", &shown.widget);
+        let shown = copy_box("", page::COPY_DETAILS);
+        let (widget, button) = folded(page::SHOW_DETAILS, page::HIDE_DETAILS, &shown.widget);
         let details = Details {
             widget,
             button,
@@ -464,7 +596,6 @@ pub(super) fn folded(
     (both, button)
 }
 
-/// Back and Try Again under a failure, which can be tried again only while its board is listed.
 pub(super) struct Retry {
     pub(super) widget: gtk::Box,
     pub(super) back: gtk::Button,
@@ -473,10 +604,9 @@ pub(super) struct Retry {
 }
 
 impl Retry {
-    pub(super) fn new(act: &Act, placed: &Placed, present: bool) -> Retry {
-        let try_again = main_button(TRY_AGAIN, act, Action::TryAgain);
-        try_again.set_sensitive(present);
-        let back = button("Back", act, Action::Back);
+    pub(super) fn new(words: &Words, act: &Act, placed: &Placed) -> Retry {
+        let try_again = main_button(words, act);
+        let back = button(words.links.iter().find(|press| press.leads_back()), act);
         let widget = gtk::Box::builder()
             .halign(gtk::Align::Center)
             .spacing(12)
@@ -492,20 +622,19 @@ impl Retry {
     }
 
     /// An insensitive button would lose the focus.
-    pub(super) fn show(&self, present: bool) {
-        if !present && self.try_again.is_focus() {
+    pub(super) fn show(&self, words: &Words) {
+        let enabled = words.main.as_ref().is_some_and(|main| main.enabled);
+        if !enabled && self.try_again.is_focus() {
             self.back.grab_focus();
             self.placed.set(true);
         }
-        self.try_again.set_sensitive(present);
-        if present && self.back.is_focus() && self.placed.get() {
+        self.try_again.set_sensitive(enabled);
+        if enabled && self.back.is_focus() && self.placed.get() {
             self.try_again.grab_focus();
             self.placed.set(true);
         }
     }
 }
-
-pub(super) const TRY_AGAIN: &str = "Try Again";
 
 pub(super) fn boxed_list() -> gtk::ListBox {
     gtk::ListBox::builder()

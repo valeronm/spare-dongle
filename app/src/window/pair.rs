@@ -5,15 +5,14 @@ use std::time::Duration;
 use adw::prelude::*;
 use diagclient::protocol::{ADDR_LEN, DeviceKind, HeardDevice, Protocol};
 use gtk::pango;
-use spare_dongle_desktop::model::{Action, PairScreen, PairStage, Screen, Stopped};
+use spare_dongle_desktop::model::{Action, PairScreen, PairStage, Screen};
+use spare_dongle_desktop::page::{self, Press};
 use spare_dongle_desktop::text;
 
 use super::parts::{
-    Act, Details, Page, Placed, Rows, TRY_AGAIN, boxed_list, button, centered, dim, link,
-    main_button, numbered, plain_row, read_out, set_class, subtitle, waiting_for,
+    Act, Details, Live, Page, Placed, Rows, Words, boxed_list, centered, dim, numbered, plain_row,
+    read_out, set_class, subtitle, text_of, waiting_for, words_of,
 };
-
-const PAIR: &str = "Pair";
 
 /// The stages that `listening` shows, as a pattern.
 macro_rules! listened {
@@ -22,102 +21,79 @@ macro_rules! listened {
     };
 }
 
-pub(super) fn pair(act: &Act, placed: &Placed, screen: &PairScreen) -> Page {
-    let protocol = screen.protocol;
+pub(super) fn pair(
+    words: &Words,
+    act: &Act,
+    placed: &Placed,
+    details: Option<&str>,
+    screen: &PairScreen,
+) -> Page {
     match &screen.stage {
-        PairStage::Replaces { keyboard } => replaces(act, keyboard),
-        PairStage::Connecting { name, start_again } => {
-            connecting(act, protocol, name.as_deref(), *start_again)
-        }
-        PairStage::Type { name, digits } => code(act, name.as_deref(), digits),
-        PairStage::Click { right, done } => clicks(act, right, *done),
-        stage @ listened!() => listening(act, placed, protocol, stage),
+        PairStage::Replaces { .. } => Page::new(words).texts(words).main(words, act),
+        PairStage::Connecting { .. } => connecting(words, act, screen.protocol),
+        PairStage::Type { name, digits } => code(words, act, name.as_deref(), digits),
+        PairStage::Click { right, done } => clicks(words, act, right, *done),
+        listened!() => listening(words, act, placed, details, screen),
     }
-}
-
-fn replaces(act: &Act, keyboard: &str) -> Page {
-    let go_on = main_button("Continue", act, Action::Continue);
-    Page::new(PAIR, &format!("Replace {keyboard}?"))
-        .text(&format!(
-            "The dongle holds one NuPhy keyboard, so the one you pair now takes its place. Switch \
-             {keyboard} off first, unless you are pairing it again."
-        ))
-        .add(&go_on)
-        .first(&go_on)
 }
 
 /// Waits for a device, and stays when that ends without one.
-fn listening(act: &Act, placed: &Placed, protocol: Protocol, stage: &PairStage) -> Page {
-    let (heading, help) = match protocol {
-        Protocol::Bluetooth => ("Pair your device", "My device isn’t listed"),
-        Protocol::Unifying => ("Pair your Logitech device", "It doesn’t pair"),
-        Protocol::Nuphy => ("Pair your NuPhy keyboard", "It doesn’t pair"),
-    };
-    let steps: &[&str] = match protocol {
-        Protocol::Bluetooth => &[
-            "If it can remember several computers, choose a free place on it.",
-            "Put it in pairing mode. Its manual says how.",
-        ],
-        Protocol::Unifying => &[
-            "If it has Easy-Switch buttons, hold one until its light blinks fast.",
-            "Switch the device off, then on again.",
-        ],
-        Protocol::Nuphy => &[
-            "Bring it close to the dongle.",
-            "Switch it to 2.4G.",
-            "Hold these keys for 3 seconds:",
-        ],
-    };
-    let (how, steps) = numbered(steps.iter().copied());
-    if protocol == Protocol::Nuphy {
-        how.append(&held_keys(["Fn", "4"]));
-        if let Some(hold) = steps.last() {
-            hold.update_property(&[gtk::accessible::Property::Label(
-                "Hold Fn and 4 for 3 seconds.",
-            )]);
+fn listening(
+    words: &Words,
+    act: &Act,
+    placed: &Placed,
+    details: Option<&str>,
+    screen: &PairScreen,
+) -> Page {
+    let protocol = screen.protocol;
+    // A full dongle hides the steps, which stay in the page for when it listens again.
+    let told = page::pairing_steps(protocol);
+    let (how, steps) = numbered(told.iter().copied());
+    for (label, step) in steps.iter().zip(&told) {
+        let aloud = page::step_aloud(step);
+        if aloud != *step {
+            label.update_property(&[gtk::accessible::Property::Label(aloud)]);
         }
     }
+    if let Some(keys) = page::held_keys(protocol) {
+        how.append(&held_keys(keys));
+    }
     let heard = Heard::new(act);
-    let progress = Progress::new(protocol);
+    let progress = Progress::new();
     let stopped = StoppedText::new(act);
-    let help = link(help, act, Action::OpenHelp);
-    let page = Page::new(PAIR, heading)
+    let help = Live::link(act);
+    let page = Page::new(words)
         .says(steps.into_iter().map(Cast::upcast))
         .add(&how)
         .add(&heard.rows.list)
         .add(&progress.widget)
         .add(&stopped.widget)
-        .add(&help)
-        .told(&stopped.try_again, &[&stopped.what, &stopped.todo])
-        .told(&stopped.back, &[&stopped.what, &stopped.todo])
-        .first(&stopped.try_again)
-        .first(&stopped.back)
+        .add(&help.button)
+        .told(&stopped.go_on.button, &[&stopped.what, &stopped.todo])
+        .first(&stopped.go_on.button)
         .first_heading();
     let placed = placed.clone();
-    let show = move |stage: &PairStage| {
-        let why = match stage {
-            PairStage::Stopped { why } => Some(why),
-            _ => None,
-        };
-        heard.show(stage);
-        progress.show(stage);
-        let full = why == Some(&Stopped::ListFull);
-        how.set_visible(!full);
-        help.set_visible(!full);
-        let appears = why.is_some() && !stopped.widget.is_visible();
-        stopped.show(why);
+    let show = move |words: &Words, details: Option<&str>, screen: &PairScreen| {
+        heard.show(&screen.stage);
+        progress.show(words, screen);
+        how.set_visible(!words.steps.is_empty());
+        help.show(words.links.first());
+        let appears = words.stopped.is_some() && !stopped.widget.is_visible();
+        stopped.show(words, details);
         if appears && placed.get() {
-            stopped.button().grab_focus();
+            stopped.go_on.button.grab_focus();
             placed.set(true);
         }
     };
-    show(stage);
+    show(words, details, screen);
     page.updated(move |screen| match screen {
-        Screen::Pair(PairScreen {
-            protocol: p,
-            stage: stage @ listened!(),
-        }) if *p == protocol => {
-            show(stage);
+        Screen::Pair(
+            pairing @ PairScreen {
+                protocol: p,
+                stage: listened!(),
+            },
+        ) if *p == protocol => {
+            show(&words_of(screen), page::details(screen), pairing);
             true
         }
         _ => false,
@@ -142,7 +118,6 @@ fn key(name: &str) -> gtk::Box {
     cap
 }
 
-/// Keys to be held together.
 fn held_keys(keys: [&str; 2]) -> gtk::Box {
     let row = gtk::Box::builder()
         .spacing(10)
@@ -203,7 +178,7 @@ impl Heard {
 
     fn row(&self, addr: [u8; ADDR_LEN]) -> HeardRow {
         let pair = gtk::Button::builder()
-            .label(PAIR)
+            .label(page::PAIR)
             .valign(gtk::Align::Center)
             .css_classes(["suggested-action"])
             .build();
@@ -220,21 +195,10 @@ impl Heard {
 impl HeardRow {
     fn show(&self, device: &HeardDevice, sole: Option<Duration>) {
         let name = text::device_name(device.name.as_deref(), device.kind);
-        let kind = match (&device.name, device.kind) {
-            (None, _) => "Gives no name",
-            (_, DeviceKind::Keyboard) => "Keyboard",
-            (_, DeviceKind::Mouse) => "Mouse",
-        };
         self.row.set_title(&name);
-        self.row.set_subtitle(&match sole {
-            Some(left) => format!("{kind}, pairs by itself in {}", text::seconds(left)),
-            None => kind.into(),
-        });
-        // Without the countdown, which would be read out as it changes.
+        self.row.set_subtitle(&page::heard_subtitle(device, sole));
         self.pair
-            .update_property(&[gtk::accessible::Property::Label(&format!(
-                "{PAIR} {name}, {kind}"
-            ))]);
+            .update_property(&[gtk::accessible::Property::Label(&page::heard_aloud(device))]);
         self.pair
             .reset_relation(gtk::AccessibleRelation::LabelledBy);
         self.pair
@@ -242,18 +206,17 @@ impl HeardRow {
     }
 }
 
-/// How long the dongle still listens. A screen reader is not told, since it would never stop.
+/// A screen reader is not told the time left, since it would never stop saying it.
 struct Progress {
     widget: gtk::Box,
     waiting: gtk::Label,
     spinner: gtk::Box,
     bar: gtk::ProgressBar,
     left: gtk::Label,
-    protocol: Protocol,
 }
 
 impl Progress {
-    fn new(protocol: Protocol) -> Progress {
+    fn new() -> Progress {
         let (spinner, waiting) = waiting_for("");
         let bar = gtk::ProgressBar::builder()
             .halign(gtk::Align::Center)
@@ -272,46 +235,29 @@ impl Progress {
             spinner,
             bar,
             left,
-            protocol,
         }
     }
 
-    fn show(&self, stage: &PairStage) {
-        self.widget
-            .set_visible(!matches!(stage, PairStage::Stopped { .. }));
-        let listens = self.protocol == Protocol::Bluetooth;
-        let looking = match stage {
-            PairStage::Looking { left, whole, .. } => Some((*left, *whole)),
-            _ => None,
-        };
-        let bar = looking.is_some() && !listens;
-        self.bar.set_visible(bar);
-        self.left.set_visible(bar);
-        self.spinner.set_visible(!bar);
-        let Some((left, whole)) = looking else {
-            self.waiting.set_label("Getting the dongle ready");
-            return;
-        };
-        let what = match self.protocol {
-            Protocol::Bluetooth => "Listening",
-            Protocol::Unifying => "Looking for it",
-            Protocol::Nuphy => "Looking for the keyboard",
-        };
-        let told = format!("{what}, {} left", text::seconds(left));
-        self.waiting.set_label(&told);
-        self.left.set_label(&told);
-        let part = left.as_secs_f64() / whole.as_secs_f64().max(1.0);
-        self.bar.set_fraction(part.min(1.0));
+    fn show(&self, words: &Words, screen: &PairScreen) {
+        self.widget.set_visible(words.waiting.is_some());
+        let Some(told) = &words.waiting else { return };
+        let listened = page::listening_bar(screen);
+        self.bar.set_visible(listened.is_some());
+        self.left.set_visible(listened.is_some());
+        self.spinner.set_visible(listened.is_none());
+        self.waiting.set_label(told);
+        self.left.set_label(told);
+        if let Some(left) = listened {
+            self.bar.set_fraction(left);
+        }
     }
 }
 
-/// Why it stopped, in place of the time left.
 struct StoppedText {
     widget: gtk::Box,
     what: gtk::Label,
     todo: gtk::Label,
-    try_again: gtk::Button,
-    back: gtk::Button,
+    go_on: Live,
     details: Details,
 }
 
@@ -321,8 +267,7 @@ impl StoppedText {
         what.add_css_class("title-3");
         what.set_margin_top(12);
         let todo = dim("");
-        let try_again = main_button(TRY_AGAIN, act, Action::TryAgain);
-        let back = button("Back", act, Action::Back);
+        let go_on = Live::pill(act);
         let details = Details::new(None);
         let widget = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -331,96 +276,58 @@ impl StoppedText {
             .build();
         widget.append(&what);
         widget.append(&todo);
-        widget.append(&try_again);
-        widget.append(&back);
+        widget.append(&go_on.button);
         widget.append(&details.widget);
         StoppedText {
             widget,
             what,
             todo,
-            try_again,
-            back,
+            go_on,
             details,
         }
     }
 
-    /// The one that leads on, as last shown.
-    fn button(&self) -> &gtk::Button {
-        if self.back.get_visible() {
-            &self.back
-        } else {
-            &self.try_again
-        }
-    }
-
-    fn show(&self, why: Option<&Stopped>) {
-        self.widget.set_visible(why.is_some());
-        let Some(why) = why else { return };
-        let (what, todo) = match why {
-            Stopped::TimeRanOut => ("The time ran out", "Try again and follow the steps."),
-            Stopped::Failed => (
-                "That didn’t work",
-                "Keep the device close to the dongle and try again.",
-            ),
-            Stopped::ListFull => (
-                "The dongle is full",
-                "Go back and forget a device first, then add this one.",
-            ),
-            Stopped::Other(_) => ("The dongle can’t pair now", text::TRY_THEN_REPLUG),
+    fn show(&self, words: &Words, details: Option<&str>) {
+        self.widget.set_visible(words.stopped.is_some());
+        let Some([what, todo]) = &words.stopped else {
+            return;
         };
         self.what.set_label(what);
         self.todo.set_label(todo);
-        let full = *why == Stopped::ListFull;
-        self.try_again.set_visible(!full);
-        self.back.set_visible(full);
-        self.details.show(match why {
-            Stopped::Other(details) => Some(details),
-            _ => None,
-        });
+        self.go_on.show(words.main.as_ref());
+        let suggested = !words.main.as_ref().is_some_and(Press::leads_back);
+        set_class(&self.go_on.button, "suggested-action", suggested);
+        self.details.show(details);
     }
 }
 
-fn connecting(act: &Act, protocol: Protocol, name: Option<&str>, start_again: bool) -> Page {
-    let heading = move |name: Option<&str>| match (name, protocol) {
-        (Some(name), _) => format!("Connecting to {name}"),
-        (None, Protocol::Nuphy) => "Connecting to the keyboard".into(),
-        (None, _) => "Connecting to the device".into(),
-    };
-    let again = link("Start again", act, Action::StartAgain);
+fn connecting(words: &Words, act: &Act, protocol: Protocol) -> Page {
+    let again = Live::link(act);
     let (waiting, says) = waiting_for("");
-    let show = {
-        let again = again.clone();
-        move |start_again: bool| {
-            again.set_visible(start_again);
-            says.set_label(if start_again {
-                "If it doesn’t answer, you can start again"
-            } else {
-                "This takes a few seconds"
-            });
-        }
-    };
-    show(start_again);
-    let page = Page::new(PAIR, &heading(name))
-        .text("Keep it close to the dongle.")
+    let page = Page::new(words)
+        .texts(words)
         .add(&waiting)
-        .add(&again);
+        .add(&again.button);
     let title = page.heading();
+    let show = move |words: &Words| {
+        title.set_label(words.heading.as_deref().unwrap_or_default());
+        says.set_label(words.waiting.as_deref().unwrap_or_default());
+        again.show(words.links.first());
+    };
+    show(words);
     page.updated(move |screen| match screen {
         Screen::Pair(PairScreen {
             protocol: p,
-            stage: PairStage::Connecting { name, start_again },
+            stage: PairStage::Connecting { .. },
         }) if *p == protocol => {
-            title.set_label(&heading(name.as_deref()));
-            show(*start_again);
+            show(&words_of(screen));
             true
         }
         _ => false,
     })
 }
 
-const MISTAKE: &str = "I made a mistake, start again";
-
-fn code(act: &Act, name: Option<&str>, digits: &str) -> Page {
+fn code(words: &Words, act: &Act, name: Option<&str>, digits: &str) -> Page {
     let shown = gtk::Label::new(Some(digits));
     let large = pango::AttrList::new();
     large.insert(pango::AttrFloat::new_scale(3.0));
@@ -438,23 +345,20 @@ fn code(act: &Act, name: Option<&str>, digits: &str) -> Page {
         .build();
     then.append(
         &gtk::Label::builder()
-            .label("Then press")
+            .label(page::THEN_PRESS)
             .css_classes(["dim-label"])
             .build(),
     );
-    then.append(&key("enter"));
-    Page::new(
-        PAIR,
-        &format!("Type this on {}", name.unwrap_or("the keyboard")),
-    )
-    .text("Use the keyboard you are pairing.")
-    .add(&shown)
-    .add(&then)
-    .add(&link(MISTAKE, act, Action::StartAgain))
-    .first(&shown)
+    then.append(&key(page::ENTER));
+    Page::new(words)
+        .texts(words)
+        .add(&shown)
+        .add(&then)
+        .links(words, act)
+        .first(&shown)
 }
 
-fn clicks(act: &Act, right: &[bool], done: u8) -> Page {
+fn clicks(words: &Words, act: &Act, right: &[bool], done: u8) -> Page {
     let shown = gtk::Box::builder()
         .spacing(6)
         .homogeneous(true)
@@ -473,12 +377,12 @@ fn clicks(act: &Act, right: &[bool], done: u8) -> Page {
     let next = centered("");
     next.add_css_class("title-3");
     let count = dim("");
-    let page = Page::new(PAIR, "Click this pattern on the mouse")
-        .text("It proves that this is your mouse.")
+    let page = Page::new(words)
+        .texts(words)
         .add(&shown)
         .add(&next)
         .add(&count)
-        .add(&link(MISTAKE, act, Action::StartAgain))
+        .links(words, act)
         .first(&shown);
     let right = right.to_vec();
     let pattern = right.clone();
@@ -564,54 +468,12 @@ impl Mark {
     }
 }
 
-pub(super) fn pair_help(act: &Act, protocol: Protocol) -> Page {
-    let (title, heading, again) = match protocol {
-        Protocol::Bluetooth => ("Not Listed", "Why it may be missing", "Listen Again"),
-        Protocol::Unifying | Protocol::Nuphy => ("Doesn’t Pair", "Check these", TRY_AGAIN),
-    };
-    let facts = match protocol {
-        Protocol::Bluetooth => [
-            (
-                "It is still connected elsewhere",
-                "Turn off Bluetooth on the computer or phone it was used with.",
-            ),
-            (
-                "Its pairing mode has ended",
-                "Start it again on the device.",
-            ),
-            (
-                "It uses the older kind of Bluetooth",
-                "The dongle needs Bluetooth Low Energy, listed as BLE or Bluetooth 4.0 and later.",
-            ),
-        ],
-        Protocol::Unifying => [
-            (
-                "It has the Unifying logo",
-                "Or its manual lists Unifying. Devices with the Bolt logo pair over Bluetooth.",
-            ),
-            ("It has power", "Charge it or change its battery."),
-            (
-                "Its own receiver is unplugged",
-                "Otherwise it may connect to that one.",
-            ),
-        ],
-        Protocol::Nuphy => [
-            ("The switch is on 2.4G", "Not on Bluetooth or on the cable."),
-            (
-                "It is right next to the dongle",
-                "It pairs only from close by.",
-            ),
-            (
-                "You held Fn and 4 for 3 seconds",
-                "Press both and keep holding.",
-            ),
-        ],
-    };
+pub(super) fn pair_help(words: &Words, act: &Act) -> Page {
     let list = boxed_list();
     list.set_margin_top(6);
     list.set_margin_bottom(6);
     let mut said = Vec::new();
-    for (title, explained) in facts {
+    for (title, explained) in &words.facts {
         let row = plain_row();
         row.set_title(title);
         row.set_subtitle(explained);
@@ -619,61 +481,33 @@ pub(super) fn pair_help(act: &Act, protocol: Protocol) -> Page {
         said.push(row.clone().upcast());
         said.extend(subtitle(row.upcast_ref()));
     }
-    let again = main_button(again, act, Action::TryAgain);
-    let page = Page::new(title, heading)
+    Page::new(words)
         .says(said)
         .add(&list)
-        .add(&again)
-        .first(&again);
-    if protocol == Protocol::Bluetooth {
-        return page;
-    }
-    page.add(&link("Use Bluetooth instead", act, Action::UseBluetooth))
+        .main(words, act)
+        .links(words, act)
 }
 
-pub(super) fn try_it(act: &Act, name: Option<&str>, kind: DeviceKind, another: bool) -> Page {
-    let done = main_button("Done", act, Action::Done);
-    let check = gtk::Image::builder()
-        .icon_name("object-select-symbolic")
-        .pixel_size(40)
-        .halign(gtk::Align::Center)
-        .accessible_role(gtk::AccessibleRole::Presentation)
-        .css_classes(["paired"])
-        .build();
-    let heading = match kind {
-        DeviceKind::Keyboard => "Keyboard paired",
-        DeviceKind::Mouse => "Mouse paired",
-    };
-    let todo = dim(&try_text(name, kind));
-    let mut page = Page::new(PAIR, heading).above(&check).said(todo.clone());
+pub(super) fn try_it(words: &Words, act: &Act, kind: DeviceKind, another: bool) -> Page {
+    let todo = dim(text_of(words));
+    let mut page = Page::new(words).said(todo.clone());
     if kind == DeviceKind::Keyboard {
         let entry = gtk::Entry::builder().margin_bottom(12).build();
-        entry.update_property(&[gtk::accessible::Property::Label("Type here")]);
+        entry.update_property(&[gtk::accessible::Property::Label(page::TYPE_HERE)]);
         page = page.add(&entry).first(&entry);
     }
-    page = page.add(&done).first(&done);
-    page = page.own_back();
-    if another {
-        page = page.add(&link("Add another device", act, Action::AddDevice));
-    }
-    page.updated(move |screen| match screen {
-        // The text typed so far stays when the device gives its name.
-        Screen::TryIt {
-            name,
-            kind: k,
-            another: a,
-        } if (*k, *a) == (kind, another) => {
-            todo.set_label(&try_text(name.as_deref(), kind));
-            true
-        }
-        _ => false,
-    })
-}
-
-fn try_text(name: Option<&str>, kind: DeviceKind) -> String {
-    let it = name.unwrap_or("it");
-    match kind {
-        DeviceKind::Keyboard => format!("Type something on {it} to check."),
-        DeviceKind::Mouse => format!("Move {it} and click Done with it to check."),
-    }
+    page.main(words, act)
+        .links(words, act)
+        .updated(move |screen| match screen {
+            // The text typed so far stays when the device gives its name.
+            Screen::TryIt {
+                kind: k,
+                another: a,
+                ..
+            } if (*k, *a) == (kind, another) => {
+                todo.set_label(text_of(&words_of(screen)));
+                true
+            }
+            _ => false,
+        })
 }
