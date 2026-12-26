@@ -1,0 +1,21 @@
+[package]
+name = "spare-dongle-desktop"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+diagclient = { path = "../client" }
+diagwire = { path = "../wire" }
+spare-dongle-host = { path = "../host" }
+
+[dev-dependencies]
+diagclient = { path = "../client", features = ["testing"] }
+spare-dongle-host = { path = "../host", features = ["testing"] }
+
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"

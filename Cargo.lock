@@ -1753,12 +1753,22 @@ dependencies = [
 name = "spare-dongle-app"
 version = "0.17.0"
 dependencies = [
+ "async-channel",
+ "diagclient",
+ "gtk4",
+ "libadwaita",
+ "spare-dongle-desktop",
+ "spare-dongle-host",
+]
+
+[[package]]
+name = "spare-dongle-desktop"
+version = "0.17.0"
+dependencies = [
  "anyhow",
  "async-channel",
  "diagclient",
  "diagwire",
- "gtk4",
- "libadwaita",
  "spare-dongle-host",
 ]
 

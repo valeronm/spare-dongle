@@ -4,13 +4,13 @@ use std::rc::Rc;
 use adw::prelude::*;
 use diagclient::protocol::DeviceAddr;
 use gtk::{cairo, gio};
+use spare_dongle_desktop::model::{Action, HomeRow, HomeScreen, Screen, Trouble};
+use spare_dongle_desktop::text;
 
 use super::Question;
 use super::parts::{
     Act, Page, Rows, TRY_AGAIN, boxed_list, leads_on, link, main_button, plain_row, set_class,
 };
-use crate::model::{Action, HomeRow, HomeScreen, Screen, Trouble};
-use crate::text;
 
 const HOME: &str = "SpareDongle";
 

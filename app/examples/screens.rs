@@ -9,11 +9,11 @@ use diagclient::protocol::{
     DeviceAddr, DeviceKind, HOLYIOT, HeardDevice, PRO_MICRO, Protocol, SUPER52840,
 };
 use gtk::glib;
-use spare_dongle_app::model::{
+use spare_dongle_app::window::Window;
+use spare_dongle_desktop::model::{
     AccessFailure, BoardRow, BoardState, ConnectionScreen, Dialog, HomeRow, HomeScreen, PairScreen,
     PairStage, Screen, Stopped, Trouble, WriteFailure,
 };
-use spare_dongle_app::window::Window;
 
 /// The window's size at first, and the smallest it can have.
 const SIZES: [(&str, i32, i32); 2] = [("", 460, 620), ("-small", 360, 360)];

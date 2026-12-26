@@ -1,12 +1,12 @@
 use adw::prelude::*;
 use diagclient::protocol::Protocol;
+use spare_dongle_desktop::model::{Action, ConnectionScreen, Screen, Trouble};
+use spare_dongle_desktop::text;
 
 use super::parts::{
     Act, Details, Page, Placed, Retry, boxed_list, dim, main_button, set_class, waiting,
     warning_icon,
 };
-use crate::model::{Action, ConnectionScreen, Screen, Trouble};
-use crate::text;
 
 const CONNECTION: &str = "Connection";
 

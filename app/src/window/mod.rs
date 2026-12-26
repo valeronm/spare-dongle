@@ -12,8 +12,8 @@ use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
+use spare_dongle_desktop::model::{Action, Dialog, HomeScreen, Screen};
 
-use crate::model::{Action, Dialog, HomeScreen, Screen};
 use parts::{Act, Details, Page, Placed};
 
 pub struct Window(Rc<Inner>);

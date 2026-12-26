@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{glib, pango};
-
-use crate::model::{Action, Screen};
+use spare_dongle_desktop::model::{Action, Screen};
 
 pub(super) type Act = Rc<dyn Fn(Action)>;
 

@@ -1,4 +1,4 @@
-//! What the window's program does with each event and each action, apart from GTK and USB.
+//! What an app does with each event and each action, apart from its window and USB.
 
 use std::time::{Duration, Instant};
 

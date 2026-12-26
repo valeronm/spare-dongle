@@ -1,6 +1,7 @@
+use spare_dongle_desktop::model::Screen;
+use spare_dongle_desktop::text;
+
 use super::parts::{Details, Page, command, note, waiting, warning_icon};
-use crate::model::Screen;
-use crate::text;
 
 pub(super) fn not_found() -> Page {
     Page::new("Not Found", "Try these in order")

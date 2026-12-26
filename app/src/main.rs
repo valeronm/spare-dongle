@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::glib;
-use spare_dongle_app::session::Session;
 use spare_dongle_app::window::Window;
-use spare_dongle_app::worker::{self, Order};
+use spare_dongle_desktop::session::Session;
+use spare_dongle_desktop::worker::{self, Order};
 use spare_dongle_host::seen;
 
 const APP_ID: &str = "io.github.valeronm.SpareDongle";

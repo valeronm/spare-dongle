@@ -52,11 +52,11 @@ Linux, macOS and Windows.
 ### 1. Get a board
 
 <p align="center">
-  <img src="app/data/pro-micro.png" width="130" alt="The Pro Micro nRF52840, a long board with pins along both sides">
+  <img src="desktop/data/pro-micro.png" width="130" alt="The Pro Micro nRF52840, a long board with pins along both sides">
   &emsp;&emsp;
-  <img src="app/data/super52840.png" width="130" alt="The Super52840, a short board with a reset button beside its USB port">
+  <img src="desktop/data/super52840.png" width="130" alt="The Super52840, a short board with a reset button beside its USB port">
   &emsp;&emsp;
-  <img src="app/data/holyiot.png" width="130" alt="The HOLYIOT dongle, a white stick with a full-size USB plug">
+  <img src="desktop/data/holyiot.png" width="130" alt="The HOLYIOT dongle, a white stick with a full-size USB plug">
 </p>
 <p align="center">
   Pro Micro, Super52840 and HOLYIOT, at the same scale

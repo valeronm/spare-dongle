@@ -624,7 +624,7 @@ fn serve<T: Transport, B: Boards<T>>(
                 worker.run(request);
                 turns.polled = None;
             }
-            // The window sends one after each event, so only a change may poll at once.
+            // One follows every event and action, so only a change may poll at once.
             Ok(Order::Follow(serial, pace)) => turns.follow(serial, pace),
             Err(RecvTimeoutError::Timeout) => {
                 let now = Instant::now();

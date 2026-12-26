@@ -5,13 +5,13 @@ use std::time::Duration;
 use adw::prelude::*;
 use diagclient::protocol::{ADDR_LEN, DeviceKind, HeardDevice, Protocol};
 use gtk::pango;
+use spare_dongle_desktop::model::{Action, PairScreen, PairStage, Screen, Stopped};
+use spare_dongle_desktop::text;
 
 use super::parts::{
     Act, Details, Page, Placed, Rows, TRY_AGAIN, boxed_list, button, centered, dim, link,
     main_button, numbered, plain_row, read_out, set_class, subtitle, waiting_for,
 };
-use crate::model::{Action, PairScreen, PairStage, Screen, Stopped};
-use crate::text;
 
 const PAIR: &str = "Pair";
 

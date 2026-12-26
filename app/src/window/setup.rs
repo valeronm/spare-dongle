@@ -1,19 +1,16 @@
 use adw::prelude::*;
 use diagclient::protocol::{PRO_MICRO, SUPER52840, ZephyrBoard};
 use gtk::{gdk, glib};
+use spare_dongle_desktop::model::{
+    AccessFailure, Action, BoardRow, BoardState, Screen, WriteFailure,
+};
+use spare_dongle_desktop::{photos, text};
 use spare_dongle_host::board::{also_sold_as, display_name};
 
 use super::parts::{
     Act, Details, Page, Placed, Retry, Rows, TRY_AGAIN, command, dim, folded, leads_on, link,
     main_button, note, plain_row, waiting, warning_icon,
 };
-use crate::model::{AccessFailure, Action, BoardRow, BoardState, Screen, WriteFailure};
-use crate::text;
-
-// The photos are to one scale.
-const PRO_MICRO_PHOTO: &[u8] = include_bytes!("../../data/pro-micro.png");
-const SUPER52840_PHOTO: &[u8] = include_bytes!("../../data/super52840.png");
-const HOLYIOT_PHOTO: &[u8] = include_bytes!("../../data/holyiot.png");
 
 const SET_UP: &str = "Set Up";
 const UPDATE: &str = "Update";
@@ -25,7 +22,7 @@ pub(super) fn plug_in(act: &Act) -> Page {
         Action::OpenHelp,
     );
     Page::new("SpareDongle", "Plug in your dongle")
-        .above(&photo(HOLYIOT_PHOTO, 100, 132))
+        .above(&photo(photos::HOLYIOT, 100, 132))
         .text("A new board or one that already runs SpareDongle.")
         .add(&help)
         .first(&help)
@@ -244,9 +241,9 @@ fn cards(act: &Act, boards: &[ZephyrBoard]) -> Vec<(ZephyrBoard, gtk::ToggleButt
 fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
     let name = display_name(board);
     let (png, tell) = if *board == PRO_MICRO {
-        (Some(PRO_MICRO_PHOTO), "No buttons.")
+        (Some(photos::PRO_MICRO), "No buttons.")
     } else if *board == SUPER52840 {
-        (Some(SUPER52840_PHOTO), "Has a reset button.")
+        (Some(photos::SUPER52840), "Has a reset button.")
     } else {
         (None, "")
     };
