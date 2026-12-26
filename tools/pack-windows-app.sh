@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Usage: pack-windows-app.sh <release-dir> <out>. Writes the Windows app's release archive into
-# <out>, from the folder Cargo built the app in.
+# <out>, from the folder Cargo built the app in. Reads which of Microsoft's packages the build
+# unpacked under LOCALAPPDATA, which a run outside Windows has to set.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 release=$1
 out=$(cd "$2" && pwd)
+licenses=$root/app-windows/data/licenses
 name=spare-dongle-app-$("$root/tools/version.sh")-x86_64-windows
 
 fail() {
@@ -16,6 +18,18 @@ fail() {
 for file in spare-dongle-app-windows.exe Microsoft.ui.xaml.dll; do
 	[ -f "$release/$file" ] || fail "$release has no $file"
 done
+
+packages() {
+	(cd "$1" && printf '%s\n' */)
+}
+
+# The setup unpacks each of Microsoft's packages into a folder of its name and version, without the
+# license, and keeps the folders of earlier versions.
+unpacked=$LOCALAPPDATA/windows-reactor-setup/temp/v1
+used=$(packages "$unpacked")
+[ "$used" = "$(packages "$licenses")" ] ||
+	fail "$licenses does not match the packages in $unpacked. Replace the texts, or delete the folders of versions no longer used:
+$used"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "${tmp:?}"' EXIT
@@ -29,6 +43,7 @@ for entry in "$release"/*; do
 done
 cp "$release/spare-dongle-app-windows.exe" "$folder/SpareDongle.exe"
 cp "$root/LICENSE" "$folder"
+cp -R "$licenses" "$folder"
 [ -z "$(find "$folder" -iname screens.exe)" ] || fail "screens.exe is among the runtime's files"
 
 rm -f "$out/$name.zip"
