@@ -154,8 +154,6 @@ struct Frame {
     targets: Targets,
     /// The page doesn't change with it, so no message carries it.
     after_key: Rc<Cell<bool>>,
-    /// An open question keeps the focus from a new page until it closes.
-    owes_focus: bool,
     scheme: Option<ColorScheme>,
     /// What to announce and from where, and a number that changes with each announcement.
     said: (Option<(Place, String)>, u64),
@@ -172,7 +170,7 @@ impl Frame {
             _ => None,
         };
         if identity != self.identity {
-            self.owes_focus = true;
+            self.focus.open(focus::first(&shown.screen, &words));
         } else {
             self.focus.changed(&words);
             if words.stopped.is_some() && !self.stopped {
@@ -184,10 +182,7 @@ impl Frame {
                 self.say(Place::Own, text::click_aloud(right, *done));
             }
         }
-        if self.owes_focus && page::question(&shown.screen).is_none() {
-            self.owes_focus = false;
-            self.focus.open(focus::first(&shown.screen, &words));
-        }
+        self.focus.hold(page::question(&shown.screen).is_some());
         self.stopped = words.stopped.is_some();
         (self.identity, self.stage) = (identity, stage);
     }
@@ -243,7 +238,6 @@ impl Component for Frame {
             focus: Focus::default(),
             targets: Targets::default(),
             after_key: Rc::default(),
-            owes_focus: false,
             scheme: None,
             said: (None, 0),
             _look: None,

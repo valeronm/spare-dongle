@@ -70,6 +70,7 @@ pub struct Focus {
     asked: u64,
     /// A control the window follows got the focus, and `anything_got` has not run since.
     followed: bool,
+    held: bool,
 }
 
 impl Focus {
@@ -88,7 +89,8 @@ impl Focus {
 
     /// What to ask to take the focus, and a number that changes with each time to ask.
     pub fn wanted(&self) -> (Option<Place>, u64) {
-        (self.wish.as_ref().map(|wish| wish.place), self.asked)
+        let wish = self.wish.as_ref().filter(|_| !self.held);
+        (wish.map(|wish| wish.place), self.asked)
     }
 
     /// How long to wait before `look`, once a control was asked and did or did not take the focus.
@@ -98,12 +100,24 @@ impl Focus {
     }
 
     pub fn look(&mut self) {
+        if self.held {
+            return;
+        }
         let Some(wish) = &mut self.wish else { return };
         let at = self.at.as_ref().filter(|at| !at.away);
         if at.is_some_and(|at| at.control == Control::At(wish.place)) {
             self.wish = None;
         } else if !wish.waits() {
             wish.tries += 1;
+            self.asked += 1;
+        }
+    }
+
+    /// Takes whether a question is open, which keeps the focus until it closes.
+    pub fn hold(&mut self, held: bool) {
+        let closed = std::mem::replace(&mut self.held, held) && !held;
+        if closed && let Some(wish) = &mut self.wish {
+            wish.tries = 0;
             self.asked += 1;
         }
     }
@@ -432,6 +446,23 @@ mod tests {
             moves_to(focus, "failed-update-broke-off"),
             Some(Place::Main)
         );
+    }
+
+    #[test]
+    fn a_question_keeps_the_focus_until_it_closes() {
+        let mut focus = Focus::default();
+        focus.open(Place::Own);
+        focus.hold(true);
+        let (_, asked) = focus.wanted();
+        focus.look();
+        assert_eq!(focus.wanted(), (None, asked));
+        focus.hold(false);
+        assert_eq!(focus.wanted(), (Some(Place::Own), asked + 1));
+
+        let mut focus = opened(Place::Own);
+        focus.hold(true);
+        focus.hold(false);
+        assert_eq!(focus.wanted().0, None);
     }
 
     #[test]
