@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- A desktop app for Windows 11 sets up, pairs and updates the dongle and shows each device's signal and
+  battery, as the Linux app does.
+
 ## [0.17.0] - 2026-12-23
 
 ### Changed
@@ -632,6 +639,7 @@ First release.
 - `open-dongle flash` writes firmware to a running dongle, a board in its bootloader, or a new
   board.
 
+[Unreleased]: https://github.com/valeronm/spare-dongle/compare/v0.17.0...HEAD
 [0.17.0]: https://github.com/valeronm/spare-dongle/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/valeronm/spare-dongle/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/valeronm/spare-dongle/compare/v0.14.0...v0.15.0
