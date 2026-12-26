@@ -22,6 +22,7 @@ windows-sys = { version = "0.61", features = [
 	"Win32_Foundation",
 	"Win32_Security",
 	"Win32_System_DataExchange",
+	"Win32_System_LibraryLoader",
 	"Win32_System_Memory",
 	"Win32_System_Ole",
 	"Win32_System_Threading",
@@ -32,6 +33,7 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(windows)'.build-dependencies]
 windows-reactor-setup = "=0.101.0"
+winresource = { version = "0.1", default-features = false }
 
 [lints.rust]
 unsafe_code = "deny"

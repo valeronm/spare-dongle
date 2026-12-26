@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::ptr::{copy_nonoverlapping, null, null_mut};
+use std::ptr::{copy_nonoverlapping, null, null_mut, without_provenance};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::thread::sleep;
 use std::time::Duration;
@@ -11,6 +11,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::System::Threading::CreateMutexW;
@@ -19,14 +20,18 @@ use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, EnableMenuItem, GetSystemMenu, HWND_BROADCAST, IsIconic,
-    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE,
-    SPI_GETHIGHCONTRAST, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
-    SystemParametersInfoW, WM_CLOSE, WM_NCDESTROY,
+    ASFW_ANY, AllowSetForegroundWindow, EnableMenuItem, GetSystemMenu, GetSystemMetrics,
+    HWND_BROADCAST, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadImageW,
+    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SM_CXICON,
+    SM_CXSMICON, SPI_GETHIGHCONTRAST, SW_RESTORE, SW_SHOWNORMAL, SendMessageW, SetForegroundWindow,
+    ShowWindow, SystemParametersInfoW, WM_CLOSE, WM_NCDESTROY, WM_SETICON,
 };
 use windows_sys::w;
 
 const SUBCLASS: usize = 1;
+
+/// The number `winresource` gives the icon in the program file.
+const ICON: usize = 1;
 
 /// Null until `attach`.
 static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -64,6 +69,26 @@ pub fn attach(window: &WindowHandle<'_>) {
     WINDOW.store(window, Ordering::Relaxed);
     // SAFETY: the library lends the handle of a live window on its own thread.
     unsafe { SetWindowSubclass(window, Some(procedure), SUBCLASS, show_message() as usize) };
+    set_icon(window);
+}
+
+fn set_icon(window: HWND) {
+    for (which, width) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+        // SAFETY: a resource's number stands in for its name, and the window is a live one of this
+        // thread. The icon is never freed, as the window uses it until the program ends.
+        unsafe {
+            let size = GetSystemMetrics(width);
+            let icon = LoadImageW(
+                GetModuleHandleW(null()),
+                without_provenance(ICON),
+                IMAGE_ICON,
+                size,
+                size,
+                LR_DEFAULTCOLOR,
+            );
+            SendMessageW(window, WM_SETICON, which as WPARAM, icon as LPARAM);
+        }
+    }
 }
 
 /// While true, the window refuses to close and its close button is gray.

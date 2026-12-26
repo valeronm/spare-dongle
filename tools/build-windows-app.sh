@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
+# Usage: build-windows-app.sh [<cargo build option>...]
 # The Windows app's build script downloads the Windows App SDK, and a failed download fails the
 # build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 for attempt in 1 2 3; do
-	if cargo build --locked -p spare-dongle-app-windows --release --features screens; then
+	if cargo build --locked -p spare-dongle-app-windows --release "$@"; then
 		exit 0
 	fi
 	echo "attempt $attempt failed" >&2

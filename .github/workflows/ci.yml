@@ -114,10 +114,12 @@ jobs:
           path: ~/AppData/Local/windows-reactor-setup
           key: windows-reactor-setup-${{ hashFiles('app-windows/Cargo.toml') }}
       - id: build
-        run: tools/build-windows-app.sh
+        run: |
+          tools/build-windows-app.sh --features screens
+          tools/pack-windows-app.sh target/release .
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
-        run: app-windows/check.ps1 -Dir target/release -Out pictures
+        run: app-windows/check.ps1 -Dir target/release -Zip spare-dongle-app-*.zip -Out pictures
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
