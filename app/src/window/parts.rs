@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use diagclient::protocol::{HOLYIOT, ZephyrBoard};
+use diagclient::protocol::ZephyrBoard;
 use gtk::{gdk, gio, glib, pango};
 use spare_dongle_desktop::model::{Action, Screen};
 use spare_dongle_desktop::page::{self, Does, Picture, Press, Step};
@@ -406,7 +406,7 @@ impl Live {
 
 fn drawn(picture: Picture) -> gtk::Widget {
     match picture {
-        Picture::Dongle => photo(&HOLYIOT, 100, 132).upcast(),
+        Picture::Dongle(board) => photo(board, 100, 132).upcast(),
         Picture::Warning => gtk::Image::builder()
             .icon_name("dialog-warning-symbolic")
             .pixel_size(72)
