@@ -44,6 +44,10 @@ pub struct Page {
     pub own_back: bool,
     /// It offers to add a device at the top.
     pub adds: bool,
+    /// The error's own text, for "Show details".
+    pub details: Option<String>,
+    /// The window can be closed while it shows.
+    pub closes: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +79,7 @@ pub struct Folded {
     pub show: &'static str,
     pub hide: &'static str,
     pub text: &'static str,
-    pub copy: Press,
+    pub command: String,
     pub note: &'static str,
 }
 
@@ -118,6 +122,13 @@ pub const DEVICES: &str = "Devices";
 pub const DONGLE: &str = "Dongle";
 pub const CONNECTION: &str = "Connection";
 pub const FORGET_ITEM: &str = "Forget…";
+
+pub const UPDATE_AVAILABLE: &str = "Update available";
+pub const OFFER_UPDATE: Press = Press {
+    label: Cow::Borrowed(UPDATE),
+    does: Does::Act(Action::AskUpdate),
+    enabled: true,
+};
 
 const SET_UP: &str = "Set Up";
 const UPDATE: &str = "Update";
@@ -178,6 +189,8 @@ impl Page {
             stopped: None,
             own_back: false,
             adds: false,
+            details: None,
+            closes: true,
         }
     }
 
@@ -210,6 +223,11 @@ impl Page {
 
     fn picture(mut self, picture: Picture) -> Page {
         self.picture = Some(picture);
+        self
+    }
+
+    fn details(mut self, details: Option<&str>) -> Page {
+        self.details = details.map(str::to_string);
         self
     }
 
@@ -246,7 +264,7 @@ pub fn page(screen: &Screen, system: System) -> Page {
         Screen::Access { installing, failed } => match system {
             System::Linux => access(*installing, failed.as_ref()),
             // Windows allows access by itself, so it never shows this.
-            System::Windows => cant_use(system),
+            System::Windows => cant_use(system, None),
         },
         Screen::SetUp {
             boards,
@@ -263,11 +281,15 @@ pub fn page(screen: &Screen, system: System) -> Page {
             } else {
                 (UPDATE, "Updating the dongle")
             };
-            Page::new(title, heading).text(if *convert {
+            let page = Page::new(title, heading).text(if *convert {
                 "Leave it plugged in, and don’t plug in another board until this is done."
             } else {
                 "Leave it plugged in."
-            })
+            });
+            Page {
+                closes: false,
+                ..page
+            }
         }
         Screen::Ended { writing } => Page::new(APP, "The app stopped working")
             .picture(Picture::Warning)
@@ -284,13 +306,14 @@ pub fn page(screen: &Screen, system: System) -> Page {
             present,
         } => write_failed(*setup, failure, *present),
         Screen::UpdateApp => update_app(system),
-        Screen::CantUse { .. } => cant_use(system),
-        Screen::CantList { .. } => Page::new(APP, "Can’t look for boards")
+        Screen::CantUse { details } => cant_use(system, Some(details)),
+        Screen::CantList { details } => Page::new(APP, "Can’t look for boards")
             .picture(Picture::Warning)
             .text(
                 "Your computer doesn’t let the app see what is plugged in. The app keeps trying \
                  and goes on by itself. If this page stays, restart the computer.",
-            ),
+            )
+            .details(Some(details)),
         Screen::Starting => Page::new(APP, "Getting ready")
             .text("This takes a few seconds.")
             .waiting("Looking for the dongle"),
@@ -308,7 +331,10 @@ pub fn page(screen: &Screen, system: System) -> Page {
         } => {
             let refused = trouble.as_ref().is_some_and(Trouble::refused);
             let (heading, todo) = text::switch_failed(*to, refused, *present);
-            Page::new(CONNECTION, heading).text(todo).retry(*present)
+            Page::new(CONNECTION, heading)
+                .text(todo)
+                .retry(*present)
+                .details(trouble.as_ref().and_then(Trouble::details))
         }
         Screen::Pair(screen) => pair(screen),
         Screen::PairHelp(protocol) => pair_help(*protocol),
@@ -333,7 +359,6 @@ fn access(installing: bool, failed: Option<&AccessFailure>) -> Page {
             .waiting("Waiting for the password window");
     }
     let try_again = || Press::act(TRY_AGAIN, Action::TryAgain);
-    let copy = || Press::new(COPY, Does::Copy(text::access_command()));
     match failed {
         None => Page {
             note: Some("You will be asked for your password."),
@@ -350,7 +375,7 @@ fn access(installing: bool, failed: Option<&AccessFailure>) -> Page {
                 hide: "Hide the command",
                 text: "Paste this command into a terminal and press Enter. It asks for your \
                        password.",
-                copy: copy(),
+                command: text::access_command(),
                 note: ALLOWED_GOES_ON,
             }),
             ..page("Access was not allowed")
@@ -368,15 +393,16 @@ fn access(installing: bool, failed: Option<&AccessFailure>) -> Page {
                      paste this command into a terminal and press Enter. It asks for your \
                      password.",
                 )
-                .main(copy())
+                .main(Press::new(COPY, Does::Copy(text::access_command())))
         },
-        Some(AccessFailure::Failed { .. }) => page("Access could not be allowed")
+        Some(AccessFailure::Failed { details }) => page("Access could not be allowed")
             .picture(Picture::Warning)
             .text(
                 "Something went wrong on your computer. Try again, and if it keeps failing, ask \
                  the person who manages this computer.",
             )
-            .main(try_again()),
+            .main(try_again())
+            .details(Some(details)),
     }
 }
 
@@ -409,8 +435,8 @@ fn update_app(system: System) -> Page {
     }
 }
 
-fn cant_use(system: System) -> Page {
-    let page = Page::new(APP, "Can’t use this board");
+fn cant_use(system: System, details: Option<&str>) -> Page {
+    let page = Page::new(APP, "Can’t use this board").details(details);
     match system {
         System::Linux => page
             .text(
@@ -461,9 +487,14 @@ fn write_failed(setup: bool, failure: &WriteFailure, present: bool) -> Page {
         (true, WriteFailure::NotBack) => (SET_UP, "The board didn’t come back"),
         (false, WriteFailure::NotBack) => (UPDATE, "The dongle didn’t come back"),
     };
+    let details = match failure {
+        WriteFailure::Unchanged { details } | WriteFailure::BrokeOff { details } => Some(details),
+        WriteFailure::NotBack => None,
+    };
     let mut page = Page::new(title, heading)
         .text(failed_text(setup, failure, present))
-        .retry(present);
+        .retry(present)
+        .details(details.map(String::as_str));
     if *failure == WriteFailure::NotBack {
         let about = Press::new("About the boards", Does::Open(text::BOARDS_PAGE));
         page.links.push(about);
@@ -610,6 +641,9 @@ fn stopped(protocol: Protocol, why: &Stopped) -> Page {
         stopped: Some([what, todo]),
         ..listening(protocol)
     };
+    if let Stopped::Other(details) = why {
+        page = page.details(Some(details));
+    }
     if *why == Stopped::ListFull {
         page.steps.clear();
         page.links.clear();
@@ -757,30 +791,6 @@ fn forget(name: &str, trouble: Option<&Trouble>) -> Question {
     }
 }
 
-/// The error's own text behind "Show details".
-pub fn details(screen: &Screen) -> Option<&str> {
-    match screen {
-        Screen::Access {
-            installing: false,
-            failed: Some(AccessFailure::Failed { details }),
-        }
-        | Screen::CantUse { details }
-        | Screen::CantList { details } => Some(details),
-        Screen::WriteFailed {
-            failure: WriteFailure::Unchanged { details } | WriteFailure::BrokeOff { details },
-            ..
-        } => Some(details),
-        Screen::SwitchFailed { trouble, .. } => trouble.as_ref().and_then(Trouble::details),
-        Screen::Pair(PairScreen {
-            stage: PairStage::Stopped {
-                why: Stopped::Other(details),
-            },
-            ..
-        }) => Some(details),
-        _ => None,
-    }
-}
-
 /// What a screen reader is told of the control that takes the focus.
 pub fn aloud(page: &Page) -> String {
     if let Some(stopped) = &page.stopped {
@@ -805,7 +815,7 @@ pub fn board_subtitle(board: &BoardRow) -> String {
     let state = match board.state {
         BoardState::Starting => "Getting ready",
         BoardState::Working => "Ready to use",
-        BoardState::UpdateAvailable => "Update available",
+        BoardState::UpdateAvailable => UPDATE_AVAILABLE,
         BoardState::NeedsSetup => "Not set up yet",
         BoardState::NeedsAccess => "Needs your permission",
         BoardState::CantUse => "Can’t be used",
@@ -897,18 +907,13 @@ pub fn device_menu(name: &str) -> String {
     format!("Menu of {name}")
 }
 
-/// The row that offers an update: its title, its text and its button.
-pub fn update_row(convert: bool) -> (&'static str, &'static str, Press) {
-    let text = if convert {
+/// The text of the row that offers an update.
+pub fn update_row(convert: bool) -> &'static str {
+    if convert {
         "You may have to pair your devices again"
     } else {
         "Keeps your paired devices"
-    };
-    (
-        "Update available",
-        text,
-        Press::act(UPDATE, Action::AskUpdate),
-    )
+    }
 }
 
 #[cfg(test)]
@@ -924,8 +929,7 @@ mod tests {
     }
 
     fn presses(page: &Page) -> impl Iterator<Item = &Press> {
-        let folded = page.folded.iter().map(|folded| &folded.copy);
-        page.main.iter().chain(&page.links).chain(folded)
+        page.main.iter().chain(&page.links)
     }
 
     fn labels(page: &Page) -> (Option<&str>, Vec<&str>) {
@@ -1026,7 +1030,7 @@ mod tests {
         assert_eq!(labels(&refused), (Some("Try Again"), vec![]));
         let folded = refused.folded.unwrap();
         assert_eq!(folded.show, "Use a terminal instead");
-        assert_eq!(folded.copy.does, Does::Copy(text::access_command()));
+        assert_eq!(folded.command, text::access_command());
     }
 
     fn home(dialog: Dialog) -> Screen {
@@ -1083,6 +1087,51 @@ mod tests {
             let adds = matches!(screen, Screen::Home(_));
             assert_eq!(page(&screen, System::Linux).adds, adds, "{name}");
         }
+    }
+
+    #[test]
+    fn the_window_stays_open_only_while_a_board_is_written() {
+        for (name, screen) in screens() {
+            let writes = matches!(screen, Screen::Writing { .. });
+            assert_eq!(page(&screen, System::Windows).closes, !writes, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_tells_of_an_error_keeps_its_own_text() {
+        let told = |name: &str| {
+            let mut drawing = drawings().into_iter().find(|d| d.name == name).unwrap();
+            linux(drawing.screens.pop().unwrap()).details
+        };
+        for (name, part) in [
+            ("access-failed", "Read-only file system"),
+            ("cant-use", "does not answer"),
+            ("cant-list", "udev is not running"),
+            ("failed-update-broke-off", "the upload broke off"),
+            ("failed-setup-unchanged", "the upload broke off"),
+            ("switch-refused-details", "refused Protocol"),
+            ("switch-unanswered-missing", "unplugged"),
+            ("pair-refused-bluetooth", "the radio failed"),
+        ] {
+            let details = told(name);
+            assert!(details.is_some_and(|d| d.contains(part)), "{name}");
+        }
+        for name in [
+            "access-refused",
+            "access-installing",
+            "failed-setup-not-back",
+            "switch-failed",
+            "pair-failed-bluetooth",
+            "home-forget-refused",
+        ] {
+            assert_eq!(told(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_update_that_converts_warns_that_devices_may_have_to_pair_again() {
+        assert_eq!(update_row(false), "Keeps your paired devices");
+        assert_eq!(update_row(true), "You may have to pair your devices again");
     }
 
     #[test]

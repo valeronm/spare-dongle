@@ -205,6 +205,11 @@ pub fn device_state(row: &HomeRow) -> &'static str {
     }
 }
 
+/// Whether the device's row stands out as one in use.
+pub fn shows_connected(row: &HomeRow) -> bool {
+    row.connected && !row.forgetting
+}
+
 pub fn device_aloud(row: &HomeRow) -> String {
     format!("{}. {}.", row.name, device_state(row))
 }
@@ -409,6 +414,25 @@ mod tests {
             ..away
         };
         assert_eq!(device_state(&forgetting), "Forgetting…");
+    }
+
+    #[test]
+    fn a_device_being_forgotten_no_longer_shows_as_connected() {
+        let shows = |connected, forgetting| {
+            shows_connected(&HomeRow {
+                addr: DeviceAddr::read(Protocol::Bluetooth, [1; 7]),
+                name: "MX Keys".into(),
+                kind: DeviceKind::Keyboard,
+                connected,
+                bars: None,
+                battery: None,
+                charging: false,
+                forgetting,
+            })
+        };
+        assert!(shows(true, false));
+        assert!(!shows(true, true));
+        assert!(!shows(false, false));
     }
 
     #[test]

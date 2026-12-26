@@ -105,14 +105,14 @@ struct UpdateRow {
 
 impl UpdateRow {
     fn new(act: &Act) -> UpdateRow {
-        let (title, _, press) = page::update_row(false);
+        let press = page::OFFER_UPDATE;
         let update = gtk::Button::builder()
             .label(&*press.label)
             .valign(gtk::Align::Center)
             .build();
         on_press(&update, &press.does, act);
         let row = plain_row();
-        row.set_title(title);
+        row.set_title(page::UPDATE_AVAILABLE);
         row.add_suffix(&update);
         row.set_activatable_widget(Some(&update));
         row.set_focusable(false);
@@ -123,7 +123,7 @@ impl UpdateRow {
     fn show(&self, update: Option<bool>) {
         self.row.set_visible(update.is_some());
         if let Some(convert) = update {
-            self.row.set_subtitle(page::update_row(convert).1);
+            self.row.set_subtitle(page::update_row(convert));
         }
     }
 }
@@ -196,11 +196,7 @@ impl DeviceRow {
     fn show(&self, device: &HomeRow) {
         self.row.set_title(&device.name);
         self.row.set_subtitle(text::device_state(device));
-        set_class(
-            &self.row,
-            "connected",
-            device.connected && !device.forgetting,
-        );
+        set_class(&self.row, "connected", text::shows_connected(device));
         // The levels change often, and a screen reader says a changed label again.
         self.row.upcast_ref::<gtk::Widget>().update_property(&[
             gtk::accessible::Property::Label(&text::device_aloud(device)),

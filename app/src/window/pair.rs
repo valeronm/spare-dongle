@@ -21,30 +21,18 @@ macro_rules! listened {
     };
 }
 
-pub(super) fn pair(
-    words: &Words,
-    act: &Act,
-    placed: &Placed,
-    details: Option<&str>,
-    screen: &PairScreen,
-) -> Page {
+pub(super) fn pair(words: &Words, act: &Act, placed: &Placed, screen: &PairScreen) -> Page {
     match &screen.stage {
         PairStage::Replaces { .. } => Page::new(words).texts(words).main(words, act),
         PairStage::Connecting { .. } => connecting(words, act, screen.protocol),
         PairStage::Type { name, digits } => code(words, act, name.as_deref(), digits),
         PairStage::Click { right, done } => clicks(words, act, right, *done),
-        listened!() => listening(words, act, placed, details, screen),
+        listened!() => listening(words, act, placed, screen),
     }
 }
 
 /// Waits for a device, and stays when that ends without one.
-fn listening(
-    words: &Words,
-    act: &Act,
-    placed: &Placed,
-    details: Option<&str>,
-    screen: &PairScreen,
-) -> Page {
+fn listening(words: &Words, act: &Act, placed: &Placed, screen: &PairScreen) -> Page {
     let protocol = screen.protocol;
     // A full dongle hides the steps, which stay in the page for when it listens again.
     let told = page::pairing_steps(protocol);
@@ -73,19 +61,19 @@ fn listening(
         .first(&stopped.go_on.button)
         .first_heading();
     let placed = placed.clone();
-    let show = move |words: &Words, details: Option<&str>, screen: &PairScreen| {
+    let show = move |words: &Words, screen: &PairScreen| {
         heard.show(&screen.stage);
         progress.show(words, screen);
         how.set_visible(!words.steps.is_empty());
         help.show(words.links.first());
         let appears = words.stopped.is_some() && !stopped.widget.is_visible();
-        stopped.show(words, details);
+        stopped.show(words);
         if appears && placed.get() {
             stopped.go_on.button.grab_focus();
             placed.set(true);
         }
     };
-    show(words, details, screen);
+    show(words, screen);
     page.updated(move |screen| match screen {
         Screen::Pair(
             pairing @ PairScreen {
@@ -93,7 +81,7 @@ fn listening(
                 stage: listened!(),
             },
         ) if *p == protocol => {
-            show(&words_of(screen), page::details(screen), pairing);
+            show(&words_of(screen), pairing);
             true
         }
         _ => false,
@@ -287,7 +275,7 @@ impl StoppedText {
         }
     }
 
-    fn show(&self, words: &Words, details: Option<&str>) {
+    fn show(&self, words: &Words) {
         self.widget.set_visible(words.stopped.is_some());
         let Some([what, todo]) = &words.stopped else {
             return;
@@ -297,7 +285,7 @@ impl StoppedText {
         self.go_on.show(words.main.as_ref());
         let suggested = !words.main.as_ref().is_some_and(Press::leads_back);
         set_class(&self.go_on.button, "suggested-action", suggested);
-        self.details.show(details);
+        self.details.show(words.details.as_deref());
     }
 }
 

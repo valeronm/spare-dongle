@@ -1,8 +1,7 @@
 use adw::prelude::*;
-use diagclient::protocol::{PRO_MICRO, SUPER52840, ZephyrBoard};
+use diagclient::protocol::ZephyrBoard;
 use spare_dongle_desktop::model::{Action, BoardRow, Screen, WriteFailure};
-use spare_dongle_desktop::page::{self, Does};
-use spare_dongle_desktop::{photos, text};
+use spare_dongle_desktop::{page, photos, text};
 use spare_dongle_host::board::display_name;
 
 use super::parts::{
@@ -59,24 +58,22 @@ pub(super) fn boards(words: &Words, act: &Act, rows: &[BoardRow]) -> Page {
     })
 }
 
-pub(super) fn access(words: &Words, act: &Act, details: Option<&str>) -> Page {
+pub(super) fn access(words: &Words, act: &Act) -> Page {
     let mut page = Page::new(words)
         .texts(words)
         .main(words, act)
         .note(words)
         .waiting(words);
-    if let Some(terminal) = &words.folded
-        && let Does::Copy(text) = &terminal.copy.does
-    {
+    if let Some(terminal) = &words.folded {
         let by_hand = gtk::Box::new(gtk::Orientation::Vertical, 6);
         by_hand.append(&dim(terminal.text));
         let allow = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        allow.append(&command(text, &terminal.copy.label).0);
+        allow.append(&command(&terminal.command, page::COPY).0);
         allow.append(&note(terminal.note));
         by_hand.append(&allow);
         page = page.add(&folded(terminal.show, terminal.hide, &by_hand).0);
     }
-    page.add(&Details::new(details).widget)
+    page.add(&Details::new(words.details.as_deref()).widget)
 }
 
 pub(super) fn set_up(
@@ -142,16 +139,9 @@ fn cards(act: &Act, boards: &[ZephyrBoard]) -> Vec<(ZephyrBoard, gtk::ToggleButt
 }
 
 fn card(board: &ZephyrBoard) -> gtk::ToggleButton {
-    let png = if *board == PRO_MICRO {
-        Some(photos::PRO_MICRO)
-    } else if *board == SUPER52840 {
-        Some(photos::SUPER52840)
-    } else {
-        None
-    };
     let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    if let Some(png) = png {
-        content.append(&photo(png, 44, 85));
+    if photos::of(board).is_some() {
+        content.append(&photo(board, 44, 85));
     }
     content.append(
         &gtk::Label::builder()
@@ -213,7 +203,6 @@ pub(super) fn write_failed(
     words: &Words,
     act: &Act,
     placed: &Placed,
-    details: Option<&str>,
     (setup, failure): (bool, &WriteFailure),
 ) -> Page {
     let what_to_do = dim(text_of(words));
@@ -223,7 +212,7 @@ pub(super) fn write_failed(
         .add(&retry.widget)
         .first(&retry.try_again)
         .first(&retry.back)
-        .add(&Details::new(details).widget);
+        .add(&Details::new(words.details.as_deref()).widget);
     for more in words.links.iter().filter(|press| !press.leads_back()) {
         page = page.add(&link(more, act));
     }

@@ -37,7 +37,7 @@
 - `desktop/src/page.rs` holds the words of every page and question, their buttons and the rules for
   when each shows, for the windows of all systems. A window holds layout, focus and drawing, and
   takes everything it says from there or from `desktop/src/text.rs`, also when it updates a page in
-  place.
+  place. Only the names of boards come from `host`.
 - `app` is the desktop app for Linux, and only `app/src/window` and `app/src/main.rs` use GTK.
 - `app` stays out of the workspace's `default-members`, so `cargo test` and `mise run lint` need no
   GTK. It calls nothing newer than GTK 4.14, libadwaita 1.5 and GLib 2.80, the versions of Ubuntu

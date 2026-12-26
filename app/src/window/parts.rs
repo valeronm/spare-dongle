@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
+use diagclient::protocol::{HOLYIOT, ZephyrBoard};
 use gtk::{gdk, gio, glib, pango};
 use spare_dongle_desktop::model::{Action, Screen};
 use spare_dongle_desktop::page::{self, Does, Picture, Press, System};
@@ -23,6 +24,7 @@ pub(super) fn words_of(screen: &Screen) -> Words {
 
 /// Only for a page with no more than one text.
 pub(super) fn text_of(words: &Words) -> &str {
+    debug_assert!(words.texts.len() <= 1, "{:?}", words.texts);
     words.texts.first().map_or("", String::as_str)
 }
 
@@ -33,6 +35,7 @@ pub(super) struct Page {
     pub(super) first: Vec<gtk::Widget>,
     pub(super) own_back: bool,
     pub(super) adds: bool,
+    pub(super) closes: bool,
     body: gtk::Box,
     /// The heading, and what holds the focus for it.
     heading: Option<(gtk::Label, gtk::Overlay)>,
@@ -71,6 +74,7 @@ impl Page {
             first: Vec::new(),
             own_back: words.own_back,
             adds: words.adds,
+            closes: words.closes,
             body,
             heading: None,
             texts: Vec::new(),
@@ -353,12 +357,14 @@ fn link_button(text: &str) -> (gtk::Button, gtk::Label) {
 }
 
 pub(super) fn link(press: &Press, act: &Act) -> gtk::Button {
-    if let Does::Open(page) = press.does {
-        return gtk::LinkButton::with_label(page, &press.label).upcast();
-    }
-    let (button, _) = link_button(&press.label);
+    let button = if let Does::Open(page) = press.does {
+        gtk::LinkButton::with_label(page, &press.label).upcast()
+    } else {
+        let (button, _) = link_button(&press.label);
+        on_press(&button, &press.does, act);
+        button
+    };
     button.set_sensitive(press.enabled);
-    on_press(&button, &press.does, act);
     button
 }
 
@@ -408,7 +414,7 @@ impl Live {
 
 fn drawn(picture: Picture) -> gtk::Widget {
     match picture {
-        Picture::Dongle => photo(photos::HOLYIOT, 100, 132).upcast(),
+        Picture::Dongle => photo(&HOLYIOT, 100, 132).upcast(),
         Picture::Warning => gtk::Image::builder()
             .icon_name("dialog-warning-symbolic")
             .pixel_size(72)
@@ -427,7 +433,7 @@ fn drawn(picture: Picture) -> gtk::Widget {
     }
 }
 
-pub(super) fn photo(png: &'static [u8], width: i32, height: i32) -> gtk::Overlay {
+pub(super) fn photo(board: &ZephyrBoard, width: i32, height: i32) -> gtk::Overlay {
     // A picture grows to its paintable's size, while an overlay keeps its child's.
     let space = gtk::Box::builder()
         .width_request(width)
@@ -438,11 +444,12 @@ pub(super) fn photo(png: &'static [u8], width: i32, height: i32) -> gtk::Overlay
         .halign(gtk::Align::Center)
         .margin_top(12)
         .build();
-    let texture = gdk::Texture::from_bytes(&glib::Bytes::from_static(png));
+    let texture = photos::of(board)
+        .and_then(|png| gdk::Texture::from_bytes(&glib::Bytes::from_static(png)).ok());
     let picture = gtk::Picture::builder()
         .accessible_role(gtk::AccessibleRole::Presentation)
         .build();
-    picture.set_paintable(texture.ok().as_ref());
+    picture.set_paintable(texture.as_ref());
     photo.add_overlay(&picture);
     photo
 }

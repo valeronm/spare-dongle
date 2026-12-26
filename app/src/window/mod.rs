@@ -30,7 +30,6 @@ struct Inner {
     shown: RefCell<Option<Shown>>,
     question: RefCell<Option<adw::AlertDialog>>,
     goes_back: Cell<bool>,
-    writing: Cell<bool>,
 }
 
 struct Shown {
@@ -95,20 +94,18 @@ impl Window {
             shown: RefCell::new(None),
             question: RefCell::new(None),
             goes_back: Cell::new(false),
-            writing: Cell::new(false),
         });
         let placed = inner.placed.clone();
         inner
             .window
             .connect_focus_widget_notify(move |_| placed.set(false));
         inner.window.add_controller(escape(Rc::downgrade(&inner)));
-        let writes = Rc::downgrade(&inner);
-        inner.window.connect_close_request(move |_| {
-            match writes.upgrade().is_some_and(|inner| inner.writing.get()) {
-                true => glib::Propagation::Stop,
-                false => glib::Propagation::Proceed,
-            }
-        });
+        inner
+            .window
+            .connect_close_request(|window| match window.is_deletable() {
+                true => glib::Propagation::Proceed,
+                false => glib::Propagation::Stop,
+            });
         Window(inner)
     }
 
@@ -126,9 +123,6 @@ impl Window {
     /// A page whose data alone changed stays, with its focus and its scrolling.
     pub fn show(&self, screen: &Screen, goes_back: bool) {
         let inner = &self.0;
-        let writing = matches!(screen, Screen::Writing { .. });
-        inner.writing.set(writing);
-        inner.window.set_deletable(!writing);
         inner.goes_back.set(goes_back);
         let mut shown = inner.shown.borrow_mut();
         if shown.as_ref().is_none_or(|s| s.screen != *screen) {
@@ -167,12 +161,12 @@ impl Window {
 impl Inner {
     fn page(&self, screen: &Screen) -> Page {
         let (act, placed) = (&self.act, &self.placed);
-        let (words, details) = (&words_of(screen), page::details(screen));
+        let words = &words_of(screen);
         match screen {
             Screen::PlugIn => setup::plug_in(words, act),
             Screen::NotFoundHelp => help::not_found(words),
             Screen::Boards(rows) => setup::boards(words, act, rows),
-            Screen::Access { .. } => setup::access(words, act, details),
+            Screen::Access { .. } => setup::access(words, act),
             Screen::SetUp {
                 boards,
                 chosen,
@@ -186,21 +180,19 @@ impl Inner {
             } => setup::writing(words, *setup, *percent, *convert),
             Screen::Ended { .. } => help::ended(words, act),
             Screen::WriteFailed { setup, failure, .. } => {
-                setup::write_failed(words, act, placed, details, (*setup, failure))
+                setup::write_failed(words, act, placed, (*setup, failure))
             }
             Screen::UpdateApp => help::update_app(words, act),
-            Screen::CantUse { .. } => help::cant_use(words, details, act),
-            Screen::CantList { .. } => help::cant_list(words, details),
+            Screen::CantUse { .. } => help::cant_use(words, act),
+            Screen::CantList { .. } => help::cant_list(words),
             Screen::Starting => setup::starting(words),
             Screen::Connection(screen) if screen.first => {
                 connection::first_choice(words, act, screen.chosen)
             }
             Screen::Connection(screen) => connection::choice(words, act, screen),
             Screen::Switching { .. } => connection::switching(words),
-            Screen::SwitchFailed { to, .. } => {
-                connection::switch_failed(words, act, placed, details, *to)
-            }
-            Screen::Pair(screen) => pair::pair(words, act, placed, details, screen),
+            Screen::SwitchFailed { to, .. } => connection::switch_failed(words, act, placed, *to),
+            Screen::Pair(screen) => pair::pair(words, act, placed, screen),
             Screen::PairHelp(_) => pair::pair_help(words, act),
             Screen::TryIt { kind, another, .. } => pair::try_it(words, act, *kind, *another),
             Screen::Home(screen) => home::home(words, act, screen),
@@ -210,6 +202,7 @@ impl Inner {
     fn open(&self, page: &mut Page) {
         self.title.set_title(page.title);
         self.add.set_visible(page.adds);
+        self.window.set_deletable(page.closes);
         self.holder.set_child(Some(&page.widget));
         page.describe();
         GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
