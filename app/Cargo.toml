@@ -13,6 +13,9 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_14", "gio_v2_80"] }
 spare-dongle-desktop = { path = "../desktop" }
 spare-dongle-host = { path = "../host" }
 
+[dev-dependencies]
+spare-dongle-desktop = { path = "../desktop", features = ["testing"] }
+
 [lints.clippy]
 print_stdout = "deny"
 print_stderr = "deny"
