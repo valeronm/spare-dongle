@@ -42,6 +42,17 @@ builds the same tool into `target/release` without installing it. `mise run inst
 desktop app the same way, without a menu entry, so start it with `spare-dongle-app`; it needs the
 [development packages](#tests-and-checks) of GTK 4 and libadwaita.
 
+The Windows app is built on Windows, with Rust and the Visual Studio C++ build tools:
+
+```
+cargo build --release -p spare-dongle-app-windows
+```
+
+The first build downloads Microsoft's Windows App SDK. The program needs the files the build puts
+beside it in `target/release`, so a copy of the program alone does not run. It can set up or update a
+board only when `SPARE_DONGLE_IMAGES` gives the build the full path of the `images.tar.xz` that
+`mise run bundle` makes.
+
 ## Tests and checks
 
 `mise run test` runs the firmware modules' tests on the host and the Rust crates' tests. It does not
@@ -52,6 +63,9 @@ requests.
 built it. `mise run test-app` and `mise run lint-app` check the app, also in CI. They need the
 development packages of GTK 4 and libadwaita, on Ubuntu `libgtk-4-dev` and `libadwaita-1-dev`, and
 `lint-app` also `desktop-file-utils`.
+
+`mise run lint` type-checks the Windows app on any system. CI builds it on Windows, takes a picture of
+every page and tries the packed app.
 
 ## Releases
 

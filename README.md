@@ -15,7 +15,7 @@ keyboard and mouse keep their own firmware.
   <img src="docs/images/live-view.png" width="494" alt="The terminal tool's live view in Bluetooth mode, with a keyboard and a mouse connected">
 </p>
 
-A desktop app for Linux sets the dongle up and pairs your devices. On macOS and Windows a
+A desktop app for Linux and Windows sets the dongle up and pairs your devices. On macOS a
 [terminal tool](#the-terminal-tool) does the same, and on every system it shows how well each link
 works.
 
@@ -83,6 +83,11 @@ curl -fsSL https://raw.githubusercontent.com/valeronm/spare-dongle/main/tools/ge
 
 The installer adds SpareDongle to the applications menu and opens it. When GTK or libadwaita is
 missing, it prints the command that installs them.
+
+**The app, on Windows 11:** download `spare-dongle-app-<version>-x86_64-windows.zip` from the
+[latest release](https://github.com/valeronm/spare-dongle/releases/latest), unzip the whole folder
+and open `SpareDongle.exe` in it. The first time, Windows warns about an unknown publisher: press
+**More info**, then **Run anyway**.
 
 **The tool, on Apple Silicon macOS or x86_64 Linux:**
 
@@ -164,7 +169,8 @@ the tests and releases. Each protocol's page describes its radio link beyond wha
 ## License and trademarks
 
 SpareDongle is under the [MIT License](LICENSE). The firmware builds on the nRF Connect SDK and
-Zephyr, which carry their own licenses.
+Zephyr, which carry their own licenses. The Windows app comes with Microsoft's Windows App SDK, under
+[Microsoft's terms](app-windows/data/licenses).
 
 SpareDongle is not affiliated with or endorsed by NuPhy, Logitech, Nordic Semiconductor or the
 Bluetooth SIG. Product and company names in this repository are trademarks of their owners, used
