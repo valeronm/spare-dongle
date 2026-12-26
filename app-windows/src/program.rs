@@ -106,6 +106,6 @@ impl Component for Program {
 
     fn view(&self, _: &(), context: &mut ViewContext<Self>) -> View {
         context.window_visuals(window::visuals());
-        window::view(&self.shown, |does| context.message(Message::Does(does)))
+        window::view(&self.shown, context.callback(Message::Does))
     }
 }

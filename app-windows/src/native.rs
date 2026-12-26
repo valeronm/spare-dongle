@@ -14,13 +14,15 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EnableMenuItem, GetSystemMenu, HWND_BROADCAST, IsIconic,
     MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE,
-    SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_NCDESTROY,
+    SPI_GETHIGHCONTRAST, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+    SystemParametersInfoW, WM_CLOSE, WM_NCDESTROY,
 };
 use windows_sys::w;
 
@@ -106,6 +108,19 @@ unsafe extern "system" fn procedure(
         }
         DefSubclassProc(window, message, wparam, lparam)
     }
+}
+
+/// Whether the user turned on one of Windows' contrast themes.
+pub fn high_contrast() -> bool {
+    let size = size_of::<HIGHCONTRASTW>() as u32;
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: size,
+        ..Default::default()
+    };
+    // SAFETY: the structure is as large as it says and outlives the call.
+    let read =
+        unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, (&raw mut contrast).cast(), 0) };
+    read != 0 && contrast.dwFlags & HCF_HIGHCONTRASTON != 0
 }
 
 fn wide(text: &str) -> Vec<u16> {
