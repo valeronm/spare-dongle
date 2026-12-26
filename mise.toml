@@ -126,6 +126,7 @@ run = [
 	# hidapi's build script compiles C against Windows headers other systems lack. Clippy links
 	# nothing, so the override skips the script and sets the cfg it would print.
 	"""cargo clippy --target x86_64-pc-windows-msvc --config 'target.x86_64-pc-windows-msvc.hidapi.rustc-cfg=["hidapi"]' --all-targets -- -D warnings""",
+	"""cargo clippy --target x86_64-pc-windows-msvc --config 'target.x86_64-pc-windows-msvc.hidapi.rustc-cfg=["hidapi"]' -p spare-dongle-app-windows --features screens --all-targets -- -D warnings""",
 	"shellcheck tools/*.sh",
 	"tools/check-hidpp-transport.sh",
 	"tools/check-macos-dev-tty.sh",

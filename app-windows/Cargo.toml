@@ -1,0 +1,40 @@
+[package]
+name = "spare-dongle-app-windows"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+screens = ["spare-dongle-desktop/testing"]
+
+[[bin]]
+name = "screens"
+required-features = ["screens"]
+
+[target.'cfg(windows)'.dependencies]
+async-channel = "2"
+diagclient = { path = "../client" }
+spare-dongle-desktop = { path = "../desktop" }
+spare-dongle-host = { path = "../host" }
+windows-reactor = "=0.101.0"
+windows-sys = { version = "0.61", features = [
+	"Win32_Foundation",
+	"Win32_Security",
+	"Win32_System_DataExchange",
+	"Win32_System_Memory",
+	"Win32_System_Ole",
+	"Win32_System_Threading",
+	"Win32_UI_Shell",
+	"Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+windows-reactor-setup = "=0.101.0"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"

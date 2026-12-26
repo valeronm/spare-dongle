@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows-app]
   pull_request:
   workflow_call:
 
@@ -93,3 +93,34 @@ jobs:
           rustup default "$rust"
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p spare-dongle -p diagclient -p spare-dongle-host -p spare-dongle-desktop
+
+  app-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rust=$(tools/rust-version.sh)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/windows-reactor-setup
+          key: windows-reactor-setup-${{ hashFiles('app-windows/Cargo.toml') }}
+      - id: build
+        run: tools/build-windows-app.sh
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: app-windows/check.ps1 -Dir target/release -Out pictures
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-app-windows-pictures
+          path: pictures
+          retention-days: 7

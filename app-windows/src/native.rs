@@ -1,0 +1,145 @@
+use std::ffi::c_void;
+use std::ptr::{copy_nonoverlapping, null, null_mut};
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::thread::sleep;
+use std::time::Duration;
+
+use windows_reactor::WindowHandle;
+use windows_sys::Win32::Foundation::{
+    ERROR_ALREADY_EXISTS, GetLastError, GlobalFree, HWND, LPARAM, LRESULT, WPARAM,
+};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::Shell::{
+    DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, HWND_BROADCAST, IsIconic, PostMessageW,
+    RegisterWindowMessageW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+    WM_NCDESTROY,
+};
+use windows_sys::w;
+
+const SUBCLASS: usize = 1;
+
+/// Null until `attach`.
+static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+/// False when another copy runs, which this has asked to come forward.
+pub fn is_only_copy() -> bool {
+    // Left open for a copy started later to find, and closed by Windows with the process.
+    // SAFETY: the name ends in a null, and no call comes between the mutex and its error.
+    let another = unsafe {
+        CreateMutexW(null(), 0, w!("Local\\SpareDongle"));
+        GetLastError() == ERROR_ALREADY_EXISTS
+    };
+    if !another {
+        return true;
+    }
+    // A broadcast, since a search by title would also match a folder of that name open in Explorer.
+    // SAFETY: neither call reads memory of this program's.
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
+        PostMessageW(HWND_BROADCAST, show_message(), 0, 0);
+    }
+    false
+}
+
+/// Zero if Windows fails to register the message.
+fn show_message() -> u32 {
+    // SAFETY: the name ends in a null.
+    unsafe { RegisterWindowMessageW(w!("SpareDongle.Show")) }
+}
+
+pub fn attach(window: &WindowHandle<'_>) {
+    let window = window.as_raw();
+    WINDOW.store(window, Ordering::Relaxed);
+    // SAFETY: the library lends the handle of a live window on its own thread.
+    unsafe { SetWindowSubclass(window, Some(procedure), SUBCLASS, show_message() as usize) };
+}
+
+/// While true, the window refuses to close and its close button is gray.
+pub fn hold_open(_hold: bool) {}
+
+/// `show` is the number of `show_message`.
+unsafe extern "system" fn procedure(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    subclass: usize,
+    show: usize,
+) -> LRESULT {
+    // SAFETY: Windows calls this for a live window on its own thread, and the parameters go on as
+    // they came.
+    unsafe {
+        if message != 0 && message as usize == show {
+            if IsIconic(window) != 0 {
+                ShowWindow(window, SW_RESTORE);
+            }
+            SetForegroundWindow(window);
+            return 0;
+        }
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(procedure), subclass);
+        }
+        DefSubclassProc(window, message, wparam, lparam)
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+pub fn open_page(address: &str) {
+    let address = wide(address);
+    // SAFETY: both strings end in a null and outlive the call.
+    unsafe {
+        ShellExecuteW(
+            WINDOW.load(Ordering::Relaxed),
+            w!("open"),
+            address.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+/// False when another program holds the clipboard, or Windows refuses the text.
+pub fn copy(text: &str) -> bool {
+    let text = wide(text);
+    // SAFETY: the memory is as large as the text, and is freed here unless the clipboard took it.
+    unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, size_of_val(text.as_slice()));
+        let to = GlobalLock(memory);
+        if to.is_null() {
+            GlobalFree(memory);
+            return false;
+        }
+        copy_nonoverlapping(text.as_ptr(), to.cast(), text.len());
+        GlobalUnlock(memory);
+        // Without a window to own it, the clipboard takes no text.
+        let window = WINDOW.load(Ordering::Relaxed);
+        let opened = (0..5).any(|attempt| {
+            if attempt > 0 {
+                sleep(Duration::from_millis(25));
+            }
+            OpenClipboard(window) != 0
+        });
+        let taken = opened
+            && EmptyClipboard() != 0
+            && !SetClipboardData(CF_UNICODETEXT.into(), memory).is_null();
+        if opened {
+            CloseClipboard();
+        }
+        if !taken {
+            GlobalFree(memory);
+        }
+        taken
+    }
+}

@@ -1,6 +1,7 @@
 //! What each screen says and what can be pressed on it, free of any toolkit.
 
 use std::borrow::Cow;
+use std::mem::discriminant;
 use std::time::Duration;
 
 use diagclient::protocol::{DeviceKind, HeardDevice, PRO_MICRO, Protocol, SUPER52840, ZephyrBoard};
@@ -345,6 +346,50 @@ pub fn page(screen: &Screen, system: System) -> Page {
         } => try_it(name.as_deref(), *kind, *another),
         Screen::Home(screen) => home(screen),
     }
+}
+
+/// Equal for two screens that are one page with other data in it, which keeps its focus and its
+/// scrolling.
+pub fn identity(screen: &Screen) -> String {
+    let another = match screen {
+        Screen::PlugIn
+        | Screen::NotFoundHelp
+        | Screen::Boards(_)
+        | Screen::UpdateApp
+        | Screen::CantUse { .. }
+        | Screen::CantList { .. }
+        | Screen::Starting => String::new(),
+        Screen::Access { installing, failed } => {
+            format!("{installing} {:?}", failed.as_ref().map(discriminant))
+        }
+        Screen::SetUp {
+            boards, convert, ..
+        } => format!("{boards:?} {convert}"),
+        Screen::AskUpdate { convert } => convert.to_string(),
+        Screen::Writing { setup, convert, .. } => format!("{setup} {convert}"),
+        Screen::Ended { writing } => writing.to_string(),
+        Screen::WriteFailed { setup, failure, .. } => {
+            format!("{setup} {:?}", discriminant(failure))
+        }
+        Screen::Connection(screen) => screen.first.to_string(),
+        Screen::Switching { to } | Screen::SwitchFailed { to, .. } => format!("{to:?}"),
+        Screen::Pair(PairScreen { protocol, stage }) => {
+            let stage = match stage {
+                PairStage::Opening | PairStage::Looking { .. } | PairStage::Stopped { .. } => {
+                    "listening".into()
+                }
+                PairStage::Replaces { keyboard } => format!("replaces {keyboard}"),
+                PairStage::Connecting { .. } => "connecting".into(),
+                PairStage::Type { digits, .. } => format!("type {digits}"),
+                PairStage::Click { right, .. } => format!("click {right:?}"),
+            };
+            format!("{protocol:?} {stage}")
+        }
+        Screen::PairHelp(protocol) => format!("{protocol:?}"),
+        Screen::TryIt { kind, another, .. } => format!("{kind:?} {another}"),
+        Screen::Home(screen) => screen.rows.is_empty().to_string(),
+    };
+    format!("{:?} {another}", discriminant(screen))
 }
 
 fn access(installing: bool, failed: Option<&AccessFailure>) -> Page {
@@ -1125,6 +1170,58 @@ mod tests {
             "home-forget-refused",
         ] {
             assert_eq!(told(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_page_stays_while_only_its_data_changes() {
+        for drawing in drawings() {
+            for pair in drawing.screens.windows(2) {
+                assert_eq!(identity(&pair[0]), identity(&pair[1]), "{}", drawing.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_with_another_heading_or_other_controls_is_another_page() {
+        let pages = [
+            "plug-in",
+            "starting",
+            "access",
+            "access-failed",
+            "set-up-which",
+            "set-up-one",
+            "writing-setup",
+            "writing-update",
+            "failed-setup-broke-off",
+            "failed-setup-unchanged",
+            "connection-first-bluetooth",
+            "connection-in-use-bluetooth",
+            "switching-bluetooth",
+            "switching-unifying",
+            "pair-replaces",
+            "pair-looking-bluetooth",
+            "pair-looking-unifying",
+            "pair-connecting-bluetooth",
+            "pair-code",
+            "pair-clicks",
+            "pair-help-unifying",
+            "pair-help-nuphy",
+            "try-keyboard",
+            "try-mouse",
+            "home-empty",
+            "home-one",
+        ];
+        let identities: Vec<String> = pages
+            .iter()
+            .map(|page| {
+                let drawing = drawings().into_iter().find(|d| d.name == *page).unwrap();
+                identity(drawing.screens.last().unwrap())
+            })
+            .collect();
+        for (at, identity) in identities.iter().enumerate() {
+            let first = identities.iter().position(|i| i == identity).unwrap();
+            assert_eq!(pages[first], pages[at]);
         }
     }
 
