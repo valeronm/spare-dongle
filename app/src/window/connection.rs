@@ -2,9 +2,7 @@ use adw::prelude::*;
 use spare_dongle_desktop::model::{Action, ConnectionScreen, Screen};
 use spare_dongle_desktop::page;
 
-use super::parts::{
-    Act, Details, Live, Page, Placed, Retry, Words, boxed_list, dim, set_class, text_of,
-};
+use super::parts::{Act, Live, Page, Words, boxed_list, dim, set_class, text_of};
 
 pub(super) fn first_choice(words: &Words, act: &Act, screen: &ConnectionScreen) -> Page {
     let radios = Radios::new(act, screen);
@@ -100,23 +98,4 @@ impl Radios {
             row.upcast_ref::<gtk::Widget>().update_state(&[checked]);
         }
     }
-}
-
-pub(super) fn switch_failed(words: &Words, act: &Act, placed: &Placed) -> Page {
-    let todo = dim(text_of(words));
-    let retry = Retry::new(words, act, placed);
-    let details = Details::new(words.details.as_deref());
-    let page = Page::new(words);
-    let title = page.heading();
-    page.said(todo.clone())
-        .add(&retry.widget)
-        .add(&details.widget)
-        .first(&retry.try_again.button)
-        .first(&retry.back.button)
-        .updated(move |words, _| {
-            title.set_label(words.heading.as_deref().unwrap_or_default());
-            todo.set_label(text_of(words));
-            retry.show(words);
-            details.show(words.details.as_deref());
-        })
 }

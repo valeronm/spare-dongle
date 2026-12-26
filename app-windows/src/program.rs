@@ -1,13 +1,10 @@
-use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use spare_dongle_app_windows::native;
 use spare_dongle_app_windows::window::{self, Shown};
 use spare_dongle_desktop::model::Event;
 use spare_dongle_desktop::page::{self, Does};
-use spare_dongle_desktop::session::Session;
-use spare_dongle_desktop::worker::{self, Order};
-use spare_dongle_host::seen;
+use spare_dongle_desktop::running::Running;
 use windows_reactor::*;
 
 type Events = async_channel::Receiver<(Instant, Event)>;
@@ -33,9 +30,8 @@ enum Message {
 }
 
 struct Program {
-    session: Session,
+    running: Running,
     shown: Shown,
-    orders: Sender<Order>,
     events: Events,
     // Dropping it cancels its message.
     _clock: ComponentTimer,
@@ -53,12 +49,9 @@ fn tick(context: &ComponentContext<Program>) -> ComponentTimer {
     context.set_timeout(Duration::from_secs(1), Message::Tick)
 }
 
-fn shown(session: &Session) -> Shown {
-    let now = Instant::now();
-    Shown {
-        screen: session.screen(now),
-        goes_back: session.goes_back(now),
-    }
+fn shown(running: &Running) -> Shown {
+    let (screen, goes_back) = running.screen();
+    Shown { screen, goes_back }
 }
 
 impl Component for Program {
@@ -67,32 +60,27 @@ impl Component for Program {
 
     fn create(_: &(), context: &ComponentContext<Self>) -> Self {
         window::attach(context, Message::Attached);
-        let (orders, events) = worker::start();
+        let (running, events) = Running::start();
         listen(&events, context);
-        let session = Session::new(seen::carried(), Instant::now());
         Program {
-            shown: shown(&session),
-            session,
-            orders,
+            shown: shown(&running),
+            running,
             events,
             _clock: tick(context),
         }
     }
 
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
-        let mut orders = Vec::new();
         match message {
             Message::Attached => {}
             Message::Event(event) => {
                 listen(&self.events, context);
                 let (at, event) = *event;
-                orders = self.session.event(at, event);
+                self.running.event(at, event);
             }
-            Message::Ended => self.session.end(Instant::now()),
+            Message::Ended => self.running.end(),
             Message::Tick => self._clock = tick(context),
-            Message::Does(Does::Act(action)) => {
-                orders = self.session.action(action, Instant::now());
-            }
+            Message::Does(Does::Act(action)) => self.running.action(action),
             Message::Does(Does::Close) => {
                 // False when the app is shutting down or the library's queue of window work is full,
                 // where the user can press again.
@@ -100,12 +88,7 @@ impl Component for Program {
             }
             Message::Does(Does::Open(page)) => native::open_page(page),
         }
-        for order in orders {
-            // A send fails only once the worker is gone, which the user is shown when its events end.
-            let _ = self.orders.send(order);
-        }
-        self.shown = shown(&self.session);
-        self.shown.hold_open();
+        self.shown = shown(&self.running);
     }
 
     fn view(&self, _: &(), context: &mut ViewContext<Self>) -> View {

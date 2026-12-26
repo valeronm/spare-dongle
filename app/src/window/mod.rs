@@ -180,14 +180,15 @@ impl Inner {
                 setup::set_up(words, act, boards, chosen.as_ref())
             }
             Screen::Writing { .. } => setup::writing(words),
-            Screen::WriteFailed { .. } => setup::write_failed(words, act, placed),
+            Screen::WriteFailed { .. } | Screen::SwitchFailed { .. } => {
+                setup::failed(words, act, placed)
+            }
             Screen::CantUse { .. } => help::cant_use(words, act),
             Screen::CantList { .. } => help::cant_list(words, act),
             Screen::Connection(screen) if screen.first => {
                 connection::first_choice(words, act, screen)
             }
             Screen::Connection(screen) => connection::choice(words, act, screen),
-            Screen::SwitchFailed { .. } => connection::switch_failed(words, act, placed),
             Screen::Pair(screen) => pair::pair(words, act, placed, screen),
             Screen::PairHelp(_) => pair::pair_help(words, act),
             Screen::TryIt { .. } => pair::try_it(words, act),

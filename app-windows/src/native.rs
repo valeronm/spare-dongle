@@ -91,6 +91,7 @@ pub fn attach(window: &WindowHandle<'_>) {
         "nothing would keep the window open during a write"
     );
     set_icon(window);
+    set_close_button(window);
 }
 
 fn set_icon(window: HWND) {
@@ -115,14 +116,18 @@ fn set_icon(window: HWND) {
 
 /// While true, the window refuses to close and its close button is gray.
 ///
-/// Does nothing before `attach`. Windows still ends the program when the user signs out or shuts
-/// down.
+/// Before `attach`, it takes effect there. Windows still ends the program when the user signs out
+/// or shuts down.
 pub fn hold_open(hold: bool) {
     let window = WINDOW.load(Ordering::Relaxed);
-    if window.is_null() || HELD.swap(hold, Ordering::Relaxed) == hold {
-        return;
+    if HELD.swap(hold, Ordering::Relaxed) != hold && !window.is_null() {
+        set_close_button(window);
     }
-    let state = if hold { MF_GRAYED } else { MF_ENABLED };
+}
+
+fn set_close_button(window: HWND) {
+    let held = HELD.load(Ordering::Relaxed);
+    let state = if held { MF_GRAYED } else { MF_ENABLED };
     // The close button follows the Close of the window's menu.
     // SAFETY: neither call reads memory of this program's.
     unsafe { EnableMenuItem(GetSystemMenu(window, 0), SC_CLOSE, MF_BYCOMMAND | state) };

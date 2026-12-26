@@ -65,7 +65,7 @@ async fn draw(app: &adw::Application, drawing: &Drawing, size: (i32, i32), file:
     }
     for (opened, label) in [
         (drawing.details, page::SHOW_DETAILS),
-        (drawing.command, "Use a terminal instead"),
+        (drawing.command, page::USE_TERMINAL),
     ] {
         if opened {
             let button = button(widget.upcast_ref(), label).expect("nothing to open");

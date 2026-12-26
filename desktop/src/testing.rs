@@ -10,6 +10,7 @@ use crate::model::{
     AccessFailure, BoardRow, BoardState, ConnectionScreen, Dialog, HomeRow, HomeScreen, PairScreen,
     PairStage, Screen, Stopped, Trouble, WriteFailure,
 };
+use crate::text;
 
 /// One state of a window, to be drawn without a dongle.
 pub struct Drawing {
@@ -18,7 +19,7 @@ pub struct Drawing {
     pub screens: Vec<Screen>,
     pub goes_back: bool,
     pub details: bool,
-    /// The command behind "Use a terminal instead" is opened.
+    /// The command behind `page::USE_TERMINAL` is opened.
     pub command: bool,
 }
 
@@ -172,7 +173,7 @@ pub fn drawings() -> Vec<Drawing> {
         one(
             "cant-use",
             Screen::CantUse {
-                details: "the dongle is plugged in but does not answer".into(),
+                details: text::NO_ANSWER.into(),
             },
         ),
         opened(back(one(

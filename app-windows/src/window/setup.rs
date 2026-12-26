@@ -107,11 +107,7 @@ pub(super) fn connections(draw: &Draw, screen: &ConnectionScreen) -> View {
             .automation_full_description(draw.told(place, &offered.subtitle))
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .content(two_lines(offered.title, under));
-        let radio = match place {
-            Some(place) => radio.element_ref(draw.targets.at(place)),
-            None => radio,
-        };
-        let shown = draw.tracked(offered.title, place, radio);
+        let shown = draw.held(offered.title, place, radio, RadioButton::element_ref);
         keyed(offered.title, shown)
     });
     card()

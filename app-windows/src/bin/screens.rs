@@ -186,7 +186,6 @@ mod shown {
                 Message::Does(Does::Act(action)) => act(&mut self.shown, action),
                 Message::Does(_) => {}
             }
-            self.shown.hold_open();
         }
 
         fn view(&self, asked: &Asked, context: &mut ViewContext<Self>) -> View {

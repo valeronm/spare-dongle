@@ -2,9 +2,8 @@ use std::time::Duration;
 
 use diagclient::protocol::HeardDevice;
 use spare_dongle_desktop::focus::{Control, Place};
-use spare_dongle_desktop::model::{Action, PairStage};
-use spare_dongle_desktop::page::{self, Does, Press};
-use spare_dongle_desktop::text;
+use spare_dongle_desktop::model::PairStage;
+use spare_dongle_desktop::{page, text};
 use windows_reactor::*;
 
 use super::parts::{Draw, key, list, offers, strong, two_lines};
@@ -23,14 +22,8 @@ pub(super) fn stage(draw: &Draw, stage: &PairStage) -> Option<View> {
 fn heard(draw: &Draw, devices: &[HeardDevice], sole: Option<Duration>) -> View {
     let rows = devices.iter().map(|device| {
         let name = text::device_name(device.name.as_deref(), device.kind);
-        let pair = Press {
-            label: page::PAIR.into(),
-            does: Does::Act(Action::PickHeard(device.addr)),
-            enabled: true,
-            highlighted: true,
-        };
         let button = draw
-            .button(&pair)
+            .button(&page::pair_heard(device))
             .automation_name(page::heard_aloud(device));
         let told = two_lines(&name, draw.small(&page::heard_subtitle(device, sole)));
         let id = format!("{:?}", device.addr);

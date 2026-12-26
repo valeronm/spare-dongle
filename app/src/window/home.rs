@@ -7,9 +7,7 @@ use gtk::{cairo, gio};
 use spare_dongle_desktop::model::{Action, HomeRow, HomeScreen, Screen};
 use spare_dongle_desktop::{page, text};
 
-use super::parts::{
-    Act, Live, Page, Rows, Words, boxed_list, leads_on, on_press, plain_row, set_class,
-};
+use super::parts::{Act, Live, Page, Rows, Words, boxed_list, leads_on, plain_row, set_class};
 
 type Show = Box<dyn Fn(&Words, &HomeScreen)>;
 
@@ -47,7 +45,7 @@ fn nothing_paired(words: &Words, act: &Act) -> (Page, Show) {
         .add(&connection.button)
         .add(&list);
     let show = move |words: &Words, screen: &HomeScreen| {
-        connection.show(words.links.first());
+        connection.show(words.link.as_ref());
         list.set_visible(screen.update.is_some());
         update.show(screen.update);
     };
@@ -102,16 +100,12 @@ struct UpdateRow {
 
 impl UpdateRow {
     fn new(act: &Act) -> UpdateRow {
-        let press = page::OFFER_UPDATE;
-        let update = gtk::Button::builder()
-            .label(&*press.label)
-            .valign(gtk::Align::Center)
-            .build();
-        on_press(&update, &press.does, act);
+        let update = Live::suffix(act);
+        update.show(Some(&page::OFFER_UPDATE));
         let row = plain_row();
         row.set_title(page::UPDATE_AVAILABLE);
-        row.add_suffix(&update);
-        row.set_activatable_widget(Some(&update));
+        row.add_suffix(&update.button);
+        row.set_activatable_widget(Some(&update.button));
         row.set_focusable(false);
         UpdateRow { row }
     }

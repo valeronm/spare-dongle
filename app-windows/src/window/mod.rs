@@ -9,9 +9,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use spare_dongle_desktop::focus::{self, By, Control, Focus, Place};
-use spare_dongle_desktop::model::{Action, PairStage, Screen};
+use spare_dongle_desktop::model::{Action, Screen};
 use spare_dongle_desktop::page::{self, Does, Page, Question, System};
-use spare_dongle_desktop::text;
 use windows_reactor::*;
 
 use crate::native;
@@ -26,11 +25,6 @@ pub struct Shown {
 impl Shown {
     fn words(&self) -> Page {
         page::page(&self.screen, System::Windows)
-    }
-
-    /// Call after each change of the screen, and once the window is attached.
-    pub fn hold_open(&self) {
-        native::hold_open(self.words().stays_open);
     }
 }
 
@@ -97,6 +91,7 @@ impl Colors {
 
 /// Call each second, since nothing else notices that the user turned high contrast on or off.
 pub fn view(shown: &Shown, act: Callback<Does>) -> View {
+    native::hold_open(shown.words().stays_open);
     View::component::<Frame>(Input {
         shown: shown.clone(),
         act,
@@ -147,9 +142,8 @@ impl Targets {
 }
 
 struct Frame {
-    identity: String,
-    stage: Option<PairStage>,
-    stopped: bool,
+    /// The last shown, `None` only until the first.
+    screen: Option<Screen>,
     focus: Focus,
     targets: Targets,
     /// The page doesn't change with it, so no message carries it.
@@ -164,31 +158,18 @@ struct Frame {
 impl Frame {
     fn show(&mut self, shown: &Shown) {
         let words = shown.words();
-        let identity = page::identity(&shown.screen);
-        let stage = match &shown.screen {
-            Screen::Pair(pair) => Some(pair.stage.clone()),
-            _ => None,
-        };
-        if identity != self.identity {
-            self.focus.open(focus::first(&shown.screen, &words));
-        } else {
-            self.focus.changed(&words);
-            if words.stopped.is_some() && !self.stopped {
-                self.say(Place::Main, page::aloud(&words));
+        let now = &shown.screen;
+        let same = |before: &Screen| page::identity(before) == page::identity(now);
+        match self.screen.replace(now.clone()).filter(same) {
+            Some(before) => {
+                self.focus.changed(&words);
+                if let Some(news) = focus::news(&before, now, &words) {
+                    self.said = (Some(news), self.said.1 + 1);
+                }
             }
-            if let Some(PairStage::Click { right, done }) = &stage
-                && stage != self.stage
-            {
-                self.say(Place::Own, text::click_aloud(right, *done));
-            }
+            None => self.focus.open(focus::first(now, &words)),
         }
-        self.focus.hold(page::question(&shown.screen).is_some());
-        self.stopped = words.stopped.is_some();
-        (self.identity, self.stage) = (identity, stage);
-    }
-
-    fn say(&mut self, from: Place, text: String) {
-        self.said = (Some((from, text)), self.said.1 + 1);
+        self.focus.hold(page::question(now).is_some());
     }
 
     fn announce(&self, context: &mut ViewContext<Self>) {
@@ -232,9 +213,7 @@ impl Component for Frame {
 
     fn create(input: &Input, _: &ComponentContext<Self>) -> Self {
         let mut frame = Frame {
-            identity: String::new(),
-            stage: None,
-            stopped: false,
+            screen: None,
             focus: Focus::default(),
             targets: Targets::default(),
             after_key: Rc::default(),
@@ -304,7 +283,7 @@ impl Component for Frame {
             rows.push(keyed("banner", parts::banner(failure).grid_row(1)));
         }
         rows.push(keyed(
-            self.identity.as_str(),
+            page::identity(screen),
             ScrollView::new()
                 .grid_row(2)
                 .content(parts::body(&draw, own(&draw, screen))),

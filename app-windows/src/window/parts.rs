@@ -191,12 +191,27 @@ impl Draw<'_> {
         }
     }
 
+    /// `view`, which can be asked to take the focus where it has a place.
+    pub(super) fn held<T: Into<View>>(
+        &self,
+        id: &str,
+        place: Option<Place>,
+        view: T,
+        refer: fn(T, &ElementRef) -> T,
+    ) -> Border {
+        let view = match place {
+            Some(place) => refer(view, self.targets.at(place)),
+            None => view,
+        };
+        self.tracked(id, place, view)
+    }
+
     fn placed(&self, id: &str, place: Place, press: &Press) -> View {
+        let place = Some(place);
         let button = self
             .button(press)
-            .automation_full_description(self.told(Some(place), ""))
-            .element_ref(self.targets.at(place));
-        self.tracked(id, Some(place), button).into()
+            .automation_full_description(self.told(place, ""));
+        self.held(id, place, button, Button::element_ref).into()
     }
 
     /// A whole row to press, which opens another page.
@@ -218,11 +233,8 @@ impl Draw<'_> {
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .horizontal_content_alignment(HorizontalAlignment::Stretch)
             .content(content);
-        let button = match row.place {
-            Some(place) => button.element_ref(self.targets.at(place)),
-            None => button,
-        };
-        self.tracked(row.id, row.place, button).into()
+        self.held(row.id, row.place, button, Button::element_ref)
+            .into()
     }
 
     fn heading(&self, heading: &str) -> View {
@@ -244,22 +256,18 @@ impl Draw<'_> {
             .into()
     }
 
-    fn link(&self, press: &Press, place: Option<Place>) -> View {
+    fn link(&self, press: &Press) -> View {
         // The button pads its text in from the page's.
         const INSET: f64 = 12.0;
+        let place = Some(Place::Link);
         let link = HyperlinkButton::new()
             .is_enabled(press.enabled)
             .on_click(self.act(press.does.clone()))
             .margin(Thickness::new(-INSET, 0.0, 0.0, 0.0))
             .automation_full_description(self.told(place, ""))
             .content(&*press.label);
-        match place {
-            Some(place) => {
-                let link = link.element_ref(self.targets.at(place));
-                self.tracked("link", Some(place), link).into()
-            }
-            None => link.into(),
-        }
+        self.held("link", place, link, HyperlinkButton::element_ref)
+            .into()
     }
 
     fn field(&self, label: &str) -> View {
@@ -268,43 +276,67 @@ impl Draw<'_> {
         let field = TextBox::new()
             .automation_name(label)
             .automation_full_description(self.told(own, ""))
-            .element_ref(self.targets.at(Place::Own))
             .header(label);
-        self.tracked("field", own, field).into()
+        self.held("field", own, field, TextBox::element_ref).into()
     }
 }
 
 pub(super) fn body(draw: &Draw, own: Own) -> View {
-    let words = draw.words;
+    // Without `..`, so that a new field doesn't compile until it is drawn or ignored here.
+    let Page {
+        // `top` draws these.
+        title: _,
+        add: _,
+        // `Frame` draws it above the page.
+        banner: _,
+        // `view` hands it to `native`.
+        stays_open: _,
+        // Only Linux has these.
+        command: _,
+        folded: _,
+        picture,
+        heading,
+        texts,
+        steps,
+        facts,
+        field,
+        stopped,
+        waiting,
+        main,
+        back,
+        note,
+        link,
+        details,
+    } = draw.words;
     let mut said = Vec::new();
-    if let Some(picture) = words.picture.and_then(drawn) {
+    if let Some(picture) = picture.and_then(drawn) {
         said.push(keyed("picture", picture));
     }
-    if let Some(heading) = &words.heading {
+    if let Some(heading) = heading {
         said.push(keyed("heading", draw.heading(heading)));
     }
     said.extend(own.top.map(|view| keyed("top", view)));
-    for (at, line) in words.texts.iter().enumerate() {
+    for (at, line) in texts.iter().enumerate() {
         said.push(keyed(format!("text {at}"), text(line)));
     }
-    for (at, step) in words.steps.iter().enumerate() {
+    for (at, step) in steps.iter().enumerate() {
         said.push(keyed(format!("step {at}"), numbered(at + 1, step)));
     }
-    if !words.facts.is_empty() {
-        said.push(keyed("facts", facts(draw, &words.facts)));
+    if !facts.is_empty() {
+        said.push(keyed("facts", self::facts(draw, facts)));
     }
     said.extend(own.middle.map(|view| keyed("middle", view)));
-    said.extend(words.field.map(|label| keyed("field", draw.field(label))));
-    if let Some([what, todo]) = words.stopped {
+    said.extend(field.map(|label| keyed("field", draw.field(label))));
+    if let Some([what, todo]) = stopped {
         let both = StackPanel::new().spacing(4.0).margin(above(8.0));
         said.push(keyed("stopped", both.children((strong(what), text(todo)))));
     }
-    if let Some(waiting) = &words.waiting {
-        let heading = words.heading.as_deref().unwrap_or_default();
+    if let Some(waiting) = waiting {
+        let heading = heading.as_deref().unwrap_or_default();
         said.push(keyed("waiting", waiting_for(waiting, heading)));
     }
-    let main = words.main.iter().map(|press| ("main", Place::Main, press));
-    let back = (words.back == Back::BesideMain).then_some(("back", Place::Back, &page::GO_BACK));
+    let main = main.iter().map(|press| ("main", Place::Main, press));
+    let back = (*back == Back::BesideMain).then_some(("back", Place::Back, &page::GO_BACK));
     let buttons: Vec<KeyedView> = main
         .chain(back)
         .map(|(id, place, press)| keyed(id, draw.placed(id, place, press)))
@@ -316,14 +348,13 @@ pub(super) fn body(draw: &Draw, own: Own) -> View {
             .margin(above(8.0));
         said.push(keyed("buttons", row.keyed_children(buttons)));
     }
-    if let Some(note) = words.note {
+    if let Some(note) = note {
         said.push(keyed("note", draw.small(note)));
     }
-    for (at, press) in words.links.iter().enumerate() {
-        let place = (at == 0 && draw.first == Place::Link).then_some(Place::Link);
-        said.push(keyed(format!("link {at}"), draw.link(press, place)));
+    if let Some(press) = link {
+        said.push(keyed("link", draw.link(press)));
     }
-    said.extend(words.details.as_deref().map(details));
+    said.extend(details.as_deref().map(self::details));
     said.extend(own.end.map(|view| keyed("end", view)));
     Border::new()
         .max_width(WIDTH)

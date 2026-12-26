@@ -36,7 +36,7 @@ pub struct Page {
     /// To be copied into a terminal, where the main button stands otherwise.
     pub command: Option<String>,
     pub main: Option<Press>,
-    pub links: Vec<Press>,
+    pub link: Option<Press>,
     /// The label of a field to type in.
     pub field: Option<&'static str>,
     /// Smaller text under the main button or the command.
@@ -147,6 +147,7 @@ pub const COPIED_FOR: Duration = Duration::from_secs(2);
 pub const COPY_DETAILS: &str = "Copy Details";
 pub const SHOW_DETAILS: &str = "Show details";
 pub const HIDE_DETAILS: &str = "Hide details";
+pub const USE_TERMINAL: &str = "Use a terminal instead";
 const TYPE_HERE: &str = "Type here";
 /// Before the key that ends a code.
 pub const THEN_PRESS: &str = "Then press";
@@ -252,7 +253,7 @@ impl Page {
     }
 
     fn link(mut self, label: impl Into<Cow<'static, str>>, action: Action) -> Page {
-        self.links.push(Press::act(label, action));
+        self.link = Some(Press::act(label, action));
         self
     }
 
@@ -468,7 +469,7 @@ fn access(installing: bool, failed: Option<&AccessFailure>) -> Page {
         },
         Some(AccessFailure::Refused) => Page {
             folded: Some(Folded {
-                show: "Use a terminal instead",
+                show: USE_TERMINAL,
                 hide: "Hide the command",
                 text: "Paste this command into a terminal and press Enter. It asks for your \
                        password.",
@@ -506,41 +507,38 @@ fn download() -> Press {
 }
 
 fn update_app(system: System) -> Page {
+    let text = |todo| format!("This dongle runs a newer SpareDongle than this app can use. {todo}");
     let page = Page::new(APP, "Update the app");
     match system {
         System::Linux => Page {
             note: Some("Then close this window and open SpareDongle again."),
             command: Some(text::UPDATE_APP_COMMAND.into()),
-            ..page.text(
-                "This dongle runs a newer SpareDongle than this app can use. Paste this \
-                 command into a terminal and press Enter.",
-            )
+            ..page.text(text("Paste this command into a terminal and press Enter."))
         },
         System::Windows => page
-            .text(
-                "This dongle runs a newer SpareDongle than this app can use. Download the new \
-                 version, close this window and open the new one.",
-            )
+            .text(text(
+                "Download the new version, close this window and open the new one.",
+            ))
             .main(download()),
     }
 }
 
 fn cant_use(system: System, details: Option<&str>) -> Page {
+    let text =
+        |how| format!("Unplug it and plug it back in. If that doesn’t help, update the app: {how}");
     let page = Page::new(APP, "Can’t use this board").details(details);
     match system {
         System::Linux => Page {
             command: Some(text::UPDATE_APP_COMMAND.into()),
-            ..page.text(
-                "Unplug it and plug it back in. If that doesn’t help, update the app: paste this \
-                 command into a terminal and press Enter, then close this window and open \
-                 SpareDongle again.",
-            )
+            ..page.text(text(
+                "paste this command into a terminal and press Enter, then close this window and \
+                 open SpareDongle again.",
+            ))
         },
         System::Windows => page
-            .text(
-                "Unplug it and plug it back in. If that doesn’t help, update the app: download \
-                 the new version, close this window and open the new one.",
-            )
+            .text(text(
+                "download the new version, close this window and open the new one.",
+            ))
             .main(download()),
     }
 }
@@ -603,8 +601,10 @@ fn write_failed(setup: bool, failure: &WriteFailure, present: bool) -> Page {
         .retry(present)
         .details(details.map(String::as_str));
     if *failure == WriteFailure::NotBack {
-        let about = Press::new("About the boards", Does::Open(text::BOARDS_PAGE));
-        page.links.push(about);
+        page.link = Some(Press::new(
+            "About the boards",
+            Does::Open(text::BOARDS_PAGE),
+        ));
     }
     page
 }
@@ -625,9 +625,7 @@ fn failed_text(setup: bool, failure: &WriteFailure, present: bool) -> String {
             text::replug(it)
         ),
         (_, false) => text::replug(it),
-        (WriteFailure::Unchanged { .. }, true) => {
-            format!("Try again. If it keeps failing, unplug the {it} and plug it back in.")
-        }
+        (WriteFailure::Unchanged { .. }, true) => text::try_then_replug(it),
         (_, true) => format!("Unplug the {it}, plug it back in, then try again."),
     };
     let blinks = match failure {
@@ -768,7 +766,7 @@ fn stopped(protocol: Protocol, why: &Stopped) -> Page {
     }
     if *why == Stopped::ListFull {
         page.steps.clear();
-        page.links.clear();
+        page.link = None;
         page.main = Some(GO_BACK);
         page
     } else {
@@ -1016,6 +1014,14 @@ fn heard_kind(device: &HeardDevice) -> &'static str {
     }
 }
 
+/// The button beside a heard device.
+pub fn pair_heard(device: &HeardDevice) -> Press {
+    Press {
+        highlighted: true,
+        ..Press::act(PAIR, Action::PickHeard(device.addr))
+    }
+}
+
 /// `sole` is the time until the only device heard is picked by itself.
 pub fn heard_subtitle(device: &HeardDevice, sole: Option<Duration>) -> String {
     let kind = heard_kind(device);
@@ -1025,8 +1031,8 @@ pub fn heard_subtitle(device: &HeardDevice, sole: Option<Duration>) -> String {
     }
 }
 
-/// The button beside a heard device, for a screen reader. Without the countdown, which would be
-/// read out as it changes.
+/// `pair_heard`, for a screen reader. Without the countdown, which would be read out as it
+/// changes.
 pub fn heard_aloud(device: &HeardDevice) -> String {
     let name = text::device_name(device.name.as_deref(), device.kind);
     format!("{PAIR} {name}, {}", heard_kind(device))
@@ -1057,12 +1063,11 @@ mod tests {
     }
 
     fn presses(page: &Page) -> impl Iterator<Item = &Press> {
-        page.main.iter().chain(&page.links)
+        page.main.iter().chain(&page.link)
     }
 
-    fn labels(page: &Page) -> (Option<&str>, Vec<&str>) {
-        let main = page.main.as_ref().map(|press| &*press.label);
-        (main, page.links.iter().map(|press| &*press.label).collect())
+    fn labels(page: &Page) -> [Option<&str>; 2] {
+        [&page.main, &page.link].map(|press| press.as_ref().map(|press| &*press.label))
     }
 
     fn linux(screen: Screen) -> Page {
@@ -1100,6 +1105,20 @@ mod tests {
             );
             assert_eq!(differs, may, "{name}");
         }
+    }
+
+    #[test]
+    fn a_setup_that_changed_nothing_speaks_of_the_board() {
+        let page = linux(Screen::WriteFailed {
+            setup: true,
+            failure: WriteFailure::Unchanged {
+                details: "no answer".into(),
+            },
+            present: true,
+        });
+        let todo = "Nothing on it has changed. Try again. If it keeps failing, unplug the board \
+                    and plug it back in.";
+        assert_eq!(page.texts, [todo]);
     }
 
     #[test]
@@ -1167,7 +1186,7 @@ mod tests {
             installing: false,
             failed: Some(AccessFailure::Refused),
         });
-        assert_eq!(labels(&refused), (Some("Try Again"), vec![]));
+        assert_eq!(labels(&refused), [Some("Try Again"), None]);
         let folded = refused.folded.unwrap();
         assert_eq!(folded.show, "Use a terminal instead");
         assert_eq!(folded.command, text::access_command());
@@ -1221,7 +1240,7 @@ mod tests {
             };
             let page = linux(screen);
             assert_eq!(page.back, back, "{name}");
-            assert!(!page.links.contains(&GO_BACK), "{name}");
+            assert_ne!(page.link, Some(GO_BACK), "{name}");
         }
     }
 
@@ -1233,7 +1252,7 @@ mod tests {
                 let leads_back = main.does == Does::Act(Action::Back);
                 assert_eq!(main.highlighted, !leads_back, "{name}");
             }
-            assert!(page.links.iter().all(|link| !link.highlighted), "{name}");
+            assert!(page.link.is_none_or(|link| !link.highlighted), "{name}");
         }
     }
 
@@ -1382,14 +1401,14 @@ mod tests {
                 failure: WriteFailure::NotBack,
                 present,
             });
-            assert_eq!(labels(&page), (Some("Try Again"), vec!["About the boards"]));
+            assert_eq!(labels(&page), [Some("Try Again"), Some("About the boards")]);
             assert_eq!(page.main.unwrap().enabled, present);
             let page = linux(Screen::SwitchFailed {
                 to: Protocol::Unifying,
                 trouble: None,
                 present,
             });
-            assert_eq!(labels(&page), (Some("Try Again"), vec![]));
+            assert_eq!(labels(&page), [Some("Try Again"), None]);
             assert_eq!(page.main.unwrap().enabled, present);
         }
     }
@@ -1417,12 +1436,12 @@ mod tests {
         };
         let full = stopped(Stopped::ListFull);
         assert_eq!(full.steps, []);
-        assert_eq!(labels(&full), (Some("Back"), vec![]));
+        assert_eq!(labels(&full), [Some("Back"), None]);
         let ran_out = stopped(Stopped::TimeRanOut);
         assert_eq!(ran_out.steps.len(), 2);
         assert_eq!(
             labels(&ran_out),
-            (Some("Try Again"), vec!["My device isn’t listed"])
+            [Some("Try Again"), Some("My device isn’t listed")]
         );
     }
 
@@ -1493,7 +1512,7 @@ mod tests {
                 radio_failed: false,
             }));
             let label = format!("Connection: {}", text::connection_name(connection));
-            assert_eq!(labels(&page).1, [label]);
+            assert_eq!(labels(&page)[1], Some(&*label));
         }
     }
 

@@ -5,7 +5,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use diagclient::protocol::{ADDR_LEN, HeardDevice};
 use gtk::pango;
-use spare_dongle_desktop::model::{Action, PairScreen, PairStage, Screen};
+use spare_dongle_desktop::model::{PairScreen, PairStage, Screen};
 use spare_dongle_desktop::{page, text};
 
 use super::parts::{
@@ -48,7 +48,7 @@ fn listening(words: &Words, act: &Act, placed: &Placed, screen: &PairScreen) -> 
         heard.show(&screen.stage);
         progress.show(words);
         how.set_visible(!words.steps.is_empty());
-        help.show(words.links.first());
+        help.show(words.link.as_ref());
         let appears = words.stopped.is_some() && !stopped.widget.is_visible();
         stopped.show(words);
         if appears && placed.get() {
@@ -71,7 +71,7 @@ struct Heard {
 
 struct HeardRow {
     row: adw::ActionRow,
-    pair: gtk::Button,
+    pair: Live,
 }
 
 impl AsRef<gtk::Widget> for HeardRow {
@@ -98,23 +98,19 @@ impl Heard {
         self.rows.show(
             heard,
             |device| device.addr,
-            |addr| self.row(*addr),
+            |_| self.row(),
             |row, device| row.show(device, sole),
         );
         self.rows.list.set_visible(!heard.is_empty());
     }
 
-    fn row(&self, addr: [u8; ADDR_LEN]) -> HeardRow {
-        let pair = gtk::Button::builder()
-            .label(page::PAIR)
-            .valign(gtk::Align::Center)
-            .css_classes(["suggested-action"])
-            .build();
-        let act = self.act.clone();
-        pair.connect_clicked(move |_| act(Action::PickHeard(addr)));
+    fn row(&self) -> HeardRow {
+        let pair = Live::suffix(&self.act);
+        // The class would make the button wider.
+        pair.button.remove_css_class("text-button");
         let row = plain_row();
-        row.add_suffix(&pair);
-        row.set_activatable_widget(Some(&pair));
+        row.add_suffix(&pair.button);
+        row.set_activatable_widget(Some(&pair.button));
         row.set_focusable(false);
         HeardRow { row, pair }
     }
@@ -125,12 +121,11 @@ impl HeardRow {
         let name = text::device_name(device.name.as_deref(), device.kind);
         self.row.set_title(&name);
         self.row.set_subtitle(&page::heard_subtitle(device, sole));
-        self.pair
-            .update_property(&[gtk::accessible::Property::Label(&page::heard_aloud(device))]);
-        self.pair
-            .reset_relation(gtk::AccessibleRelation::LabelledBy);
-        self.pair
-            .reset_relation(gtk::AccessibleRelation::DescribedBy);
+        self.pair.show(Some(&page::pair_heard(device)));
+        let pair = &self.pair.button;
+        pair.update_property(&[gtk::accessible::Property::Label(&page::heard_aloud(device))]);
+        pair.reset_relation(gtk::AccessibleRelation::LabelledBy);
+        pair.reset_relation(gtk::AccessibleRelation::DescribedBy);
     }
 }
 
@@ -241,7 +236,7 @@ fn connecting(words: &Words, act: &Act) -> Page {
         title.set_label(words.heading.as_deref().unwrap_or_default());
         let waiting = words.waiting.as_ref().and_then(|w| w.text.as_deref());
         says.set_label(waiting.unwrap_or_default());
-        again.show(words.links.first());
+        again.show(words.link.as_ref());
     };
     show(words);
     page.updated(move |words, _| show(words))
@@ -274,7 +269,7 @@ fn code(words: &Words, act: &Act, name: Option<&str>, digits: &str) -> Page {
         .texts(words)
         .add(&shown)
         .add(&then)
-        .links(words, act)
+        .link(words, act)
         .first(&shown)
 }
 
@@ -302,7 +297,7 @@ fn clicks(words: &Words, act: &Act, right: &[bool], done: u8) -> Page {
         .add(&shown)
         .add(&next)
         .add(&count)
-        .links(words, act)
+        .link(words, act)
         .first(&shown);
     let show = move |right: &[bool], done: u8, aloud: String| {
         for (at, mark) in marks.iter().enumerate() {
@@ -402,7 +397,7 @@ pub(super) fn pair_help(words: &Words, act: &Act) -> Page {
         .says(said)
         .add(&list)
         .main(words, act)
-        .links(words, act)
+        .link(words, act)
 }
 
 pub(super) fn try_it(words: &Words, act: &Act) -> Page {
@@ -414,7 +409,7 @@ pub(super) fn try_it(words: &Words, act: &Act) -> Page {
         page = page.add(&entry).first(&entry);
     }
     page.main(words, act)
-        .links(words, act)
+        .link(words, act)
         // The text typed so far stays when the device gives its name.
         .updated(move |words, _| todo.set_label(text_of(words)))
 }

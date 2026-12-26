@@ -160,6 +160,10 @@ pub fn click_aloud(right: &[bool], done: u8) -> String {
 pub const TRY_THEN_REPLUG: &str =
     "Try again. If it keeps failing, unplug the dongle and plug it back in.";
 
+pub fn try_then_replug(it: &str) -> String {
+    TRY_THEN_REPLUG.replace("dongle", it)
+}
+
 /// What to do about a board that is not listed, which does not tell whether it is plugged in.
 pub fn replug(it: &str) -> String {
     format!("If the {it} is plugged in, unplug it. Then plug it back in and try again.")

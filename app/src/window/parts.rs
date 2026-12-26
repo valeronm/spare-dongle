@@ -136,11 +136,11 @@ impl Page {
         self.add(&main.button).first(&main.button)
     }
 
-    pub(super) fn links(self, words: &Words, act: &Act) -> Page {
-        words
-            .links
-            .iter()
-            .fold(self, |page, press| page.add(&link(press, act)))
+    pub(super) fn link(self, words: &Words, act: &Act) -> Page {
+        match &words.link {
+            Some(press) => self.add(&link(press, act)),
+            None => self,
+        }
     }
 
     pub(super) fn note(self, words: &Words) -> Page {
@@ -305,7 +305,7 @@ fn press(button: &gtk::Button, does: &Does, act: &Act) {
     }
 }
 
-pub(super) fn on_press(button: &gtk::Button, does: &Does, act: &Act) {
+fn on_press(button: &gtk::Button, does: &Does, act: &Act) {
     let (does, act) = (does.clone(), act.clone());
     button.connect_clicked(move |button| press(button, &does, &act));
 }
@@ -366,6 +366,14 @@ impl Live {
         let main = Live::pill(act);
         main.show(words.main.as_ref());
         main
+    }
+
+    pub(super) fn suffix(act: &Act) -> Live {
+        let button = gtk::Button::builder()
+            .label("")
+            .valign(gtk::Align::Center)
+            .build();
+        Live::new(button, act)
     }
 
     pub(super) fn icon(name: &str, act: &Act) -> Live {

@@ -11,7 +11,7 @@ use super::parts::{
 
 pub(super) fn plug_in(words: &Words, act: &Act) -> Page {
     let mut page = Page::new(words).texts(words);
-    for press in &words.links {
+    if let Some(press) = &words.link {
         let help = link(press, act);
         page = page.add(&help).first(&help);
     }
@@ -166,19 +166,22 @@ pub(super) fn writing(words: &Words) -> Page {
     page.updated(move |words, _| fill(words))
 }
 
-pub(super) fn write_failed(words: &Words, act: &Act, placed: &Placed) -> Page {
-    let what_to_do = dim(text_of(words));
+/// A write or a switch of the connection that failed.
+pub(super) fn failed(words: &Words, act: &Act, placed: &Placed) -> Page {
+    let todo = dim(text_of(words));
     let retry = Retry::new(words, act, placed);
     let details = Details::new(words.details.as_deref());
-    Page::new(words)
-        .said(what_to_do.clone())
+    let page = Page::new(words);
+    let title = page.heading();
+    page.said(todo.clone())
         .add(&retry.widget)
         .first(&retry.try_again.button)
         .first(&retry.back.button)
         .add(&details.widget)
-        .links(words, act)
+        .link(words, act)
         .updated(move |words, _| {
-            what_to_do.set_label(text_of(words));
+            title.set_label(words.heading.as_deref().unwrap_or_default());
+            todo.set_label(text_of(words));
             retry.show(words);
             details.show(words.details.as_deref());
         })

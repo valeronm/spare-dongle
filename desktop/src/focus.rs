@@ -1,17 +1,17 @@
-//! Where the focus goes on a page. A window library that can only ask for it is refused until the
-//! page's controls are laid out.
+//! Where the focus goes on a page, and what is announced as it changes in place. A window library
+//! that can only ask for the focus is refused until the page's controls are laid out.
 
 use std::time::Duration;
 
 use crate::model::{PairStage, Screen};
 use crate::page::{self, Back, Page};
+use crate::text;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Heading,
     /// The control to start at in what only this page has.
     Own,
-    /// The first link.
     Link,
     Main,
     Back,
@@ -211,9 +211,30 @@ pub fn first(screen: &Screen, words: &Page) -> Place {
     }
 }
 
+/// What to announce, and from where, once `now` is shown after `before`. `words` are those of `now`.
+pub fn news(before: &Screen, now: &Screen, words: &Page) -> Option<(Place, String)> {
+    let (Screen::Pair(was), Screen::Pair(is)) = (before, now) else {
+        return None;
+    };
+    // A page that opens is read out by the control that takes the focus.
+    if was.stage == is.stage || page::identity(before) != page::identity(now) {
+        return None;
+    }
+    match &is.stage {
+        PairStage::Stopped { .. } if !matches!(was.stage, PairStage::Stopped { .. }) => {
+            Some((Place::Main, page::aloud(words)))
+        }
+        PairStage::Click { right, done } => Some((Place::Own, text::click_aloud(right, *done))),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use diagclient::protocol::Protocol;
+
     use super::*;
+    use crate::model::{PairScreen, Stopped};
     use crate::page::{System, page};
     use crate::testing::{drawing_named, drawings};
 
@@ -471,6 +492,90 @@ mod tests {
         focus.lost("it");
         focus.anything_got();
         assert_eq!(moves_to(focus, "pair-failed-bluetooth"), None);
+    }
+
+    fn pair(stage: PairStage) -> Screen {
+        Screen::Pair(PairScreen {
+            protocol: Protocol::Bluetooth,
+            stage,
+        })
+    }
+
+    fn looking(left: u64) -> Screen {
+        pair(PairStage::Looking {
+            left: Duration::from_secs(left),
+            whole: Duration::from_secs(60),
+            heard: vec![],
+            sole: None,
+        })
+    }
+
+    fn stopped(why: Stopped) -> Screen {
+        pair(PairStage::Stopped { why })
+    }
+
+    fn announced<const N: usize>(screens: [Screen; N]) -> Vec<(Place, String)> {
+        let news = |pair: &[Screen]| {
+            let words = page(&pair[1], System::Windows);
+            news(&pair[0], &pair[1], &words)
+        };
+        screens.windows(2).filter_map(news).collect()
+    }
+
+    #[test]
+    fn each_stop_of_a_pairing_is_announced_once_and_no_countdown_is() {
+        let ran_out = "The time ran out Try again and follow the steps.";
+        let failed = "That didn’t work Keep the device close to the dongle and try again.";
+        let screens = [
+            looking(2),
+            looking(1),
+            stopped(Stopped::TimeRanOut),
+            stopped(Stopped::TimeRanOut),
+            stopped(Stopped::ListFull),
+            pair(PairStage::Opening),
+            looking(60),
+            stopped(Stopped::Failed),
+        ];
+        assert_eq!(
+            announced(screens),
+            [(Place::Main, ran_out.into()), (Place::Main, failed.into())]
+        );
+    }
+
+    #[test]
+    fn each_right_and_each_wrong_click_is_announced() {
+        let click = |done| {
+            let right = vec![true, false, false];
+            pair(PairStage::Click { right, done })
+        };
+        assert_eq!(
+            announced([click(0), click(1), click(1), click(2), click(0)]),
+            [
+                "Now the left button. 2 clicks left, then both buttons together.",
+                "Now the left button. 1 click left, then both buttons together.",
+                "Now the right button. 3 clicks left, then both buttons together.",
+            ]
+            .map(|said| (Place::Own, said.to_string()))
+        );
+    }
+
+    #[test]
+    fn a_page_that_just_opened_announces_nothing() {
+        let connecting = pair(PairStage::Connecting {
+            name: None,
+            start_again: false,
+        });
+        let click = |right| {
+            let right = vec![right];
+            pair(PairStage::Click { right, done: 0 })
+        };
+        let screens = [
+            connecting,
+            stopped(Stopped::Failed),
+            click(true),
+            click(false),
+        ];
+        assert_eq!(announced(screens), []);
     }
 
     #[test]
