@@ -231,9 +231,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      # Links the C runtime in, so the app runs without the Visual C++ redistributable.
-      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
       - run: |

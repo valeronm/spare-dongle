@@ -30,6 +30,7 @@ public struct Point { public int X; public int Y; }
     IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetDlgItemTextW(
     IntPtr window, int item, System.Text.StringBuilder text, int size);
+[DllImport("dwmapi.dll", PreserveSig = false)] public static extern void DwmFlush();
 '@
 
 $screens = Join-Path $Dir 'screens.exe'
@@ -87,15 +88,29 @@ function Assert-Shown($app) {
   if ($app.MainWindowHandle -eq 0) { throw 'no window after 30 seconds' }
 }
 
+function Wait-Shown($app) {
+  Wait-Windows $app
+  Assert-Shown $app
+}
+
+function Wait-Ready($app) {
+  Wait-Shown $app
+  # The window shows before the program can hold it open.
+  Start-Sleep 1
+}
+
+function Request-Close($app) {
+  if (-not $app.CloseMainWindow()) { throw 'the window did not take the request to close' }
+}
+
 function Assert-Closes($app) {
   $app.Refresh()
-  if (-not $app.CloseMainWindow()) { throw 'the window did not take the request to close' }
+  Request-Close $app
   if (-not $app.WaitForExit(8000)) { throw 'still running 8 seconds after it was asked to close' }
   if ($app.ExitCode -ne 0) { throw "closed with $(Exit-Code $app)" }
 }
 
-function Assert-Refuses($app, [int]$milliseconds) {
-  if (-not $app.CloseMainWindow()) { throw 'the window did not take the request to close' }
+function Assert-StaysOpen($app, [int]$milliseconds) {
   if ($app.WaitForExit($milliseconds)) { throw "closed during the write, $(Exit-Code $app)" }
 }
 
@@ -157,7 +172,11 @@ function Save-Picture($app, [string]$file) {
   foreach ($try in 1..10) {
     Set-Foreground $app
     $null = [Native.Window]::SetWindowPos($window, $topmost, 0, 0, 0, 0, $keepSize)
-    Start-Sleep -Milliseconds 200
+    # What covered it the last time may need a moment to go.
+    if ($try -gt 1) { Start-Sleep -Milliseconds 200 }
+    # The screen may not show the window on top yet, and each call waits for Windows to draw once.
+    [Native.Window]::DwmFlush()
+    [Native.Window]::DwmFlush()
     if (-not [Native.Window]::GetWindowRect($window, [ref]$rect)) {
       throw 'the window has no place on the screen'
     }
@@ -371,7 +390,7 @@ function Test-CloseGray($app) {
 }
 
 # Most of the time a window takes goes on starting it.
-$atOnce = 8
+$atOnce = 16
 $list = Join-Path $Out 'names.txt'
 $listing = Start-Program $screens @('--names', "`"$list`"")
 if (-not $listing.WaitForExit(30000) -or $listing.ExitCode -ne 0) {
@@ -428,10 +447,7 @@ $escape = 0x1B
 function Check-Screen([string]$name, [string[]]$arguments, [scriptblock]$closing) {
   $app = Start-Program $screens $arguments
   Check $name {
-    Wait-Windows $app
-    Assert-Shown $app
-    # The window shows before the program can hold it open.
-    Start-Sleep 1
+    Wait-Ready $app
     & $closing $app
   }
   Stop-Program $app
@@ -475,18 +491,28 @@ Check-Screen 'Escape goes back from a page that just opened' @('home-one', 'ligh
   Assert-Gone $app $types::Button 'Back'
   Assert-Rows $app 1
 }
-Check-Screen 'Writing refuses to close' @('writing-setup', 'light') {
-  param($app)
-  Assert-Refuses $app 8000
+$writing = Start-Program $screens @('writing-setup', 'light')
+$asked = [System.Diagnostics.Stopwatch]::new()
+Check 'Writing takes a request to close' {
+  Wait-Ready $writing
+  Request-Close $writing
+  $asked.Start()
 }
+# Runs while the first is watched, as it needs neither the keyboard nor the foreground.
 $writes = 5
 Check-Screen 'Writing closes once it ends' @('writing-setup', 'light', '--writing-ends', $writes) {
   param($app)
   if (-not (Test-CloseGray $app)) { throw 'Close is not gray during the write' }
-  Assert-Refuses $app (1000 * ($writes + 1))
+  Request-Close $app
+  Assert-StaysOpen $app (1000 * ($writes + 1))
   if (Test-CloseGray $app) { throw 'Close is still gray after the write' }
   Assert-Closes $app
 }
+Check 'Writing refuses to close' {
+  if (-not $asked.IsRunning) { throw 'it was not asked to close' }
+  Assert-StaysOpen $writing ([Math]::Max(0, 8000 - $asked.ElapsedMilliseconds))
+}
+Stop-Program $writing
 
 Check 'The program has its name and version' {
   $about = (Get-Item $program).VersionInfo
@@ -502,8 +528,7 @@ Check 'The program has its name and version' {
 }
 $running = Start-Program $program
 Check 'The window has its icon' {
-  Wait-Windows $running
-  Assert-Shown $running
+  Wait-Shown $running
   $getIcon = 0x7F
   foreach ($size in @{ Name = 'small'; Id = 0 }, @{ Name = 'big'; Id = 1 }) {
     $set = Wait-Until {
@@ -514,8 +539,7 @@ Check 'The window has its icon' {
   }
 }
 Check 'A second start brings the window back' {
-  Wait-Windows $running
-  Assert-Shown $running
+  Wait-Shown $running
   $window = $running.MainWindowHandle
   $minimize = 6
   $null = [Native.Window]::ShowWindow($window, $minimize)
@@ -540,8 +564,7 @@ Check 'The program alone says to unzip the whole folder' {
   Copy-Item $program $lone
   $app = Start-Program $lone
   try {
-    Wait-Windows $app
-    Assert-Shown $app
+    Wait-Shown $app
     $messageBoxText = 0xFFFF
     $says = New-Object System.Text.StringBuilder 1024
     $null = [Native.Window]::GetDlgItemTextW(
@@ -551,8 +574,7 @@ Check 'The program alone says to unzip the whole folder' {
     }
     $whole = Start-Program $program
     try {
-      Wait-Windows $whole
-      Assert-Shown $whole
+      Wait-Shown $whole
       Assert-Closes $whole
     } finally {
       Stop-Program $whole

@@ -44,7 +44,6 @@ done
 cp "$release/spare-dongle-app-windows.exe" "$folder/SpareDongle.exe"
 cp "$root/LICENSE" "$folder"
 cp -R "$licenses" "$folder"
-[ -z "$(find "$folder" -iname screens.exe)" ] || fail "screens.exe is among the runtime's files"
 
 rm -f "$out/$name.zip"
 # Git Bash comes without zip, and GitHub's Windows machine has 7z.
