@@ -1,3 +1,4 @@
+pub mod focus;
 pub mod model;
 pub mod page;
 pub mod photos;

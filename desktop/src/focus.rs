@@ -1,0 +1,463 @@
+//! Where the focus goes on a page. A window library that can only ask for it is refused until the
+//! page's controls are laid out.
+
+use std::time::Duration;
+
+use crate::model::{PairStage, Screen};
+use crate::page::{self, Back, Page};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Heading,
+    /// The control to start at in what only this page has.
+    Own,
+    /// The first link.
+    Link,
+    Main,
+    Back,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    At(Place),
+    /// The button that pairs a device the dongle hears, gone once it stops listening.
+    Heard,
+    Other,
+}
+
+impl From<Option<Place>> for Control {
+    fn from(place: Option<Place>) -> Control {
+        place.map_or(Control::Other, Control::At)
+    }
+}
+
+/// What gave a control the focus, as far as the window knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    App,
+    Keyboard,
+    Unknown,
+}
+
+struct Holder {
+    id: String,
+    control: Control,
+    ring: bool,
+    /// Whether the app put the focus here, so moving it on takes nothing from the user.
+    placed: bool,
+    /// Another window or a question has the focus until this control gets it back.
+    away: bool,
+}
+
+const TRIES: u8 = 20;
+
+struct Wish {
+    place: Place,
+    tries: u8,
+}
+
+impl Wish {
+    /// Behind another window, a control reports the focus it took only once the user is back.
+    fn waits(&self) -> bool {
+        self.tries == TRIES
+    }
+}
+
+#[derive(Default)]
+pub struct Focus {
+    at: Option<Holder>,
+    wish: Option<Wish>,
+    asked: u64,
+    /// A control the window follows got the focus, and `anything_got` has not run since.
+    followed: bool,
+}
+
+impl Focus {
+    pub fn open(&mut self, first: Place) {
+        (self.at, self.wish) = (None, None);
+        self.wish(first);
+    }
+
+    fn wish(&mut self, place: Place) {
+        if self.wish.as_ref().is_some_and(|wish| wish.place == place) {
+            return;
+        }
+        self.wish = Some(Wish { place, tries: 0 });
+        self.asked += 1;
+    }
+
+    /// What to ask to take the focus, and a number that changes with each time to ask.
+    pub fn wanted(&self) -> (Option<Place>, u64) {
+        (self.wish.as_ref().map(|wish| wish.place), self.asked)
+    }
+
+    /// How long to wait before `look`, once a control was asked and did or did not take the focus.
+    pub fn answered(taken: bool) -> Duration {
+        // A question that closes gives the focus back to what had it, after the page took it.
+        Duration::from_millis(if taken { 300 } else { 50 })
+    }
+
+    pub fn look(&mut self) {
+        let Some(wish) = &mut self.wish else { return };
+        let at = self.at.as_ref().filter(|at| !at.away);
+        if at.is_some_and(|at| at.control == Control::At(wish.place)) {
+            self.wish = None;
+        } else if !wish.waits() {
+            wish.tries += 1;
+            self.asked += 1;
+        }
+    }
+
+    /// `after_key` is whether the user's last input was a key and not the pointer.
+    pub fn got(&mut self, id: &str, control: Control, by: By, after_key: bool) {
+        let wished = self.wish.as_ref().map(|wish| Control::At(wish.place));
+        let stays = self.at.as_ref().is_some_and(|at| at.placed && at.id == id);
+        self.wish.take_if(|wish| wish.waits());
+        self.followed = true;
+        self.at = Some(Holder {
+            id: id.to_string(),
+            control,
+            ring: by == By::Keyboard || by == By::App && after_key,
+            placed: stays || by == By::App || wished == Some(control),
+            away: false,
+        });
+    }
+
+    /// Call after `got`, and alone where the control that got it is none the window follows.
+    pub fn anything_got(&mut self) {
+        if !std::mem::take(&mut self.followed) {
+            self.at = None;
+            self.wish.take_if(|wish| wish.waits());
+        }
+    }
+
+    pub fn lost(&mut self, id: &str) {
+        if let Some(at) = self.at.as_mut().filter(|at| at.id == id) {
+            at.away = true;
+        }
+    }
+
+    pub fn ring(&self, id: &str) -> bool {
+        let at = self.at.as_ref();
+        at.is_some_and(|at| at.id == id && at.ring && !at.away)
+    }
+
+    /// Call once the page changes in place.
+    pub fn changed(&mut self, words: &Page) {
+        if let Some(place) = self.moved(words) {
+            self.wish(place);
+        }
+    }
+
+    fn moved(&self, words: &Page) -> Option<Place> {
+        let stopped = words.stopped.is_some();
+        let (control, placed) = match (&self.wish, &self.at) {
+            (Some(wish), _) => (Control::At(wish.place), true),
+            (None, Some(at)) => (at.control, at.placed),
+            (None, None) => return None,
+        };
+        let place = match control {
+            Control::At(place) => place,
+            Control::Heard => return stopped.then_some(Place::Main),
+            Control::Other => return None,
+        };
+        let enabled = words.main.as_ref().map(|main| main.enabled);
+        match (place, enabled) {
+            (Place::Main, None) => Some(Place::Heading),
+            (Place::Main, Some(false)) if words.back == Back::BesideMain => Some(Place::Back),
+            (Place::Back, Some(true)) if placed => Some(Place::Main),
+            (Place::Heading, Some(true)) if placed && stopped => Some(Place::Main),
+            _ => None,
+        }
+    }
+}
+
+/// What takes the focus on a new page.
+pub fn first(screen: &Screen, words: &Page) -> Place {
+    let own = match screen {
+        Screen::PlugIn => return Place::Link,
+        Screen::Connection(_) => true,
+        Screen::Boards(rows) => !rows.is_empty(),
+        Screen::SetUp { boards, .. } => !page::board_choices(boards).is_empty(),
+        Screen::TryIt { .. } => words.field.is_some(),
+        Screen::Home(home) => !home.rows.is_empty(),
+        Screen::Pair(pair) => {
+            matches!(pair.stage, PairStage::Type { .. } | PairStage::Click { .. })
+        }
+        _ => false,
+    };
+    if own {
+        Place::Own
+    } else if words.main.as_ref().is_some_and(|main| main.enabled) {
+        Place::Main
+    } else if words.back == Back::BesideMain {
+        Place::Back
+    } else {
+        Place::Heading
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::page::{System, page};
+    use crate::testing::{drawing_named, drawings};
+
+    fn words(name: &str) -> Page {
+        let mut drawing = drawing_named(name).unwrap();
+        page(&drawing.screens.pop().unwrap(), System::Windows)
+    }
+
+    fn got(focus: &mut Focus, place: Place) {
+        focus.got("it", Control::At(place), By::Unknown, false);
+        focus.anything_got();
+    }
+
+    fn user_goes_to(focus: &mut Focus, id: &str, control: Control) {
+        focus.got(id, control, By::Unknown, true);
+        focus.anything_got();
+    }
+
+    fn opened(place: Place) -> Focus {
+        let mut focus = Focus::default();
+        focus.open(place);
+        got(&mut focus, place);
+        focus.look();
+        assert_eq!(focus.wanted().0, None);
+        focus
+    }
+
+    fn moves_to(mut focus: Focus, name: &str) -> Option<Place> {
+        focus.changed(&words(name));
+        focus.wanted().0
+    }
+
+    fn other_window_and_back(focus: &mut Focus, place: Place) {
+        focus.lost("it");
+        got(focus, place);
+    }
+
+    #[test]
+    fn a_new_page_gives_the_focus_to_what_the_user_does_first() {
+        let own = |name: &str| {
+            let starts = ["connection-", "pair-code", "pair-clicks", "boards"];
+            let homes = name.starts_with("home-") && !name.starts_with("home-empty");
+            let asks = ["update", "update-convert", "set-up-which", "set-up-chosen"];
+            starts.iter().any(|start| name.starts_with(start))
+                || homes
+                || asks.contains(&name)
+                || name.starts_with("try-") && !name.starts_with("try-mouse")
+        };
+        let heading = |name: &str| {
+            let starts = [
+                "starting",
+                "not-found",
+                "writing-",
+                "switching-",
+                "pair-opening-",
+                "pair-looking-",
+                "pair-found",
+                "pair-connecting-",
+                "cant-list",
+            ];
+            starts.iter().any(|start| name.starts_with(start))
+        };
+        let back = [
+            "failed-update-unplugged",
+            "failed-setup-not-back",
+            "switch-failed-missing",
+            "switch-unanswered-missing",
+            "switch-refused-missing",
+        ];
+        for mut drawing in drawings() {
+            let name = drawing.name.as_str();
+            let expected = if name == "plug-in" {
+                Place::Link
+            } else if own(name) {
+                Place::Own
+            } else if heading(name) {
+                Place::Heading
+            } else if back.contains(&name) {
+                Place::Back
+            } else {
+                Place::Main
+            };
+            let screen = drawing.screens.pop().unwrap();
+            let words = page(&screen, System::Windows);
+            assert_eq!(first(&screen, &words), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_control_is_asked_again_until_it_has_the_focus() {
+        let mut focus = Focus::default();
+        focus.open(Place::Main);
+        let (_, asked) = focus.wanted();
+        focus.look();
+        assert_eq!(focus.wanted(), (Some(Place::Main), asked + 1));
+        got(&mut focus, Place::Main);
+        focus.look();
+        assert_eq!(focus.wanted(), (None, asked + 1));
+    }
+
+    #[test]
+    fn a_control_that_never_takes_the_focus_is_not_asked_for_ever() {
+        let mut focus = Focus::default();
+        focus.open(Place::Main);
+        for _ in 0..100 {
+            focus.look();
+        }
+        let (_, asked) = focus.wanted();
+        focus.look();
+        assert_eq!(focus.wanted().1, asked);
+    }
+
+    #[test]
+    fn a_control_that_loses_the_focus_to_a_closing_question_is_asked_again() {
+        let mut focus = Focus::default();
+        focus.open(Place::Heading);
+        let (_, asked) = focus.wanted();
+        got(&mut focus, Place::Heading);
+        focus.lost("it");
+        focus.look();
+        assert_eq!(focus.wanted(), (Some(Place::Heading), asked + 1));
+    }
+
+    #[test]
+    fn back_takes_the_focus_while_try_again_is_off_and_returns_it() {
+        let mut focus = opened(Place::Main);
+        focus.changed(&words("failed-update-unplugged"));
+        assert_eq!(focus.wanted().0, Some(Place::Back));
+        got(&mut focus, Place::Back);
+        focus.look();
+        assert_eq!(
+            moves_to(focus, "failed-update-broke-off"),
+            Some(Place::Main)
+        );
+    }
+
+    #[test]
+    fn a_back_button_the_user_went_to_keeps_the_focus() {
+        let mut focus = opened(Place::Main);
+        user_goes_to(&mut focus, "back", Control::At(Place::Back));
+        assert_eq!(moves_to(focus, "failed-update-broke-off"), None);
+    }
+
+    #[test]
+    fn a_stop_moves_the_focus_to_the_button_that_goes_on() {
+        let stopped = "pair-failed-bluetooth";
+        assert_eq!(moves_to(opened(Place::Heading), stopped), Some(Place::Main));
+        let mut focus = opened(Place::Heading);
+        user_goes_to(&mut focus, "link", Control::Other);
+        assert_eq!(moves_to(focus, stopped), None);
+        let listens = "pair-looking-bluetooth";
+        assert_eq!(moves_to(opened(Place::Heading), listens), None);
+        assert_eq!(moves_to(opened(Place::Main), listens), Some(Place::Heading));
+    }
+
+    #[test]
+    fn a_stop_moves_the_focus_from_a_device_no_longer_heard() {
+        let mut focus = opened(Place::Heading);
+        user_goes_to(&mut focus, "pair", Control::Heard);
+        assert_eq!(moves_to(focus, "pair-ran-out-bluetooth"), Some(Place::Main));
+        let mut focus = opened(Place::Heading);
+        user_goes_to(&mut focus, "pair", Control::Heard);
+        assert_eq!(moves_to(focus, "pair-found"), None);
+    }
+
+    #[test]
+    fn another_window_takes_the_focus_only_for_a_while() {
+        let stopped = "pair-failed-bluetooth";
+        let mut focus = opened(Place::Heading);
+        focus.lost("it");
+        assert_eq!(moves_to(focus, stopped), Some(Place::Main));
+
+        let mut focus = opened(Place::Heading);
+        other_window_and_back(&mut focus, Place::Heading);
+        assert_eq!(moves_to(focus, stopped), Some(Place::Main));
+
+        let mut focus = opened(Place::Back);
+        other_window_and_back(&mut focus, Place::Back);
+        assert_eq!(
+            moves_to(focus, "failed-update-broke-off"),
+            Some(Place::Main)
+        );
+    }
+
+    #[test]
+    fn a_control_asked_behind_another_window_is_still_where_the_app_put_the_focus() {
+        let mut focus = opened(Place::Main);
+        focus.lost("it");
+        focus.changed(&words("failed-update-unplugged"));
+        for _ in 0..100 {
+            focus.look();
+        }
+        got(&mut focus, Place::Back);
+        assert_eq!(
+            moves_to(focus, "failed-update-broke-off"),
+            Some(Place::Main)
+        );
+    }
+
+    #[test]
+    fn a_page_opened_behind_another_window_moves_the_focus_as_one_in_front() {
+        let behind = |place| {
+            let mut focus = Focus::default();
+            focus.open(place);
+            for _ in 0..100 {
+                focus.look();
+            }
+            focus
+        };
+        assert_eq!(
+            moves_to(behind(Place::Heading), "pair-failed-bluetooth"),
+            Some(Place::Main)
+        );
+        let mut focus = behind(Place::Main);
+        focus.changed(&words("failed-update-unplugged"));
+        assert_eq!(focus.wanted().0, Some(Place::Back));
+        got(&mut focus, Place::Back);
+        assert_eq!(
+            moves_to(focus, "failed-update-broke-off"),
+            Some(Place::Main)
+        );
+    }
+
+    #[test]
+    fn a_change_taken_back_behind_another_window_moves_nothing() {
+        let mut focus = opened(Place::Main);
+        focus.lost("it");
+        focus.changed(&words("failed-update-unplugged"));
+        assert_eq!(
+            moves_to(focus, "failed-update-broke-off"),
+            Some(Place::Main)
+        );
+    }
+
+    #[test]
+    fn a_control_the_window_does_not_follow_takes_the_focus_for_good() {
+        let mut focus = opened(Place::Heading);
+        focus.lost("it");
+        focus.anything_got();
+        assert_eq!(moves_to(focus, "pair-failed-bluetooth"), None);
+    }
+
+    #[test]
+    fn the_ring_shows_where_the_user_works_with_keys() {
+        let ring = |by, after_key| {
+            let mut focus = Focus::default();
+            focus.got("code", Control::At(Place::Own), by, after_key);
+            focus.anything_got();
+            assert!(!focus.ring("heading"));
+            focus.ring("code")
+        };
+        assert!(ring(By::Keyboard, true));
+        assert!(ring(By::App, true));
+        assert!(!ring(By::App, false));
+        assert!(!ring(By::Unknown, true));
+        let mut focus = Focus::default();
+        focus.got("code", Control::At(Place::Own), By::Keyboard, true);
+        focus.lost("code");
+        assert!(!focus.ring("code"));
+    }
+}
