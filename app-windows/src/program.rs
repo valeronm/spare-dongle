@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use spare_dongle_app_windows::native;
 use spare_dongle_app_windows::window::{self, Shown};
 use spare_dongle_desktop::model::Event;
-use spare_dongle_desktop::page::Does;
+use spare_dongle_desktop::page::{self, Does};
 use spare_dongle_desktop::session::Session;
 use spare_dongle_desktop::worker::{self, Order};
 use spare_dongle_host::seen;
@@ -13,10 +13,14 @@ use windows_reactor::*;
 type Events = async_channel::Receiver<(Instant, Event)>;
 
 pub fn run() {
-    if !native::is_only_copy() {
+    let Some(only_copy) = native::only_copy() else {
         return;
+    };
+    if let Err(error) = App::run_component_with_policy::<Program>((), window::policy()) {
+        // The user can start the unzipped copy while the box is still open.
+        drop(only_copy);
+        native::show_error(page::APP, &page::cant_start(&error.to_string()));
     }
-    App::run_component_with_policy::<Program>((), window::policy()).unwrap();
 }
 
 #[derive(Clone)]

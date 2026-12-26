@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use windows_reactor::WindowHandle;
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, GlobalFree, HWND, LPARAM, LRESULT, WPARAM,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, GlobalFree, HANDLE, HWND,
+    LPARAM, LRESULT, WPARAM,
 };
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -21,11 +22,12 @@ use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, EnableMenuItem, GetSystemMenu, HWND_BROADCAST, ICON_BIG,
-    ICON_SMALL, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadImageW, MF_BYCOMMAND, MF_ENABLED,
-    MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SM_CXICON, SM_CXSMICON,
-    SPI_GETHIGHCONTRAST, SW_RESTORE, SW_SHOWNORMAL, SendMessageW, SetForegroundWindow, ShowWindow,
-    SystemParametersInfoW, WM_CLOSE, WM_DPICHANGED, WM_NCDESTROY, WM_SETICON,
+    ASFW_ANY, AllowSetForegroundWindow, ChangeWindowMessageFilterEx, EnableMenuItem, GetSystemMenu,
+    HWND_BROADCAST, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadImageW,
+    MB_ICONERROR, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MSGFLT_ALLOW, MessageBoxW, PostMessageW,
+    RegisterWindowMessageW, SC_CLOSE, SM_CXICON, SM_CXSMICON, SPI_GETHIGHCONTRAST, SW_RESTORE,
+    SW_SHOWNORMAL, SendMessageW, SetForegroundWindow, ShowWindow, SystemParametersInfoW, WM_CLOSE,
+    WM_DPICHANGED, WM_NCDESTROY, WM_SETICON,
 };
 use windows_sys::w;
 
@@ -39,16 +41,26 @@ static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 static HELD: AtomicBool = AtomicBool::new(false);
 
-/// False when another copy runs, which this has asked to come forward.
-pub fn is_only_copy() -> bool {
-    // Left open for a copy started later to find, and closed by Windows with the process.
+/// Copies started while it exists find it and leave.
+pub struct OnlyCopy(HANDLE);
+
+impl Drop for OnlyCopy {
+    fn drop(&mut self) {
+        // SAFETY: the handle is this value's own, and nothing uses it afterwards.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// `None` when another copy runs, which this has asked to come forward.
+pub fn only_copy() -> Option<OnlyCopy> {
     // SAFETY: the name ends in a null, and no call comes between the mutex and its error.
-    let another = unsafe {
-        CreateMutexW(null(), 0, w!("Local\\SpareDongle"));
-        GetLastError() == ERROR_ALREADY_EXISTS
+    let (mutex, error) = unsafe {
+        let mutex = CreateMutexW(null(), 0, w!("Local\\SpareDongle"));
+        (mutex, GetLastError())
     };
-    if !another {
-        return true;
+    // Denied when the other copy runs as administrator.
+    if !matches!(error, ERROR_ALREADY_EXISTS | ERROR_ACCESS_DENIED) {
+        return Some(OnlyCopy(mutex));
     }
     // A broadcast, since a search by title would also match a folder of that name open in Explorer.
     // SAFETY: neither call reads memory of this program's.
@@ -56,7 +68,7 @@ pub fn is_only_copy() -> bool {
         AllowSetForegroundWindow(ASFW_ANY);
         PostMessageW(HWND_BROADCAST, show_message(), 0, 0);
     }
-    false
+    None
 }
 
 /// Zero if Windows fails to register the message.
@@ -69,7 +81,15 @@ pub fn attach(window: &WindowHandle<'_>) {
     let window = window.as_raw();
     WINDOW.store(window, Ordering::Relaxed);
     // SAFETY: the library lends the handle of a live window on its own thread.
-    unsafe { SetWindowSubclass(window, Some(procedure), SUBCLASS, show_message() as usize) };
+    let attached = unsafe {
+        // Without it, a window run as administrator gets no message from a copy that isn't.
+        ChangeWindowMessageFilterEx(window, show_message(), MSGFLT_ALLOW, null_mut());
+        SetWindowSubclass(window, Some(procedure), SUBCLASS, show_message() as usize)
+    };
+    assert!(
+        attached != 0,
+        "nothing would keep the window open during a write"
+    );
     set_icon(window);
 }
 
@@ -155,6 +175,15 @@ pub fn high_contrast() -> bool {
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
+}
+
+/// Returns once the user closes the box.
+pub fn show_error(title: &str, text: &str) {
+    let (title, text) = (wide(title), wide(text));
+    // SAFETY: both strings end in a null and outlive the call.
+    unsafe {
+        MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_ICONERROR);
+    }
 }
 
 pub fn open_page(address: &str) {

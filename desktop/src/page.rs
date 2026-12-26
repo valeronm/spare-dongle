@@ -545,6 +545,14 @@ fn cant_use(system: System, details: Option<&str>) -> Page {
     }
 }
 
+/// What a box says when the Windows app can't open its window.
+pub fn cant_start(error: &str) -> String {
+    format!(
+        "SpareDongle can’t start. If you opened it inside the zip or moved it out of its folder, \
+         unzip the whole folder and open SpareDongle.exe in it.\n\nDetails: {error}"
+    )
+}
+
 /// The boards to choose from, none where only one can be plugged in.
 pub fn board_choices(boards: &[ZephyrBoard]) -> &[ZephyrBoard] {
     match boards {

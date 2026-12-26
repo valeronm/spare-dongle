@@ -28,6 +28,8 @@ public struct Point { public int X; public int Y; }
 [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
 [DllImport("user32.dll")] public static extern IntPtr SendMessage(
     IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetDlgItemTextW(
+    IntPtr window, int item, System.Text.StringBuilder text, int size);
 '@
 
 $screens = Join-Path $Dir 'screens.exe'
@@ -533,6 +535,33 @@ Check 'The app closes' {
   Assert-Closes $running
 }
 Stop-Program $running
+Check 'The program alone says to unzip the whole folder' {
+  $lone = Join-Path (New-Item -ItemType Directory (Join-Path $unpacked 'alone')) 'SpareDongle.exe'
+  Copy-Item $program $lone
+  $app = Start-Program $lone
+  try {
+    Wait-Windows $app
+    Assert-Shown $app
+    $messageBoxText = 0xFFFF
+    $says = New-Object System.Text.StringBuilder 1024
+    $null = [Native.Window]::GetDlgItemTextW(
+      $app.MainWindowHandle, $messageBoxText, $says, $says.Capacity)
+    if ("$says" -notlike '*unzip the whole folder*') {
+      throw "'$($app.MainWindowTitle)' says '$says'"
+    }
+    $whole = Start-Program $program
+    try {
+      Wait-Windows $whole
+      Assert-Shown $whole
+      Assert-Closes $whole
+    } finally {
+      Stop-Program $whole
+    }
+    Assert-Closes $app
+  } finally {
+    Stop-Program $app
+  }
+}
 Remove-Item -Recurse $unpacked -ErrorAction SilentlyContinue
 "The rest took $([int]$clock.Elapsed.TotalSeconds) seconds"
 
