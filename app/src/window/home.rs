@@ -120,7 +120,7 @@ impl UpdateRow {
     fn show(&self, update: Option<bool>) {
         self.row.set_visible(update.is_some());
         if let Some(convert) = update {
-            self.row.set_subtitle(page::update_row(convert));
+            self.row.set_subtitle(page::update_row_text(convert));
         }
     }
 }
@@ -203,7 +203,7 @@ impl DeviceRow {
         self.battery.set_visible(device.battery.is_some());
         self.charge.show(device.battery, "error");
         if let Some((percent, low)) = device.battery {
-            self.percent.set_label(&format!("{percent}%"));
+            self.percent.set_label(&text::battery_level(percent));
             set_class(&self.percent, "error", low);
         }
         let more = page::device_menu(&device.name);

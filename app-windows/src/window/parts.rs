@@ -1,6 +1,5 @@
 //! What the pages are made of.
 
-use diagclient::protocol::HOLYIOT;
 use spare_dongle_desktop::page::{self, Back, Does, Page, Picture, Press, Step, Waiting};
 use spare_dongle_desktop::photos;
 use windows_reactor::*;
@@ -137,7 +136,7 @@ fn drawn(picture: Picture) -> Option<View> {
             .into()
     };
     match picture {
-        Picture::Dongle => photos::of(&HOLYIOT).map(|png| {
+        Picture::Dongle(board) => photos::of(board).map(|png| {
             Image::new()
                 .source_data(EncodedImage::from_static(png))
                 .width(100.0)

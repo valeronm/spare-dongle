@@ -4,7 +4,9 @@ use std::borrow::Cow;
 use std::mem::discriminant;
 use std::time::Duration;
 
-use diagclient::protocol::{DeviceKind, HeardDevice, PRO_MICRO, Protocol, SUPER52840, ZephyrBoard};
+use diagclient::protocol::{
+    DeviceKind, HOLYIOT, HeardDevice, PRO_MICRO, Protocol, SUPER52840, ZephyrBoard,
+};
 use spare_dongle_host::board::{also_sold_as, display_name};
 
 use crate::model::{
@@ -81,7 +83,7 @@ pub enum Back {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picture {
-    Dongle,
+    Dongle(&'static ZephyrBoard),
     Warning,
     Paired,
 }
@@ -286,7 +288,7 @@ impl Page {
 pub fn page(screen: &Screen, system: System) -> Page {
     match screen {
         Screen::PlugIn => Page::new(APP, "Plug in your dongle")
-            .picture(Picture::Dongle)
+            .picture(Picture::Dongle(&HOLYIOT))
             .text("A new board or one that already runs SpareDongle.")
             .link("My board is plugged in but not found", Action::OpenHelp),
         Screen::NotFoundHelp => Page {
@@ -337,7 +339,7 @@ pub fn page(screen: &Screen, system: System) -> Page {
                 stays_open: true,
                 waiting: Some(Waiting {
                     text: None,
-                    part: Some(f64::from(*percent) / 100.0),
+                    part: Some(f64::from((*percent).min(100)) / 100.0),
                 }),
                 ..page
             }
@@ -1024,8 +1026,7 @@ pub fn device_menu(name: &str) -> String {
     format!("Menu of {name}")
 }
 
-/// The text of the row that offers an update.
-pub fn update_row(convert: bool) -> &'static str {
+pub fn update_row_text(convert: bool) -> &'static str {
     if convert {
         "You may have to pair your devices again"
     } else {
@@ -1356,8 +1357,11 @@ mod tests {
 
     #[test]
     fn an_update_that_converts_warns_that_devices_may_have_to_pair_again() {
-        assert_eq!(update_row(false), "Keeps your paired devices");
-        assert_eq!(update_row(true), "You may have to pair your devices again");
+        assert_eq!(update_row_text(false), "Keeps your paired devices");
+        assert_eq!(
+            update_row_text(true),
+            "You may have to pair your devices again"
+        );
     }
 
     #[test]
@@ -1434,7 +1438,7 @@ mod tests {
         for (name, screen) in screens() {
             let warns = ["access-failed", "cant-list", "ended", "failed-", "switch-"];
             let picture = if name == "plug-in" {
-                Some(Picture::Dongle)
+                Some(Picture::Dongle(&HOLYIOT))
             } else if name.starts_with("try-") {
                 Some(Picture::Paired)
             } else if warns.iter().any(|start| name.starts_with(start)) {
@@ -1531,13 +1535,18 @@ mod tests {
 
     #[test]
     fn a_write_shows_how_far_it_is() {
-        let page = linux(Screen::Writing {
-            setup: true,
-            percent: 46,
-            convert: false,
-        });
-        let part = Some(0.46);
-        assert_eq!(page.waiting, Some(Waiting { text: None, part }));
+        let shown = |percent| {
+            linux(Screen::Writing {
+                setup: true,
+                percent,
+                convert: false,
+            })
+            .waiting
+        };
+        for (percent, part) in [(0, 0.0), (46, 0.46), (100, 1.0), (101, 1.0)] {
+            let part = Some(part);
+            assert_eq!(shown(percent), Some(Waiting { text: None, part }));
+        }
     }
 
     #[test]

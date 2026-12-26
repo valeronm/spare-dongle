@@ -217,6 +217,10 @@ pub fn device_aloud(row: &HomeRow) -> String {
     format!("{}. {}.", row.name, device_state(row))
 }
 
+pub fn battery_level(percent: u8) -> String {
+    format!("{percent}%")
+}
+
 /// The row's signal and battery, for a screen reader.
 pub fn device_levels(row: &HomeRow) -> String {
     let signal = row.bars.map(|(bars, weak)| {
@@ -417,6 +421,12 @@ mod tests {
             ..away
         };
         assert_eq!(device_state(&forgetting), "Forgetting…");
+    }
+
+    #[test]
+    fn a_battery_is_shown_in_percent() {
+        assert_eq!(battery_level(5), "5%");
+        assert_eq!(battery_level(100), "100%");
     }
 
     #[test]
