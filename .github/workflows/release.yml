@@ -239,7 +239,6 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: images
-      # Nothing checks a cached copy of Microsoft's runtime, so a release downloads its own.
       - run: SPARE_DONGLE_IMAGES="$PWD/images.tar.xz" tools/build-windows-app.sh
       - run: tools/pack-windows-app.sh target/release .
       - uses: actions/upload-artifact@v7

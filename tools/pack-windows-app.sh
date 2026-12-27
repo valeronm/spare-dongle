@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: pack-windows-app.sh <release-dir> <out>. Writes the Windows app's release archive into
-# <out>, from the folder Cargo built the app in. Reads which of Microsoft's packages the build
+# <out>, from the folder Cargo built the app in. Exits non-zero unless Microsoft's files in it are
+# those windows-runtime.sha256 lists. Reads which of Microsoft's packages the build
 # unpacked under LOCALAPPDATA, which a run outside Windows has to set.
 set -euo pipefail
 
@@ -8,6 +9,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 release=$1
 out=$(cd "$2" && pwd)
 licenses=$root/app-windows/data/licenses
+runtime=$root/tools/windows-runtime.sha256
 name=spare-dongle-app-$("$root/tools/version.sh")-x86_64-windows
 
 fail() {
@@ -41,6 +43,13 @@ for entry in "$release"/*; do
 	*) cp -R "$entry" "$folder" ;;
 	esac
 done
+
+# Windows' sha256sum marks each file with a star.
+(cd "$folder" && find . -type f -exec sha256sum {} +) |
+	sed 's|^\([0-9a-f]*\) [ *]\./|\1  |' | LC_ALL=C sort -k 2 >"$tmp/runtime"
+diff --strip-trailing-cr "$runtime" "$tmp/runtime" ||
+	fail "Microsoft's files in $release do not match $runtime. After a deliberate change of their version, replace its lines with those marked >."
+
 cp "$release/spare-dongle-app-windows.exe" "$folder/SpareDongle.exe"
 cp "$root/LICENSE" "$folder"
 cp -R "$licenses" "$folder"
