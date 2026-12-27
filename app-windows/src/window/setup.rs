@@ -1,5 +1,5 @@
 use diagclient::protocol::ZephyrBoard;
-use spare_dongle_desktop::focus::Place;
+use spare_dongle_desktop::focus::{Place, row_id};
 use spare_dongle_desktop::model::{Action, BoardRow, ConnectionScreen};
 use spare_dongle_desktop::page::{self, Does};
 use spare_dongle_desktop::text;
@@ -10,7 +10,7 @@ use super::parts::{Draw, Row, card, list, photo, two_lines};
 
 pub(super) fn boards(draw: &Draw, boards: &[BoardRow]) -> View {
     let rows = boards.iter().enumerate().map(|(at, board)| {
-        let id = format!("{:?}", board.serial);
+        let id = row_id(&board.serial);
         let row = draw.leads_on(Row {
             id: &id,
             place: (at == 0).then_some(Place::Own),

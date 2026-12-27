@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use diagclient::protocol::HeardDevice;
-use spare_dongle_desktop::focus::{Control, Place};
+use spare_dongle_desktop::focus::{Control, Place, row_id};
 use spare_dongle_desktop::model::PairStage;
 use spare_dongle_desktop::{page, text};
 use windows_reactor::*;
@@ -26,8 +26,8 @@ fn heard(draw: &Draw, devices: &[HeardDevice], sole: Option<Duration>) -> View {
             .button(&page::pair_heard(device))
             .automation_name(page::heard_aloud(device));
         let told = two_lines(&name, draw.small(&page::heard_subtitle(device, sole)));
-        let id = format!("{:?}", device.addr);
-        let button = draw.tracked(&id, Control::Heard, button);
+        let id = row_id(&device.addr);
+        let button = draw.tracked(&id, Control::Other, button);
         (id, offers(told, button))
     });
     list(rows).into()

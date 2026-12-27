@@ -481,6 +481,18 @@ Check-Screen 'A question stays closed once answered' @('home-forget', 'light') {
   Assert-StaysGone $app $types::Button 'Cancel'
   Assert-Rows $app 1
 }
+Check-Screen 'A forgotten device gives the focus to the first' @('home-three', 'light') {
+  param($app)
+  Set-Foreground $app
+  Assert-Rows $app 3
+  $menu = @(Find-Named $app $types::Button 'Menu of *')[-1]
+  $menu.SetFocus()
+  Press-Control $app $types::Button $menu.Current.Name
+  Press-Control $app $types::MenuItem 'Forget*'
+  Press-Control $app $types::Button 'Forget'
+  Assert-Rows $app 2
+  Assert-Focused $app 'MX Keys. Connected.'
+}
 Check-Screen 'Escape goes back from a page that just opened' @('home-one', 'light') {
   param($app)
   Set-Foreground $app

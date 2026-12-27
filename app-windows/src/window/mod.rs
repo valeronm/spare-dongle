@@ -162,7 +162,7 @@ impl Frame {
         let same = |before: &Screen| page::identity(before) == page::identity(now);
         match self.screen.replace(now.clone()).filter(same) {
             Some(before) => {
-                self.focus.changed(&words);
+                self.focus.changed(&before, now, &words);
                 if let Some(news) = focus::news(&before, now, &words) {
                     self.said = (Some(news), self.said.1 + 1);
                 }

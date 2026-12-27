@@ -1,5 +1,5 @@
 use diagclient::protocol::DeviceKind;
-use spare_dongle_desktop::focus::Place;
+use spare_dongle_desktop::focus::{Control, Place, UPDATE_ROW, row_id};
 use spare_dongle_desktop::model::{Action, HomeRow, HomeScreen};
 use spare_dongle_desktop::page::{self, Does};
 use spare_dongle_desktop::text;
@@ -9,7 +9,7 @@ use super::parts::{Draw, Row, above, group, list, offers, two_lines};
 
 pub(super) fn devices(draw: &Draw, home: &HomeScreen) -> View {
     let rows = home.rows.iter().enumerate().map(|(at, row)| {
-        let key = format!("{:?}", row.addr);
+        let key = row_id(&row.addr);
         let place = (at == 0).then_some(Place::Own);
         let shown = device(draw, &key, place, row);
         (key, shown)
@@ -23,7 +23,7 @@ pub(super) fn devices(draw: &Draw, home: &HomeScreen) -> View {
     });
     let dongle = [("connection".to_string(), connection)]
         .into_iter()
-        .chain(update(draw, home).map(|row| ("update".to_string(), row)));
+        .chain(update(draw, home).map(|row| (UPDATE_ROW.to_string(), row)));
     StackPanel::new()
         .spacing(8.0)
         .children((
@@ -37,12 +37,13 @@ pub(super) fn devices(draw: &Draw, home: &HomeScreen) -> View {
 
 pub(super) fn update_alone(draw: &Draw, home: &HomeScreen) -> Option<View> {
     let row = update(draw, home)?;
-    Some(list([("update".to_string(), row)]).into())
+    Some(list([(UPDATE_ROW.to_string(), row)]).into())
 }
 
 fn update(draw: &Draw, home: &HomeScreen) -> Option<View> {
     let under = draw.small(page::update_row_text(home.update?));
     let button = draw.button(&page::OFFER_UPDATE);
+    let button = draw.tracked(UPDATE_ROW, Control::Other, button);
     Some(offers(two_lines(page::UPDATE_AVAILABLE, under), button))
 }
 
