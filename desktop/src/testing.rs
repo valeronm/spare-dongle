@@ -21,6 +21,8 @@ pub struct Drawing {
     pub details: bool,
     /// The command behind `page::USE_TERMINAL` is opened.
     pub command: bool,
+    /// The address of a page that failed to open.
+    pub unopened: Option<&'static str>,
 }
 
 pub fn drawings() -> Vec<Drawing> {
@@ -169,6 +171,13 @@ pub fn drawings() -> Vec<Drawing> {
             "failed-update-not-back",
             failed(false, WriteFailure::NotBack, true),
         ),
+        Drawing {
+            unopened: Some(text::BOARDS_PAGE),
+            ..one(
+                "failed-update-unopened",
+                failed(false, WriteFailure::NotBack, true),
+            )
+        },
         one("update-app", Screen::UpdateApp),
         one(
             "cant-use",
@@ -217,6 +226,7 @@ fn drawing(name: impl Into<String>, screens: impl Into<Vec<Screen>>) -> Drawing 
         goes_back: true,
         details: false,
         command: false,
+        unopened: None,
     }
 }
 

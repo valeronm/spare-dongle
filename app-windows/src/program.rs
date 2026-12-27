@@ -49,12 +49,12 @@ fn tick(context: &ComponentContext<Program>) -> ComponentTimer {
     context.set_timeout(Duration::from_secs(1), Message::Tick)
 }
 
-fn shown(running: &Running) -> Shown {
-    let (screen, goes_back) = running.screen();
+fn shown(running: &mut Running) -> Shown {
+    let (screen, goes_back, unopened) = running.screen();
     Shown {
         screen,
         goes_back,
-        unopened: None,
+        unopened,
     }
 }
 
@@ -64,10 +64,10 @@ impl Component for Program {
 
     fn create(_: &(), context: &ComponentContext<Self>) -> Self {
         window::attach(context, Message::Attached);
-        let (running, events) = Running::start();
+        let (mut running, events) = Running::start();
         listen(&events, context);
         Program {
-            shown: shown(&running),
+            shown: shown(&mut running),
             running,
             events,
             _clock: tick(context),
@@ -75,7 +75,6 @@ impl Component for Program {
     }
 
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
-        let mut unopened = self.shown.unopened;
         match message {
             Message::Attached => {}
             Message::Event(event) => {
@@ -85,22 +84,18 @@ impl Component for Program {
             }
             Message::Ended => self.running.end(),
             Message::Tick => self._clock = tick(context),
-            Message::Does(Does::Act(action)) => {
-                unopened = None;
-                self.running.action(action);
-            }
+            Message::Does(Does::Act(action)) => self.running.action(action),
             Message::Does(Does::Close) => {
                 // False when the app is shutting down or the library's queue of window work is full,
                 // where the user can press again.
                 let _ = context.close_window();
             }
             Message::Does(Does::Open(page)) => {
-                unopened = (!native::open_page(page)).then_some(page);
+                self.running.opens(page);
+                self.running.opened(page, !native::open_page(page));
             }
         }
-        let before = page::identity(&self.shown.screen);
-        self.shown = shown(&self.running);
-        self.shown.unopened = unopened.filter(|_| page::identity(&self.shown.screen) == before);
+        self.shown = shown(&mut self.running);
     }
 
     fn view(&self, _: &(), context: &mut ViewContext<Self>) -> View {

@@ -5,7 +5,8 @@ use adw::prelude::*;
 use diagclient::protocol::DeviceAddr;
 use gtk::{cairo, gio};
 use spare_dongle_desktop::model::{Action, HomeRow, HomeScreen, Screen};
-use spare_dongle_desktop::{page, text};
+use spare_dongle_desktop::page::{self, Does};
+use spare_dongle_desktop::text;
 
 use super::parts::{Act, Live, Page, Rows, Words, boxed_list, leads_on, plain_row, set_class};
 
@@ -59,7 +60,7 @@ fn devices(words: &Words, act: &Act) -> (Page, Show) {
     connection.set_activatable(true);
     connection.add_suffix(&leads_on());
     let change = act.clone();
-    connection.connect_activated(move |_| change(Action::ChangeConnection));
+    connection.connect_activated(move |_| change(Does::Act(Action::ChangeConnection)));
     let update = UpdateRow::new(act);
     let dongle = boxed_list();
     dongle.append(&connection);
@@ -148,7 +149,7 @@ impl DeviceRow {
         battery.append(&charge.area);
 
         let forget = gio::SimpleAction::new("forget", None);
-        let (act, asked) = (act.clone(), Action::AskForget(addr.clone()));
+        let (act, asked) = (act.clone(), Does::Act(Action::AskForget(addr.clone())));
         forget.connect_activate(move |_, _| act(asked.clone()));
         let actions = gio::SimpleActionGroup::new();
         actions.add_action(&forget);

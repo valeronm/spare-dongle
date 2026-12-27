@@ -5,14 +5,14 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use diagclient::protocol::ZephyrBoard;
-use gtk::{gdk, gio, glib, pango};
-use spare_dongle_desktop::model::{Action, Screen};
+use gtk::{gdk, glib, pango};
+use spare_dongle_desktop::model::Screen;
 use spare_dongle_desktop::page::{self, Does, Picture, Press, Step};
 use spare_dongle_desktop::photos;
 
 pub(super) use spare_dongle_desktop::page::Page as Words;
 
-pub(super) type Act = Rc<dyn Fn(Action)>;
+pub(super) type Act = Rc<dyn Fn(Does)>;
 
 /// Whether the focus is where the app put it, so moving it on takes nothing from the user.
 pub(super) type Placed = Rc<Cell<bool>>;
@@ -290,24 +290,9 @@ pub(super) fn note(text: &str) -> gtk::Label {
     label
 }
 
-fn press(button: &gtk::Button, does: &Does, act: &Act) {
-    let window = || button.root().and_downcast::<gtk::Window>();
-    match does {
-        Does::Act(action) => act(action.clone()),
-        Does::Close => {
-            if let Some(window) = window() {
-                window.close();
-            }
-        }
-        Does::Open(page) => {
-            gtk::UriLauncher::new(page).launch(window().as_ref(), gio::Cancellable::NONE, |_| {});
-        }
-    }
-}
-
 fn on_press(button: &gtk::Button, does: &Does, act: &Act) {
     let (does, act) = (does.clone(), act.clone());
-    button.connect_clicked(move |button| press(button, &does, &act));
+    button.connect_clicked(move |_| act(does.clone()));
 }
 
 fn pill(label: &str) -> gtk::Button {
@@ -385,10 +370,10 @@ impl Live {
         button.set_visible(false);
         let does = Rc::new(RefCell::new(None));
         let (shown, act) = (does.clone(), act.clone());
-        button.connect_clicked(move |button| {
+        button.connect_clicked(move |_| {
             let does = shown.borrow().clone();
             if let Some(does) = does {
-                press(button, &does, &act);
+                act(does);
             }
         });
         Live {

@@ -1,7 +1,8 @@
 use adw::prelude::*;
 use diagclient::protocol::ZephyrBoard;
 use spare_dongle_desktop::model::{Action, BoardRow, Screen};
-use spare_dongle_desktop::{page, photos, text};
+use spare_dongle_desktop::page::{self, Does};
+use spare_dongle_desktop::{photos, text};
 use spare_dongle_host::board::display_name;
 
 use super::parts::{
@@ -25,7 +26,7 @@ pub(super) fn boards(words: &Words, act: &Act, rows: &[BoardRow]) -> Page {
         let row = plain_row();
         row.set_activatable(true);
         row.add_suffix(&leads_on());
-        let (act, pick) = (act.clone(), Action::Pick(serial.clone()));
+        let (act, pick) = (act.clone(), Does::Act(Action::Pick(serial.clone())));
         row.connect_activated(move |_| act(pick.clone()));
         row
     };
@@ -112,7 +113,7 @@ fn cards(act: &Act, boards: &[ZephyrBoard]) -> Vec<(ZephyrBoard, gtk::ToggleButt
             let card = card(board);
             card.set_group(group.as_ref());
             group.get_or_insert_with(|| card.clone());
-            let (act, choose) = (act.clone(), Action::ChooseBoard(board.clone()));
+            let (act, choose) = (act.clone(), Does::Act(Action::ChooseBoard(board.clone())));
             card.connect_clicked(move |_| act(choose.clone()));
             (board.clone(), card)
         })

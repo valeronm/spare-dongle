@@ -1,6 +1,6 @@
 use adw::prelude::*;
 use spare_dongle_desktop::model::{Action, ConnectionScreen, Screen};
-use spare_dongle_desktop::page;
+use spare_dongle_desktop::page::{self, Does};
 
 use super::parts::{Act, Live, Page, Words, boxed_list, dim, set_class, text_of};
 
@@ -71,7 +71,7 @@ impl Radios {
                 .build();
             row.add_suffix(&radio);
             let (act, protocol) = (act.clone(), offered.protocol);
-            row.connect_activated(move |_| act(Action::ChooseConnection(protocol)));
+            row.connect_activated(move |_| act(Does::Act(Action::ChooseConnection(protocol))));
             list.append(&row);
             (row, radio)
         });

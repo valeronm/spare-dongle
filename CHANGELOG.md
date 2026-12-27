@@ -7,6 +7,11 @@
 - A desktop app for Windows 11 sets up, pairs and updates the dongle and shows each device's signal and
   battery, as the Linux app does.
 
+### Fixed
+
+- When no browser opens a page on the web from the Linux app, the app says so and shows the page's
+  address, in place of doing nothing.
+
 ## [0.17.0] - 2026-12-23
 
 ### Changed

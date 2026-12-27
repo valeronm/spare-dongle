@@ -11,9 +11,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 use spare_dongle_desktop::model::{Action, Screen};
-use spare_dongle_desktop::page::{self, Back, Question, System};
+use spare_dongle_desktop::page::{self, Back, Does, Question, System};
 
 use parts::{Act, Details, Live, Page, Placed, Words, plain};
 
@@ -24,6 +24,7 @@ struct Inner {
     title: adw::WindowTitle,
     back: gtk::Button,
     add: Live,
+    unopened: adw::Banner,
     holder: adw::Bin,
     act: Act,
     placed: Placed,
@@ -50,7 +51,7 @@ const CSS: &str = "
 
 impl Window {
     /// `act` is called from inside GTK's signals, so it must not call `show`.
-    pub fn new(app: &adw::Application, act: impl Fn(Action) + 'static) -> Window {
+    pub fn new(app: &adw::Application, act: impl Fn(Does) + 'static) -> Window {
         let act: Act = Rc::new(act);
         let title = adw::WindowTitle::new(page::APP, "");
         let back = gtk::Button::builder()
@@ -59,7 +60,7 @@ impl Window {
             .visible(false)
             .build();
         let to_back = act.clone();
-        back.connect_clicked(move |_| to_back(Action::Back));
+        back.connect_clicked(move |_| to_back(Does::Act(Action::Back)));
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&back);
         let add = Live::icon("list-add-symbolic", &act);
@@ -67,6 +68,8 @@ impl Window {
         let holder = adw::Bin::new();
         let content = adw::ToolbarView::builder().content(&holder).build();
         content.add_top_bar(&header);
+        let unopened = adw::Banner::builder().use_markup(false).build();
+        content.add_top_bar(&unopened);
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title(page::APP)
@@ -82,6 +85,7 @@ impl Window {
             title,
             back,
             add,
+            unopened,
             holder,
             act,
             placed: Placed::default(),
@@ -112,6 +116,28 @@ impl Window {
 
     pub fn widget(&self) -> &adw::ApplicationWindow {
         &self.0.window
+    }
+
+    /// Opens a page on the web, and tells `ended` whether that failed.
+    pub fn launch(&self, page: &str, ended: impl FnOnce(bool) + 'static) {
+        let window = Some(&self.0.window);
+        gtk::UriLauncher::new(page).launch(window, gio::Cancellable::NONE, move |result| {
+            // The user can close the system's own question which browser to use.
+            let failed = |error: glib::Error| {
+                !error.matches(gtk::DialogError::Dismissed)
+                    && !error.matches(gtk::DialogError::Cancelled)
+            };
+            ended(result.is_err_and(failed));
+        });
+    }
+
+    /// Shows the address of a page that failed to open, until called with `None`.
+    pub fn show_unopened(&self, address: Option<&str>) {
+        let banner = &self.0.unopened;
+        if let Some(address) = address {
+            banner.set_title(&page::cant_open(address));
+        }
+        banner.set_revealed(address.is_some());
     }
 
     /// A page whose data alone changed stays, with its focus and its scrolling.
@@ -241,10 +267,11 @@ impl Inner {
             let Some(inner) = inner.upgrade() else { return };
             // Closed by `show`, the question is no longer the user's to answer.
             if inner.question.take().is_some() {
-                (inner.act)(match response {
+                let action = match response {
                     CONFIRM => question.action.clone(),
                     _ => Action::Cancel,
-                });
+                };
+                (inner.act)(Does::Act(action));
             }
         });
         dialog.present(Some(&self.window));
@@ -255,7 +282,7 @@ impl Inner {
 fn escape(inner: Weak<Inner>) -> gtk::ShortcutController {
     let back = gtk::CallbackAction::new(move |_, _| match inner.upgrade() {
         Some(inner) if inner.goes_back.get() => {
-            (inner.act)(Action::Back);
+            (inner.act)(Does::Act(Action::Back));
             glib::Propagation::Stop
         }
         _ => glib::Propagation::Proceed,

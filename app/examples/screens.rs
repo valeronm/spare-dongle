@@ -59,6 +59,7 @@ async fn draw(app: &adw::Application, drawing: &Drawing, size: (i32, i32), file:
     let widget = window.widget();
     widget.set_default_size(size.0, size.1);
     window.present();
+    window.show_unopened(drawing.unopened);
     for screen in &drawing.screens {
         window.show(screen, drawing.goes_back);
         drawn(widget).await;

@@ -552,9 +552,52 @@ pub fn cant_start(error: &str) -> String {
     )
 }
 
-/// What the Windows app says when no browser opens a page of [`Does::Open`].
+/// Shown at the top when no browser opens a page of [`Does::Open`].
 pub fn cant_open(address: &str) -> String {
     format!("The page didn’t open. Its address is {address}")
+}
+
+struct Opening {
+    address: &'static str,
+    failed: bool,
+}
+
+/// Decides how long [`cant_open`] shows. A browser's answer can come after the user has moved on.
+#[derive(Default)]
+pub struct Unopened {
+    opening: Option<Opening>,
+    /// The `identity` of the page last shown.
+    page: String,
+}
+
+impl Unopened {
+    pub fn opens(&mut self, address: &'static str) {
+        // A failure of the same address stays shown until `ended` has this press's result.
+        let earlier = self.opening.as_ref().filter(|at| at.address == address);
+        let failed = earlier.is_some_and(|at| at.failed);
+        self.opening = Some(Opening { address, failed });
+    }
+
+    pub fn ended(&mut self, address: &str, failed: bool) {
+        if let Some(opening) = self.opening.as_mut().filter(|at| at.address == address) {
+            opening.failed = failed;
+        }
+    }
+
+    /// Call when the user presses anything else.
+    pub fn pressed(&mut self) {
+        self.opening = None;
+    }
+
+    /// The address to show on `screen`. Call each time a screen shows.
+    pub fn on(&mut self, screen: &Screen) -> Option<&'static str> {
+        let page = identity(screen);
+        if self.page != page {
+            (self.opening, self.page) = (None, page);
+        }
+        let failed = self.opening.as_ref().filter(|opening| opening.failed);
+        failed.map(|opening| opening.address)
+    }
 }
 
 /// The boards to choose from, none where only one can be plugged in.
@@ -1125,6 +1168,67 @@ mod tests {
         let todo = "Nothing on it has changed. Try again. If it keeps failing, unplug the board \
                     and plug it back in.";
         assert_eq!(page.texts, [todo]);
+    }
+
+    const PAGE: &str = "https://example.com/a";
+    const ANOTHER: &str = "https://example.com/b";
+
+    fn failed() -> Unopened {
+        let mut unopened = Unopened::default();
+        unopened.on(&Screen::UpdateApp);
+        unopened.opens(PAGE);
+        assert_eq!(unopened.on(&Screen::UpdateApp), None);
+        unopened.ended(PAGE, true);
+        assert_eq!(unopened.on(&Screen::UpdateApp), Some(PAGE));
+        unopened
+    }
+
+    #[test]
+    fn a_page_that_did_not_open_is_told_until_the_user_presses_something_else() {
+        let mut unopened = failed();
+        unopened.opens(PAGE);
+        assert_eq!(unopened.on(&Screen::UpdateApp), Some(PAGE));
+        unopened.pressed();
+        assert_eq!(unopened.on(&Screen::UpdateApp), None);
+    }
+
+    #[test]
+    fn a_page_that_did_not_open_is_told_until_the_app_shows_another() {
+        let mut unopened = failed();
+        assert_eq!(unopened.on(&Screen::PlugIn), None);
+        assert_eq!(unopened.on(&Screen::UpdateApp), None);
+    }
+
+    #[test]
+    fn a_page_that_opens_at_last_is_no_longer_told() {
+        let mut unopened = failed();
+        unopened.opens(PAGE);
+        unopened.ended(PAGE, false);
+        assert_eq!(unopened.on(&Screen::UpdateApp), None);
+    }
+
+    #[test]
+    fn a_failure_that_comes_after_the_user_moved_on_is_not_told() {
+        let opening = || {
+            let mut unopened = Unopened::default();
+            unopened.on(&Screen::UpdateApp);
+            unopened.opens(PAGE);
+            unopened
+        };
+        let mut unopened = opening();
+        unopened.pressed();
+        unopened.ended(PAGE, true);
+        assert_eq!(unopened.on(&Screen::UpdateApp), None);
+
+        let mut unopened = opening();
+        unopened.on(&Screen::PlugIn);
+        unopened.ended(PAGE, true);
+        assert_eq!(unopened.on(&Screen::UpdateApp), None);
+
+        let mut unopened = opening();
+        unopened.opens(ANOTHER);
+        unopened.ended(PAGE, true);
+        assert_eq!(unopened.on(&Screen::UpdateApp), None);
     }
 
     #[test]

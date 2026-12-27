@@ -5,7 +5,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::glib;
 use spare_dongle_app::window::Window;
-use spare_dongle_desktop::page;
+use spare_dongle_desktop::page::{self, Does};
 use spare_dongle_desktop::running::Running;
 
 const APP_ID: &str = "io.github.valeronm.SpareDongle";
@@ -28,18 +28,35 @@ struct Program {
 
 impl Program {
     fn show(&self) {
-        let (screen, goes_back) = self.running.borrow().screen();
+        let (screen, goes_back, unopened) = self.running.borrow_mut().screen();
         self.window.show(&screen, goes_back);
+        self.window.show_unopened(unopened);
+    }
+
+    fn does(self: &Rc<Self>, does: Does) {
+        match does {
+            Does::Act(action) => self.running.borrow_mut().action(action),
+            Does::Close => self.window.widget().close(),
+            Does::Open(page) => {
+                self.running.borrow_mut().opens(page);
+                let program = self.clone();
+                self.window.launch(page, move |failed| {
+                    program.running.borrow_mut().opened(page, failed);
+                    program.show();
+                });
+            }
+        }
+        self.show();
     }
 }
 
 fn open(app: &adw::Application) {
     let (running, events) = Running::start();
-    let (act, actions) = async_channel::unbounded();
+    let (act, presses) = async_channel::unbounded();
     let program = Rc::new(Program {
         running: RefCell::new(running),
-        window: Window::new(app, move |action| {
-            let _ = act.send_blocking(action);
+        window: Window::new(app, move |does| {
+            let _ = act.send_blocking(does);
         }),
     });
     program.show();
@@ -47,9 +64,8 @@ fn open(app: &adw::Application) {
 
     let acting = program.clone();
     glib::spawn_future_local(async move {
-        while let Ok(action) = actions.recv().await {
-            acting.running.borrow_mut().action(action);
-            acting.show();
+        while let Ok(does) = presses.recv().await {
+            acting.does(does);
         }
     });
     let clock = program.clone();

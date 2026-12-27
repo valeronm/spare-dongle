@@ -86,12 +86,13 @@ mod shown {
             let Drawing {
                 mut screens,
                 goes_back,
+                unopened,
                 ..
             } = drawing(name);
             *shown = Shown {
                 screen: screens.remove(0),
                 goes_back,
-                unopened: None,
+                unopened,
             };
             return;
         }
@@ -162,7 +163,7 @@ mod shown {
                     screen: next.pop_front().expect("a drawing has a screen"),
                     // Lets an Escape that reaches the page show, as `Back` opens another drawing.
                     goes_back: drawing.goes_back || asked.live,
-                    unopened: None,
+                    unopened: drawing.unopened,
                 },
                 details: drawing.details,
                 next,
