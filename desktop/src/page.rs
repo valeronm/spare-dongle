@@ -142,7 +142,8 @@ pub const CANCEL: &str = "Cancel";
 pub const PAIR: &str = "Pair";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
-/// How long a copy button reads [`COPIED`].
+pub const NOT_COPIED: &str = "Couldn’t copy. Try again";
+/// How long a copy button reads [`COPIED`] or [`NOT_COPIED`].
 pub const COPIED_FOR: Duration = Duration::from_secs(2);
 pub const COPY_DETAILS: &str = "Copy Details";
 pub const SHOW_DETAILS: &str = "Show details";
@@ -549,6 +550,11 @@ pub fn cant_start(error: &str) -> String {
         "SpareDongle can’t start. If you opened it inside the zip or moved it out of its folder, \
          unzip the whole folder and open SpareDongle.exe in it.\n\nDetails: {error}"
     )
+}
+
+/// What the Windows app says when no browser opens a page of [`Does::Open`].
+pub fn cant_open(address: &str) -> String {
+    format!("The page didn’t open. Its address is {address}")
 }
 
 /// The boards to choose from, none where only one can be plugged in.

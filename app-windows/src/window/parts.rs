@@ -538,8 +538,8 @@ pub(super) fn details(text: &str) -> KeyedView {
 struct Fold {
     /// `None` until the user opens or closes it.
     open: Option<bool>,
-    /// While it runs, the button says that the text was copied.
-    copied: Option<ComponentTimer>,
+    /// What the copy button says while the timer runs.
+    said: Option<(&'static str, ComponentTimer)>,
 }
 
 #[derive(Clone)]
@@ -556,7 +556,7 @@ impl Component for Fold {
     fn create(_: &String, _: &ComponentContext<Self>) -> Self {
         Fold {
             open: None,
-            copied: None,
+            said: None,
         }
     }
 
@@ -564,10 +564,15 @@ impl Component for Fold {
         match message {
             FoldMessage::Open(open) => self.open = Some(open),
             FoldMessage::Copy => {
-                self.copied = native::copy(context.input())
-                    .then(|| context.set_timeout(page::COPIED_FOR, FoldMessage::CopiedLongAgo));
+                let said = if native::copy(context.input()) {
+                    page::COPIED
+                } else {
+                    page::NOT_COPIED
+                };
+                let timer = context.set_timeout(page::COPIED_FOR, FoldMessage::CopiedLongAgo);
+                self.said = Some((said, timer));
             }
-            FoldMessage::CopiedLongAgo => self.copied = None,
+            FoldMessage::CopiedLongAgo => self.said = None,
         }
     }
 
@@ -579,8 +584,8 @@ impl Component for Fold {
             .is_text_selection_enabled(true);
         let copy = Button::new()
             .on_click(context.message(FoldMessage::Copy))
-            .content(match self.copied {
-                Some(_) => page::COPIED,
+            .content(match &self.said {
+                Some((said, _)) => said,
                 None => page::COPY_DETAILS,
             });
         Expander::new()

@@ -191,10 +191,11 @@ pub fn show_error(title: &str, text: &str) {
     }
 }
 
-pub fn open_page(address: &str) {
+/// False when Windows can't open a browser.
+pub fn open_page(address: &str) -> bool {
     let address = wide(address);
     // SAFETY: both strings end in a null and outlive the call.
-    unsafe {
+    let result = unsafe {
         ShellExecuteW(
             WINDOW.load(Ordering::Relaxed),
             w!("open"),
@@ -202,8 +203,10 @@ pub fn open_page(address: &str) {
             null(),
             null(),
             SW_SHOWNORMAL,
-        );
-    }
+        )
+    };
+    // It returns a number, not a handle, and those up to 32 are errors.
+    result as usize > 32
 }
 
 /// False when another program holds the clipboard, or Windows refuses the text.

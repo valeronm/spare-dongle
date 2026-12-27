@@ -20,6 +20,8 @@ use parts::{Draw, Own};
 pub struct Shown {
     pub screen: Screen,
     pub goes_back: bool,
+    /// The address of a page on the web that Windows failed to open.
+    pub unopened: Option<&'static str>,
 }
 
 impl Shown {
@@ -279,7 +281,8 @@ impl Component for Frame {
             .goes_back
             .then(|| draw.act(Does::Act(Action::Back)));
         let mut rows = vec![keyed("top", parts::top(&draw, back.clone()))];
-        if let Some(failure) = words.banner {
+        let unopened = input.shown.unopened.map(page::cant_open);
+        if let Some(failure) = unopened.as_deref().or(words.banner) {
             rows.push(keyed("banner", parts::banner(failure).grid_row(1)));
         }
         rows.push(keyed(

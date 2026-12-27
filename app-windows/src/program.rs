@@ -51,7 +51,11 @@ fn tick(context: &ComponentContext<Program>) -> ComponentTimer {
 
 fn shown(running: &Running) -> Shown {
     let (screen, goes_back) = running.screen();
-    Shown { screen, goes_back }
+    Shown {
+        screen,
+        goes_back,
+        unopened: None,
+    }
 }
 
 impl Component for Program {
@@ -71,6 +75,7 @@ impl Component for Program {
     }
 
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
+        let mut unopened = self.shown.unopened;
         match message {
             Message::Attached => {}
             Message::Event(event) => {
@@ -80,15 +85,22 @@ impl Component for Program {
             }
             Message::Ended => self.running.end(),
             Message::Tick => self._clock = tick(context),
-            Message::Does(Does::Act(action)) => self.running.action(action),
+            Message::Does(Does::Act(action)) => {
+                unopened = None;
+                self.running.action(action);
+            }
             Message::Does(Does::Close) => {
                 // False when the app is shutting down or the library's queue of window work is full,
                 // where the user can press again.
                 let _ = context.close_window();
             }
-            Message::Does(Does::Open(page)) => native::open_page(page),
+            Message::Does(Does::Open(page)) => {
+                unopened = (!native::open_page(page)).then_some(page);
+            }
         }
+        let before = page::identity(&self.shown.screen);
         self.shown = shown(&self.running);
+        self.shown.unopened = unopened.filter(|_| page::identity(&self.shown.screen) == before);
     }
 
     fn view(&self, _: &(), context: &mut ViewContext<Self>) -> View {
