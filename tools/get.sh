@@ -54,7 +54,7 @@ else
 fi
 
 case "$app $(uname -sm)" in
-  "true Darwin"*) die "the app runs on Linux only" ;;
+  "true Darwin"*) die "the app runs on Linux and Windows only" ;;
   *" Linux x86_64") platform="x86_64-linux" ;;
   *" Darwin arm64") platform="aarch64-macos" ;;
   *) die "no release for $(uname -sm)" ;;

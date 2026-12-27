@@ -87,7 +87,7 @@ run = [
 ]
 
 [tasks.app]
-description = "Build and start the desktop app, carrying the firmware of build/images.tar.xz when that file exists"
+description = "Build and start the Linux app, carrying the firmware of build/images.tar.xz when that file exists"
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
@@ -98,12 +98,12 @@ cargo run -p spare-dongle-app
 '''
 
 [tasks.install-app]
-description = "Install the desktop app, which needs GTK 4 and libadwaita, into cargo's bin directory carrying every released board's firmware and the pinned bootloader files, without a menu entry"
+description = "Install the Linux app, which needs GTK 4 and libadwaita, into cargo's bin directory carrying every released board's firmware and the pinned bootloader files, without a menu entry"
 depends = ["bundle"]
 run = 'SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz" cargo install --locked --path app'
 
 [tasks.test-app]
-description = "Run the desktop app's tests, which need GTK 4 and libadwaita"
+description = "Run the Linux app's own tests, which need GTK 4 and libadwaita"
 run = "cargo test -p spare-dongle-app"
 
 [tasks.test-get-app]
@@ -111,14 +111,14 @@ description = "Check on Linux what get.sh installs, from a release served on thi
 run = "tools/test-get-app.sh"
 
 [tasks.lint-app]
-description = "Check the desktop app's lints, which needs GTK 4 and libadwaita, and its menu entry, which needs desktop-file-utils"
+description = "Check the Linux app's lints, which needs GTK 4 and libadwaita, and its menu entry, which needs desktop-file-utils"
 run = [
 	"cargo clippy -p spare-dongle-app --all-targets -- -D warnings",
 	"desktop-file-validate app/data/io.github.valeronm.SpareDongle.desktop",
 ]
 
 [tasks.lint]
-description = "Check the tool's formatting and lints, for Windows too, the scripts, the HID++ channel's boundary and macOS's /dev/tty reader"
+description = "Check the formatting and lints of the tool, for Windows too, and of the Windows app, the scripts, the HID++ channel's boundary and macOS's /dev/tty reader"
 run = [
 	"cargo fmt --all --check",
 	"cargo clippy --all-targets -- -D warnings",

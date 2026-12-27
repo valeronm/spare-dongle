@@ -360,7 +360,7 @@ stub "$path/uname" <<'EOF'
 echo Darwin arm64
 EOF
 refuses app
-says "the app runs on Linux only"
+says "the app runs on Linux and Windows only"
 has_only ""
 
 echo "all passed"

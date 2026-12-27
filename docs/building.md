@@ -39,7 +39,7 @@ when one no longer applies. `mise run flash` flashes the image it wrote. Both ta
 `mise run install` installs the tool with every released board's firmware and the pinned bootloader
 files inside it, as a release ships it, so `flash` and the board list need no file; `mise run tool`
 builds the same tool into `target/release` without installing it. `mise run install-app` installs the
-desktop app the same way, without a menu entry, so start it with `spare-dongle-app`; it needs the
+Linux app the same way, without a menu entry, so start it with `spare-dongle-app`; it needs the
 [development packages](#tests-and-checks) of GTK 4 and libadwaita.
 
 The Windows app is built on Windows, with Rust and the Visual Studio C++ build tools:
@@ -59,7 +59,7 @@ board only when `SPARE_DONGLE_IMAGES` gives the build the full path of the `imag
 need the SDKs. `mise run lint` runs rustfmt, clippy and shellcheck. CI runs both on `main` and on pull
 requests.
 
-`mise run app` builds and starts the desktop app, with the firmware inside once `mise run bundle` has
+`mise run app` builds and starts the Linux app, with the firmware inside once `mise run bundle` has
 built it. `mise run test-app` and `mise run lint-app` check the app, also in CI. They need the
 development packages of GTK 4 and libadwaita, on Ubuntu `libgtk-4-dev` and `libadwaita-1-dev`, and
 `lint-app` also `desktop-file-utils`.
