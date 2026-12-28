@@ -8,7 +8,7 @@
 #include "receiver.h"
 #include "reports.h"
 
-/* Callbacks run in the USB stack's thread or the system workqueue, never in an interrupt. */
+/* Callbacks run in the USB stack's thread, never in an interrupt. */
 struct usb_callbacks {
 	void (*on_live)(void);
 	void (*on_leds)(uint8_t leds);

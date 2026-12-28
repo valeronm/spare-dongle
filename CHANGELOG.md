@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- The mouse wheel keeps its scrolling speed on Linux after the PC resets the dongle's USB port because of
+  transfer errors, in place of scrolling an eighth as far until the dongle is replugged or the PC
+  restarts or wakes.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added
@@ -644,6 +652,7 @@ First release.
 - `open-dongle flash` writes firmware to a running dongle, a board in its bootloader, or a new
   board.
 
+[Unreleased]: https://github.com/valeronm/spare-dongle/compare/v0.18.0...HEAD
 [0.18.0]: https://github.com/valeronm/spare-dongle/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/valeronm/spare-dongle/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/valeronm/spare-dongle/compare/v0.15.0...v0.16.0

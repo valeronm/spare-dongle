@@ -25,4 +25,5 @@ set(SPARE_DONGLE_PORTABLE_SOURCES
   ${_portable_src}/reports.c
   ${_portable_src}/survey.c
   ${_portable_src}/unifying.c
-  ${_portable_src}/unifying_pairing.c)
+  ${_portable_src}/unifying_pairing.c
+  ${_portable_src}/wheelres.c)

@@ -9,6 +9,7 @@
 #include "hidpp.h"
 #include "store.h"
 #include "usb.h"
+#include "wheelres.h"
 
 #define USB_VID 0x2fe3
 #define USB_PID 0x4e44
@@ -223,6 +224,8 @@ static const struct usb_callbacks *callbacks;
 static atomic_t ready_mask;
 static uint32_t idle_duration;
 static atomic_t mouse_boot;
+/* Only the USB stack's thread touches it; other threads read mouse_hires. */
+static struct wheelres wheelres;
 static atomic_t mouse_hires;
 
 bool usb_live(void)
@@ -260,9 +263,17 @@ static void mouse_ready(const struct device *dev, const bool ready)
 	/* A host starts each configuration in report protocol. */
 	if (!ready) {
 		atomic_set(&mouse_boot, false);
-		atomic_set(&mouse_hires, false);
 	}
 	mark_ready(REPORT_IFACE_MOUSE, ready);
+}
+
+/* Deferred mode can run on_usbd_msg for a reset after the host's next request, and drops messages
+ * when its queue is full. */
+BUILD_ASSERT(!IS_ENABLED(CONFIG_USBD_MSG_DEFERRED_MODE));
+
+static void wheel_event(enum wheelres_event event)
+{
+	atomic_set(&mouse_hires, wheelres_event(&wheelres, event, (uint64_t)k_uptime_get()));
 }
 
 bool usb_mouse_hires(void)
@@ -292,7 +303,7 @@ static int mouse_set_report(const struct device *dev, const uint8_t type, const 
 	if (type != HID_REPORT_TYPE_FEATURE || len < 1) {
 		return -ENOTSUP;
 	}
-	atomic_set(&mouse_hires, (buf[0] & 0x03) != 0);
+	wheel_event((buf[0] & 0x03) != 0 ? WHEELRES_SET_HIRES : WHEELRES_SET_NOTCHES);
 	return 0;
 }
 
@@ -409,12 +420,20 @@ void usb_reboot_to_bootloader(enum diag_entry entry)
 	boot_to_bootloader(entry);
 }
 
+static void enter_bootloader(struct k_work *work)
+{
+	usb_reboot_to_bootloader(DIAG_ENTRY_DRIVE);
+}
+
+/* The USB stack's thread must stay free while the store writes, to finish the host's request. */
+static K_WORK_DEFINE(bootloader_work, enter_bootloader);
+
 static void enter_bootloader_on_touch(const struct device *dev)
 {
 	uint32_t baud = 0;
 
 	if (uart_line_ctrl_get(dev, UART_LINE_CTRL_BAUD_RATE, &baud) == 0 && baud == 1200) {
-		usb_reboot_to_bootloader(DIAG_ENTRY_DRIVE);
+		k_work_submit(&bootloader_work);
 	}
 }
 
@@ -422,9 +441,21 @@ static void on_usbd_msg(struct usbd_context *const ctx, const struct usbd_msg *c
 {
 	switch (msg->type) {
 	case USBD_MSG_RESET:
-	case USBD_MSG_SUSPEND:
-	case USBD_MSG_RESUME:
+		wheel_event(WHEELRES_BUS_RESET);
 		callbacks->on_live();
+		break;
+	case USBD_MSG_SUSPEND:
+		wheel_event(WHEELRES_BUS_SUSPENDED);
+		callbacks->on_live();
+		break;
+	case USBD_MSG_RESUME:
+		wheel_event(WHEELRES_BUS_RESUMED);
+		callbacks->on_live();
+		break;
+	case USBD_MSG_CONFIGURATION:
+		if (msg->status == 0) {
+			wheel_event(WHEELRES_DECONFIGURED);
+		}
 		break;
 	case USBD_MSG_CDC_ACM_LINE_CODING:
 		enter_bootloader_on_touch(msg->dev);
