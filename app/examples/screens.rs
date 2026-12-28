@@ -8,7 +8,7 @@ use adw::prelude::*;
 use gtk::glib;
 use spare_dongle_app::window::Window;
 use spare_dongle_desktop::page;
-use spare_dongle_desktop::testing::{Drawing, drawings};
+use spare_dongle_desktop::testing::{Drawing, drawing_named, drawings};
 
 /// The window's size at first, and the smallest it can have.
 const SIZES: [(&str, i32, i32); 2] = [("", 460, 620), ("-small", 360, 360)];
@@ -24,6 +24,9 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::FAILURE;
     };
     let only: Vec<String> = std::env::args().skip(2).collect();
+    if let Some(name) = only.iter().find(|name| drawing_named(name).is_none()) {
+        panic!("no page is named {name}");
+    }
     let app = adw::Application::builder()
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();

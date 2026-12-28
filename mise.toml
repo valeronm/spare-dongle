@@ -107,6 +107,14 @@ run = 'SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz" cargo install --locked --p
 description = "Run the Linux app's own tests, which need GTK 4 and libadwaita"
 run = "cargo test -p spare-dongle-app"
 
+[tasks.screens]
+description = "Draw the Linux app's pages into PNG files, off the screen"
+usage = '''
+arg "<folder>" help="Where the pictures go"
+arg "[page]" var=#true help="Pages to draw in place of all, by their names in desktop/src/testing.rs"
+'''
+run = 'tools/draw-screens.sh "$usage_folder" $usage_page'
+
 [tasks.test-get-app]
 description = "Check on Linux what get.sh installs, from a release served on this machine"
 run = "tools/test-get-app.sh"

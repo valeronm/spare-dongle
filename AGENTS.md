@@ -57,6 +57,13 @@
   bootloader, a protocol switch or a forget, say what it is for, and run it only once the user says
   they are ready: it drops what the board carries, often the desk's only keyboard and mouse.
 
+## Trying the Linux app
+
+- A test or a check opens no window on the user's screen: windows pop up over the user's work and
+  take the focus. Pictures of the app's pages come from `mise run screens`.
+- Ask before starting the app on the screen, `mise run app` included, and start it only once the
+  user says yes.
+
 ## Diagnostic protocol
 
 - `wire` is the one definition of the protocol's numbers, the records the firmware stores and

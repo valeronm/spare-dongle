@@ -62,7 +62,9 @@ requests.
 `mise run app` builds and starts the Linux app, with the firmware inside once `mise run bundle` has
 built it. `mise run test-app` and `mise run lint-app` check the app, also in CI. They need the
 development packages of GTK 4 and libadwaita, on Ubuntu `libgtk-4-dev` and `libadwaita-1-dev`, and
-`lint-app` also `desktop-file-utils`.
+`lint-app` also `desktop-file-utils`. `mise run screens <folder> [page]...` draws the app's
+pages into PNG files without opening a window, which takes `gtk4-broadwayd`, on Ubuntu in
+`libgtk-4-bin`.
 
 `mise run lint` type-checks the Windows app on any system. CI builds it on Windows, takes a picture of
 every page and tries the packed app.
