@@ -131,6 +131,8 @@ pub enum AccessFailure {
     Failed {
         details: String,
     },
+    /// It was allowed, and the board still can't be opened.
+    NoEffect,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -785,7 +787,8 @@ impl Model {
                 installing: matches!(self.access, Access::Installing),
                 failed: match &self.access {
                     Access::Failed(failure) => Some(failure.clone()),
-                    _ => None,
+                    Access::Installed { .. } => Some(AccessFailure::NoEffect),
+                    Access::Unasked | Access::Installing => None,
                 },
             },
             Need::SetUp { boards, convert } => Screen::SetUp {

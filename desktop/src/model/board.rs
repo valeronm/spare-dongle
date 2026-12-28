@@ -1103,6 +1103,7 @@ mod tests {
 
     #[test]
     fn access_granted_is_waited_for_while_the_board_still_has_none() {
+        let no_effect = || access(Some(AccessFailure::NoEffect));
         let granted = || {
             let mut m = showing([no_access("A")]);
             m.act(Action::AllowAccess, LATER);
@@ -1123,12 +1124,13 @@ mod tests {
             assert_eq!(m.act(Action::AllowAccess, Duration::from_millis(ms)), []);
         }
         let over = Duration::from_secs(7);
-        assert_eq!(m.screen(over), access(None));
-        assert_eq!(m.act(Action::AllowAccess, over), [Request::InstallAccess]);
+        assert_eq!(m.screen(over), no_effect());
+        assert_eq!(m.act(Action::TryAgain, over), [Request::InstallAccess]);
         assert_eq!(m.screen(over), INSTALLING);
         m.apply(Event::AccessInstalled(Ok(())), over);
         assert_eq!(list_at(&mut m, [no_access("A")], 11_999), Screen::Starting);
-        assert_eq!(list_at(&mut m, [no_access("A")], 12_000), access(None));
+        assert_eq!(list_at(&mut m, [no_access("A")], 12_000), no_effect());
+        assert_eq!(list_at(&mut m, [current("A")], 13_000), HOME);
 
         let mut m = granted();
         m.apply(Event::ListFailed("no udev".into()), LATER);

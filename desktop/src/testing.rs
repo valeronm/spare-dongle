@@ -133,6 +133,10 @@ pub fn drawings() -> Vec<Drawing> {
                 }),
             ),
         )),
+        one(
+            "access-no-effect",
+            access(false, Some(AccessFailure::NoEffect)),
+        ),
         one("set-up-which", which(None)),
         Drawing {
             screens: vec![which(None), which(Some(PRO_MICRO.clone()))],

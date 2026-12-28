@@ -24,6 +24,8 @@
 - The mouse wheel keeps its scrolling speed on Linux after the PC resets the dongle's USB port because of
   transfer errors, in place of scrolling an eighth as far until the dongle is replugged or the PC
   restarts or wakes.
+- When the Linux app was allowed access to the dongle and still can't open it, the app says so and what to
+  do, in place of asking for access again.
 
 ## [0.18.0] - 2026-12-27
 

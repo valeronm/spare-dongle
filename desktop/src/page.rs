@@ -500,6 +500,13 @@ fn access(installing: bool, failed: Option<&AccessFailure>) -> Page {
             )
             .main(try_again())
             .details(Some(details)),
+        Some(AccessFailure::NoEffect) => page("The dongle still can’t be opened")
+            .picture(Picture::Warning)
+            .text(
+                "Access was allowed, but it hasn’t taken effect. Unplug the dongle and plug it \
+                 back in. If that doesn’t help, restart the computer.",
+            )
+            .main(try_again()),
     }
 }
 
@@ -1583,7 +1590,14 @@ mod tests {
     #[test]
     fn a_failure_warns_and_only_the_first_and_the_last_page_have_a_photo_or_a_check_mark() {
         for (name, screen) in screens() {
-            let warns = ["access-failed", "cant-list", "ended", "failed-", "switch-"];
+            let warns = [
+                "access-failed",
+                "access-no-effect",
+                "cant-list",
+                "ended",
+                "failed-",
+                "switch-",
+            ];
             let picture = if name == "plug-in" {
                 Some(Picture::Dongle(&HOLYIOT))
             } else if name.starts_with("try-") {
