@@ -41,7 +41,7 @@ impl Image {
     }
 }
 
-/// `spare-dongle-0.12.0-promicro_nrf52840.uf2`, as the release names its images.
+/// `spare-dongle-0.12.0-promicro_nrf52840.uf2`, as releases up to 0.18.0 name their images.
 fn named_release(file_name: &str) -> Option<Release> {
     let rest = file_name
         .strip_prefix(crate::TOOL)?

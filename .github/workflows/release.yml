@@ -16,29 +16,29 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      published: ${{ steps.v.outputs.published }}
+      published_commit: ${{ steps.v.outputs.published_commit }}
       ncs: ${{ steps.v.outputs.ncs }}
       rust: ${{ steps.v.outputs.rust }}
       boards: ${{ steps.v.outputs.boards }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(tools/version.sh)
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
-            exit 1
-          fi
-          awk -v v="$version" '/^## \[/ { p = index($0, "[" v "]") } p && !/^## \[/' CHANGELOG.md > notes.md
-          if ! grep -q '[^[:space:]]' notes.md; then
-            echo "::error::CHANGELOG.md has no notes for $version"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          tools/firmware-versions.sh >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag=$GITHUB_REF_NAME; else tag=''; fi
+          tools/release-check.sh release "$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
           name: notes
-          path: notes.md
+          path: release/notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: published-firmware
+          path: release/published/*.uf2
 
   bootloader:
     runs-on: ubuntu-latest
@@ -85,7 +85,8 @@ jobs:
       run:
         shell: bash
     env:
-      VERSION: ${{ needs.check.outputs.version }}
+      PUBLISHED: ${{ needs.check.outputs.published }}
+      PUBLISHED_COMMIT: ${{ needs.check.outputs.published_commit }}
       BOARDS: ${{ needs.check.outputs.boards }}
     steps:
       - uses: actions/checkout@v7
@@ -95,22 +96,15 @@ jobs:
         with:
           ncs: ${{ needs.check.outputs.ncs }}
           rust: ${{ needs.check.outputs.rust }}
-      # A release's firmware names a clean commit: git in the container can refuse a checkout
-      # another user owns.
-      - run: |
-          for board in $BOARDS; do
-            name=${board%%/*}
-            BOARD=$board spare-dongle/tools/build-firmware.sh ncs "build/$name"
-            grep -qx '#define BUILD_COMMIT_KNOWN true' "build/$name/build_commit/build_commit.h"
-            grep -qx '#define BUILD_COMMIT_DIRTY false' "build/$name/build_commit/build_commit.h"
-            # The linker drops the identity record unless kept.
-            grep -q IMGIDENT "build/$name/zephyr/zephyr.bin"
-            cp "build/$name/zephyr/zephyr.uf2" "spare-dongle-$VERSION-$name.uf2"
-          done
+      - uses: actions/download-artifact@v8
+        with:
+          name: published-firmware
+          path: published
+      - run: spare-dongle/tools/release-firmware.sh ncs published "$PUBLISHED" "$PUBLISHED_COMMIT" firmware
       - uses: actions/upload-artifact@v7
         with:
           name: firmware
-          path: spare-dongle-*.uf2
+          path: firmware/*.uf2
 
   # Every tool and app build embeds images.tar.xz, so it is checked complete once, before they start.
   bundle:

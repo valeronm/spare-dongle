@@ -49,13 +49,13 @@ description = "Build each released board's firmware and pack it with the pinned 
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-version=$(tools/version.sh)
+version=$(cat FIRMWARE_VERSION)
 rm -rf build/images
 mkdir -p build/images
 for board in $RELEASE_BOARDS; do
 	name=${board%%/*}
 	BOARD=$board tools/build-firmware.sh "$NCS_DIR" "build/$name"
-	cp "build/$name/zephyr/zephyr.uf2" "build/images/spare-dongle-$version-$name.uf2"
+	cp "build/$name/zephyr/zephyr.uf2" "build/images/spare-dongle-firmware-$version-$name.uf2"
 done
 tools/bootloader-files.sh build/bootloader
 # The bundle packs every .uf2 it finds, and build/bootloader keeps those of earlier pins.
@@ -77,13 +77,14 @@ depends = ["bundle"]
 run = 'SPARE_DONGLE_IMAGES="$PWD/build/images.tar.xz" cargo install --locked --path tool'
 
 [tasks.test]
-description = "Run the firmware modules' tests on the host and the Rust crates' tests"
+description = "Run the firmware modules' tests on the host, the Rust crates' tests and those of the release scripts"
 run = [
 	"cmake -S tests -B build/tests -G Ninja",
 	"cmake --build build/tests",
 	"ctest --test-dir build/tests --output-on-failure",
 	"cargo test",
 	"cargo build",
+	"tools/test-release-firmware.sh",
 ]
 
 [tasks.app]

@@ -105,12 +105,16 @@ pub struct Carried {
     pub bootloader: ([u8; 3], NonZeroU8),
 }
 
-/// `None` for a build that carries no images, or one whose images do not read. Its firmware is this
-/// crate's own version, since the bundle check refuses firmware of any other.
+/// `None` for a build that carries no images, or one whose images do not read.
 pub fn carried() -> Option<Carried> {
     crate::images::embedded().ok()??;
+    pinned()
+}
+
+/// The bundle check refuses images that hold any other firmware or bootloader.
+fn pinned() -> Option<Carried> {
     Some(Carried {
-        firmware: crate::words::read_version(env!("CARGO_PKG_VERSION"))?,
+        firmware: crate::words::read_version(crate::images::FIRMWARE_VERSION)?,
         bootloader: crate::bootloader::pinned_release(),
     })
 }
@@ -130,7 +134,7 @@ pub enum Standing {
     /// Its diagnostic protocol is older though its firmware has the version the build carries,
     /// since a development build keeps the released version number.
     TooOld([u8; 3]),
-    /// Its firmware is newer than this version.
+    /// Its firmware is newer than the build carries.
     Ahead,
     /// It needs a newer spare-dongle.
     ToolBehind,
@@ -475,6 +479,16 @@ mod tests {
         assert_eq!(says(&ours([0, 16, 0], fork(1))), "");
         let no_identity = spare_dongle(&PRO_MICRO, None, Speaks::Ours(Protocol::Nuphy));
         assert_eq!(says(&no_identity), "update to 0.15.0, bootloader update");
+    }
+
+    #[test]
+    fn a_dongle_is_offered_the_firmware_version_and_not_the_tools() {
+        let shipped = crate::images::FIRMWARE_VERSION;
+        let [major, minor, patch] = crate::words::read_version(shipped).unwrap();
+        let offers = |firmware| standing(&ours(firmware, fork(1)), pinned().as_ref()).words();
+        assert_eq!(offers([major, minor, patch]), "up to date");
+        assert_eq!(offers([0, 14, 0]), format!("update to {shipped}"));
+        assert_eq!(offers([major, minor + 1, 0]), "");
     }
 
     #[test]

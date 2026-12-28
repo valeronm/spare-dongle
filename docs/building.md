@@ -69,6 +69,16 @@ every page and tries the packed app.
 
 ## Releases
 
-A release is built when a `v<version>` tag is pushed. Set the version in `Cargo.toml`, which
-the firmware reads too, add its section to `CHANGELOG.md`, commit, and push the tag. The release
-fails when the tag, the version and the changelog disagree.
+A release is built when a `v<version>` tag is pushed. In one commit, set the version of the tool and the
+apps in `Cargo.toml`, set `FIRMWARE_VERSION` to the same version if the firmware changed since the last
+release, and add the release's section to `CHANGELOG.md`, starting with the line
+`Carries firmware <firmware version>.` Then push the tag.
+
+When the firmware did not change, the release ships the files already published under its version, so
+one firmware version is always one exact file. To tell, the release builds the firmware as the last
+published one, with that one's version and commit, and compares the files. An edited comment or another
+compiler version can count as a change too.
+
+The release fails when the tag, the versions and the changelog disagree, when the firmware changed and
+`FIRMWARE_VERSION` was not raised, and when it was raised for unchanged firmware. To find out before
+the tag, push the commit and start the release workflow by hand: it does everything but publish.

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# usage: build-firmware.sh <ncs-workspace> <build-dir>, with BOARD set in the environment
+# usage: build-firmware.sh <ncs-workspace> <build-dir>, with BOARD set in the environment.
+# STAMP_VERSION and STAMP_COMMIT, set together, build as the release they give. Such a build needs a
+# folder of its own, since later builds there keep the stamp.
 set -euo pipefail
 
 app=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,4 +18,8 @@ for dir in "$app"/patches/*/; do
 			git -C "$repo" apply "$patch"
 	done
 done
-west build --no-sysbuild -d "$build" "$app"
+stamp=()
+if [ -n "${STAMP_VERSION:-}" ]; then
+	stamp=(-- "-DSTAMP_VERSION=$STAMP_VERSION" "-DSTAMP_COMMIT=$STAMP_COMMIT")
+fi
+west build --no-sysbuild -d "$build" "$app" ${stamp[@]+"${stamp[@]}"}

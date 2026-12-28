@@ -28,8 +28,11 @@ pub struct Images {
     files: Vec<(String, Vec<u8>)>,
 }
 
+/// Stays behind the crate's version through releases that leave the firmware unchanged.
+pub const FIRMWARE_VERSION: &str = include_str!("../../FIRMWARE_VERSION").trim_ascii();
+
 fn firmware_name(board: &ZephyrBoard) -> String {
-    format!("{}-{}-{board}.uf2", crate::TOOL, env!("CARGO_PKG_VERSION"))
+    format!("{}-firmware-{FIRMWARE_VERSION}-{board}.uf2", crate::TOOL)
 }
 
 impl Images {
@@ -92,7 +95,7 @@ impl Images {
                 .with_context(|| format!("{name} in the image stream holds no identity record"))?;
             let shipped = version(release.version);
             ensure!(
-                shipped == env!("CARGO_PKG_VERSION") && release.board == *board,
+                shipped == FIRMWARE_VERSION && release.board == *board,
                 "{name} in the image stream holds {} {shipped}",
                 release.board
             );
@@ -112,8 +115,6 @@ mod tests {
     use crate::protocol::{HOLYIOT, PRO_MICRO, SUPER52840, ZephyrBoard};
     use crate::uf2::{NRF52840_FAMILY, testing::block};
 
-    const VERSION: &str = env!("CARGO_PKG_VERSION");
-
     fn stream(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut tar = tar::Builder::new(Vec::new());
         for (name, bytes) in files {
@@ -130,7 +131,7 @@ mod tests {
     }
 
     fn firmware_name(board: &ZephyrBoard) -> String {
-        format!("spare-dongle-{VERSION}-{board}.uf2")
+        format!("spare-dongle-firmware-{FIRMWARE_VERSION}-{board}.uf2")
     }
 
     fn firmware(payload: &[u8]) -> Vec<u8> {
@@ -148,8 +149,8 @@ mod tests {
         ))
     }
 
-    fn this_version() -> [u8; 3] {
-        crate::words::read_version(VERSION).unwrap()
+    fn shipped_version() -> [u8; 3] {
+        crate::words::read_version(FIRMWARE_VERSION).unwrap()
     }
 
     #[test]
@@ -171,10 +172,13 @@ mod tests {
     }
 
     #[test]
-    fn a_firmware_is_found_by_board_and_the_tools_version() {
+    fn a_firmware_is_found_by_board_and_the_firmware_version() {
         let fw = firmware(&[0xee; 256]);
-        let images =
-            Images::decode(&stream(&[("spare-dongle-0.0.1-super52840.uf2", &fw)])).unwrap();
+        let images = Images::decode(&stream(&[(
+            "spare-dongle-firmware-0.0.1-super52840.uf2",
+            &fw,
+        )]))
+        .unwrap();
         assert_eq!(images.firmware(&SUPER52840), None);
     }
 
@@ -182,8 +186,8 @@ mod tests {
     fn a_bundle_without_a_boards_firmware_is_refused() {
         let (a, b) = (firmware_name(&PRO_MICRO), firmware_name(&SUPER52840));
         let (fa, fb) = (
-            firmware_stating(this_version(), &PRO_MICRO),
-            firmware_stating(this_version(), &SUPER52840),
+            firmware_stating(shipped_version(), &PRO_MICRO),
+            firmware_stating(shipped_version(), &SUPER52840),
         );
         let err = Images::decode(&stream(&[(&a, &fa), (&b, &fb)]))
             .unwrap()
@@ -197,8 +201,8 @@ mod tests {
     fn a_bundle_with_firmware_of_another_version_is_refused() {
         let names = [&PRO_MICRO, &SUPER52840, &HOLYIOT].map(firmware_name);
         let err = Images::decode(&stream(&[
-            (&names[0], &firmware_stating(this_version(), &PRO_MICRO)),
-            (&names[1], &firmware_stating(this_version(), &SUPER52840)),
+            (&names[0], &firmware_stating(shipped_version(), &PRO_MICRO)),
+            (&names[1], &firmware_stating(shipped_version(), &SUPER52840)),
             (&names[2], &firmware_stating([1, 2, 3], &HOLYIOT)),
         ]))
         .unwrap()
@@ -219,9 +223,9 @@ mod tests {
     fn a_bundle_with_firmware_stating_no_release_is_refused() {
         let names = [&PRO_MICRO, &SUPER52840, &HOLYIOT].map(firmware_name);
         let err = Images::decode(&stream(&[
-            (&names[0], &firmware_stating(this_version(), &PRO_MICRO)),
+            (&names[0], &firmware_stating(shipped_version(), &PRO_MICRO)),
             (&names[1], &firmware(&[0xee; 256])),
-            (&names[2], &firmware_stating(this_version(), &HOLYIOT)),
+            (&names[2], &firmware_stating(shipped_version(), &HOLYIOT)),
         ]))
         .unwrap()
         .check()

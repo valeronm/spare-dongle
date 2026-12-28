@@ -13,6 +13,10 @@
 
 - The diagnostic protocol is now version 12, so 0.18.0 and earlier versions of the tool and the apps can
   only update a dongle with this firmware, and this version asks to update an older dongle.
+- The firmware files are now named `spare-dongle-firmware-<firmware version>-<board>.uf2`, in place of
+  `spare-dongle-<version>-<board>.uf2`.
+- A new version of the tool or the apps offers to update a dongle only when the firmware changed, since the
+  firmware now has a version of its own, given with each release here.
 
 ### Fixed
 

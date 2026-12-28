@@ -128,8 +128,10 @@ tool, press `a`, or run `spare-dongle pair`. Then, on the device:
 ## Using the dongle
 
 **To update it,** close the app and
-[install the latest app or tool](#2-install-the-app-or-the-tool). Each carries the firmware of its
-own version and offers to update an older dongle. [CHANGELOG.md](CHANGELOG.md) lists what changed.
+[install the latest app or tool](#2-install-the-app-or-the-tool). Each carries the dongle's
+firmware and offers to update a dongle with an older one. The firmware has a version of its own, which
+goes up only when the firmware changes. [CHANGELOG.md](CHANGELOG.md) lists what changed and which
+firmware each release carries.
 
 **To switch the protocol,** use Connection in the app, or press `p` in the tool. The dongle restarts
 into the new one. Each protocol keeps its own pairings, so switching back needs no new pairing.

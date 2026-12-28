@@ -172,8 +172,8 @@ Event lines name a stored device and give a forgotten one's address.
 
 The board list shows every board plugged in, with what each runs and what it needs. A board in its bootloader, or a new one still running its factory program, is set up from its
 screen with `enter`; for a dongle running an older version, `u` in the live view installs the
-update. The tool carries the firmware and the bootloader of its own version for every supported
-board and downloads none.
+update. The tool carries the firmware and the bootloader for every supported board and downloads
+none. The firmware has a version of its own, which can be older than the tool's.
 
 - `flash` writes that firmware to a running dongle, a board in its bootloader, or a new board still
   running its factory program, restarting it into the bootloader as needed. `flash <file.uf2>`
