@@ -249,6 +249,7 @@ pub enum EventType {
     /// 0x1c is unassigned.
     BtNotForgotten = 0x1d,
     Crash,
+    UnifyingRefused,
 }
 
 codes!(EventType {
@@ -281,6 +282,7 @@ codes!(EventType {
     KeyboardForgotten,
     BtNotForgotten,
     Crash,
+    UnifyingRefused,
 });
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,6 +327,20 @@ pub enum Refused {
 }
 
 codes!(Refused { ByKeyboard });
+
+/// Why the dongle refused a device's Unifying pairing request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum UnifyingRefused {
+    /// Its capabilities lack the Unifying bit.
+    NotUnifying,
+    DeviceType,
+}
+
+codes!(UnifyingRefused {
+    NotUnifying,
+    DeviceType
+});
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]

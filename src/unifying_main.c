@@ -118,6 +118,20 @@ static void report_pairing(enum unifying_rx_event event, const uint8_t *reply, s
 	}
 }
 
+static void report_refusal(const struct rx_item *item)
+{
+	const struct unifying_refusal *r = unifying_last_refusal(&session.pairing);
+
+	print_hex(r->why == HISTORY_UNIFYING_REFUSED_DEVICE_TYPE
+			  ? "request 1 refused, a device type that does not pair:"
+			  : "request 1 refused, not Unifying-compatible:",
+		  item->data, item->len);
+	core_log_dongle((struct diag_detail){.tag = DIAG_DETAIL_UNIFYING_REFUSED,
+					     .UNIFYING_REFUSED = {.wpid = {r->wpid[0], r->wpid[1]},
+								  .kind = r->type,
+								  .why = r->why}});
+}
+
 static void queue_send(const struct unifying_send *send)
 {
 	uint8_t pipe = unifying_place_pipe(send->place);
@@ -202,7 +216,7 @@ static void apply_frame(const struct unifying_frame_out *out, const struct rx_it
 		sys_rand_get(next_nonce, sizeof(next_nonce));
 	}
 	if (out->event == UNIFYING_RX_REFUSED) {
-		print_hex("request 1 refused, not Unifying-compatible:", item->data, item->len);
+		report_refusal(item);
 	}
 	if (out->reply_len != 0) {
 		int err = radio_reply(out->reply_pipe, out->reply, out->reply_len);

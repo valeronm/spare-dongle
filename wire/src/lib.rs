@@ -21,7 +21,7 @@ pub use codec::{
 };
 pub use enums::{
     Charging, Command, CrashReason, DeviceKind, Divert, Entry, ErrorCode, EventType, Forgotten,
-    Loader, Moved, Phy, Protocol, Refused, Up, Wheel, Window,
+    Loader, Moved, Phy, Protocol, Refused, UnifyingRefused, Up, Wheel, Window,
 };
 pub use event::{Detail, EVENT_ADDR_LEN, Event, since_input_s};
 pub use frame::{

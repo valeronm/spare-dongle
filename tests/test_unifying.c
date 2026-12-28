@@ -201,15 +201,29 @@ static void test_request_1_is_answered_with_the_assigned_address(void)
 	CHECK_EQ(p.attempt.dev.wpid[1], 0x8b);
 }
 
+static void check_refused(struct unifying_pairing *p, const uint8_t *f, uint64_t now,
+			  enum history_unifying_refused why)
+{
+	uint8_t reply[UNIFYING_FRAME_MAX];
+	enum unifying_rx_event ev;
+	const struct unifying_refusal *r;
+
+	CHECK_EQ(feed_ev(p, f, UNIFYING_FRAME_MAX, now, reply, &ev), 0);
+	CHECK_EQ(ev, UNIFYING_RX_REFUSED);
+	r = unifying_last_refusal(p);
+	CHECK_EQ(r->why, why);
+	CHECK_EQ(r->type, f[13]);
+	CHECK_EQ(r->wpid[0], f[9]);
+	CHECK_EQ(r->wpid[1], f[10]);
+}
+
 static void test_request_1_without_the_unifying_bit_is_refused(void)
 {
 	struct unifying_pairing p = open_pairing();
-	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
-	enum unifying_rx_event ev;
+	uint8_t f[UNIFYING_FRAME_MAX];
 
 	request_1(f, 0xe1, 0x01);
-	CHECK_EQ(feed_ev(&p, f, sizeof(f), 0, reply, &ev), 0);
-	CHECK_EQ(ev, UNIFYING_RX_REFUSED);
+	check_refused(&p, f, 0, HISTORY_UNIFYING_REFUSED_NOT_UNIFYING);
 	CHECK_EQ(p.attempt.state, UNIFYING_IDLE);
 }
 
@@ -257,13 +271,66 @@ static void test_the_m720s_captured_requests_pair_it_as_a_mouse(void)
 static void test_request_1_from_a_numpad_is_refused(void)
 {
 	struct unifying_pairing p = open_pairing();
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	request_1_of_type(f, 0x03);
+	check_refused(&p, f, 0, HISTORY_UNIFYING_REFUSED_DEVICE_TYPE);
+	CHECK_EQ(p.attempt.state, UNIFYING_IDLE);
+}
+
+static void request_1_from_model(uint8_t *f, uint8_t id, uint8_t model)
+{
+	request_1(f, id, 0x01);
+	f[10] = model;
+	seal(f, UNIFYING_FRAME_MAX);
+}
+
+static void test_a_missing_unifying_bit_is_the_reason_before_the_device_type(void)
+{
+	struct unifying_pairing p = open_pairing();
+	uint8_t f[UNIFYING_FRAME_MAX];
+
+	request_1_of_type(f, 0x03);
+	f[14] = 0x01;
+	seal(f, sizeof(f));
+	check_refused(&p, f, 0, HISTORY_UNIFYING_REFUSED_NOT_UNIFYING);
+}
+
+static void test_a_device_repeating_its_request_is_refused_once_a_window(void)
+{
+	struct unifying_pairing p = open_pairing();
 	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
 	enum unifying_rx_event ev;
 
-	request_1_of_type(f, 0x03);
-	CHECK_EQ(feed_ev(&p, f, sizeof(f), 0, reply, &ev), 0);
-	CHECK_EQ(ev, UNIFYING_RX_REFUSED);
-	CHECK_EQ(p.attempt.state, UNIFYING_IDLE);
+	request_1_from_model(f, 0xe1, 0x01);
+	check_refused(&p, f, 0, HISTORY_UNIFYING_REFUSED_NOT_UNIFYING);
+	request_1_from_model(f, 0xe2, 0x02);
+	check_refused(&p, f, 10, HISTORY_UNIFYING_REFUSED_NOT_UNIFYING);
+	for (uint8_t i = 0; i < 20; i++) {
+		request_1_from_model(f, 0xa0 + i, 0x01 + i % 2);
+		CHECK_EQ(feed_ev(&p, f, sizeof(f), 20 + i, reply, &ev), 0);
+		CHECK_EQ(ev, UNIFYING_RX_NONE);
+	}
+	unifying_pairing_open(&p, 1000);
+	check_refused(&p, f, 1010, HISTORY_UNIFYING_REFUSED_NOT_UNIFYING);
+}
+
+static void test_a_window_reports_only_so_many_refused_devices(void)
+{
+	struct unifying_pairing p = open_pairing();
+	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
+	enum unifying_rx_event ev;
+
+	for (uint8_t i = 0; i < UNIFYING_REFUSALS_MAX; i++) {
+		request_1_from_model(f, i, i);
+		check_refused(&p, f, i, HISTORY_UNIFYING_REFUSED_NOT_UNIFYING);
+	}
+	request_1_from_model(f, 0xe1, UNIFYING_REFUSALS_MAX);
+	CHECK_EQ(feed_ev(&p, f, sizeof(f), 100, reply, &ev), 0);
+	CHECK_EQ(ev, UNIFYING_RX_NONE);
+	request_1(f, 0xe2, 0x05);
+	CHECK_EQ(feed_ev(&p, f, sizeof(f), 110, reply, &ev), UNIFYING_FRAME_MAX);
+	CHECK_EQ(ev, UNIFYING_RX_ANSWERED_1);
 }
 
 static void test_request_2_is_answered_with_the_nonce_and_derives_the_key(void)
@@ -1986,6 +2053,22 @@ static void test_forgetting_the_last_keyboard_keeps_pairing_open(void)
 	unifying_session_forget(&s, 0, &out);
 	CHECK(unifying_pairing_window_open(&s.pairing, 100));
 	CHECK(!unifying_pairing_window_open(&s.pairing, DIAG_PAIR_WINDOW_MS));
+}
+
+static void test_forgetting_the_last_device_does_not_repeat_a_refusal(void)
+{
+	struct unifying_session s;
+	struct unifying_forget_out out;
+	uint8_t f[UNIFYING_FRAME_MAX], reply[UNIFYING_FRAME_MAX];
+	enum unifying_rx_event ev;
+
+	session_paired(&s);
+	unifying_session_open_pairing(&s, 0);
+	request_1_of_type(f, 0x03);
+	check_refused(&s.pairing, f, 10, HISTORY_UNIFYING_REFUSED_DEVICE_TYPE);
+	unifying_session_forget(&s, 0, &out);
+	CHECK_EQ(feed_ev(&s.pairing, f, sizeof(f), 20, reply, &ev), 0);
+	CHECK_EQ(ev, UNIFYING_RX_NONE);
 }
 
 static void test_a_session_answers_pairing_on_the_frames_pipe(void)
@@ -5123,6 +5206,9 @@ int main(void)
 	RUN(test_request_1_from_a_pointing_device_is_answered);
 	RUN(test_the_m720s_captured_requests_pair_it_as_a_mouse);
 	RUN(test_request_1_from_a_numpad_is_refused);
+	RUN(test_a_missing_unifying_bit_is_the_reason_before_the_device_type);
+	RUN(test_a_device_repeating_its_request_is_refused_once_a_window);
+	RUN(test_a_window_reports_only_so_many_refused_devices);
 	RUN(test_request_2_is_answered_with_the_nonce_and_derives_the_key);
 	RUN(test_request_3_gets_the_final_response_and_completes);
 	RUN(test_a_paired_device_holds_what_the_keyboard_reported_about_itself);
@@ -5223,6 +5309,7 @@ int main(void)
 	RUN(test_a_session_without_a_record_is_not_paired);
 	RUN(test_a_forgotten_last_keyboard_leaves_the_session_unpaired_and_pairing_closed);
 	RUN(test_forgetting_the_last_keyboard_keeps_pairing_open);
+	RUN(test_forgetting_the_last_device_does_not_repeat_a_refusal);
 	RUN(test_a_session_answers_pairing_on_the_frames_pipe);
 	RUN(test_a_session_ignores_a_pairing_request_with_a_bad_checksum);
 	RUN(test_a_session_types_nothing_from_a_media_frame_with_a_bad_checksum);

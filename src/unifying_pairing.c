@@ -151,6 +151,7 @@ bool unifying_pairing_open(struct unifying_pairing *p, uint64_t now_ms)
 	if (first_place(p, false) == UNIFYING_NO_PLACE) {
 		return false;
 	}
+	p->refusals.count = 0;
 	pairwin_open(&p->window, DIAG_PAIR_WINDOW_MS, now_ms);
 	return true;
 }
@@ -355,12 +356,45 @@ static uint8_t request_step(const struct unifying_frame *f)
 	return frame[2];
 }
 
-static size_t start(struct unifying_attempt *a, const struct unifying_receiver *r, uint8_t place,
+static bool note_refusal(struct unifying_refusals *seen, const struct unifying_refusal *r)
+{
+	for (uint8_t i = 0; i < seen->count; i++) {
+		if (memcmp(&seen->list[i], r, sizeof(*r)) == 0) {
+			return false;
+		}
+	}
+	if (seen->count == UNIFYING_REFUSALS_MAX) {
+		return false;
+	}
+	seen->list[seen->count++] = *r;
+	return true;
+}
+
+const struct unifying_refusal *unifying_last_refusal(const struct unifying_pairing *p)
+{
+	const struct unifying_refusals *seen = &p->refusals;
+
+	return &seen->list[seen->count > 0 ? seen->count - 1 : 0];
+}
+
+static size_t start(struct unifying_pairing *p, const struct unifying_receiver *r, uint8_t place,
 		    const uint8_t nonce[UNIFYING_NONCE_LEN], const uint8_t *frame, uint64_t now_ms,
 		    uint8_t *reply, enum unifying_rx_event *event)
 {
-	if (!(frame[14] & CAP_UNIFYING) || !type_pairs(frame[13])) {
-		*event = UNIFYING_RX_REFUSED;
+	struct unifying_attempt *a = &p->attempt;
+	bool unifying = frame[14] & CAP_UNIFYING;
+
+	if (!unifying || !type_pairs(frame[13])) {
+		struct unifying_refusal refusal = {
+			.wpid = {frame[9], frame[10]},
+			.type = frame[13],
+			.why = unifying ? HISTORY_UNIFYING_REFUSED_DEVICE_TYPE
+					: HISTORY_UNIFYING_REFUSED_NOT_UNIFYING,
+		};
+
+		if (note_refusal(&p->refusals, &refusal)) {
+			*event = UNIFYING_RX_REFUSED;
+		}
 		return 0;
 	}
 	*a = (struct unifying_attempt){
@@ -392,7 +426,7 @@ size_t unifying_pairing_rx(struct unifying_pairing *p, const struct unifying_rec
 		if (!unifying_pairing_window_open(p, now_ms) || repeat || place == UNIFYING_NO_PLACE) {
 			return 0;
 		}
-		return start(a, r, place, nonce, frame, now_ms, reply, event);
+		return start(p, r, place, nonce, frame, now_ms, reply, event);
 	}
 	if (step == 2 && a->state == UNIFYING_ANSWERED_1 && frame[0] == a->id) {
 		memcpy(a->device_nonce, &frame[3], UNIFYING_NONCE_LEN);

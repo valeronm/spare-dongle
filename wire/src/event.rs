@@ -141,6 +141,12 @@ pub enum Detail {
         /// 0 when the crash left no exception frame.
         pc: u32,
     },
+    UnifyingRefused {
+        wpid: [u8; 2],
+        kind: u8,
+        /// A `UnifyingRefused`.
+        why: u8,
+    },
 }
 
 /// A negative `elapsed_ms` means no input since boot; it and values past `u16::MAX` seconds return
@@ -198,6 +204,7 @@ impl Detail {
             D::KeyboardForgotten { .. } => T::KeyboardForgotten,
             D::BtNotForgotten { .. } => T::BtNotForgotten,
             D::Crash { .. } => T::Crash,
+            D::UnifyingRefused { .. } => T::UnifyingRefused,
         }
     }
 
@@ -290,6 +297,11 @@ impl Detail {
             } => (outcome, diverted, refused, control.into()),
             D::WheelSet { outcome, steps } => (outcome, steps, 0, 0),
             D::Crash { reason, pc } => (reason, 0, 0, pc),
+            D::UnifyingRefused {
+                wpid: [w0, w1],
+                kind,
+                why,
+            } => (w0, w1, kind, why.into()),
         };
         Event {
             r#type: self.event_type() as u8,
@@ -401,6 +413,11 @@ impl Detail {
             T::Crash => D::Crash {
                 reason: e.a,
                 pc: e.value,
+            },
+            T::UnifyingRefused => D::UnifyingRefused {
+                wpid: [e.a, e.b],
+                kind: e.c,
+                why: e.value as u8,
             },
         })
     }

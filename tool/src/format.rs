@@ -6,7 +6,7 @@ use crate::protocol::ProtocolInfo as _;
 use crate::protocol::{
     Action, AddrParts, BUSY_DBM, CrashReason, Detail, DeviceKind, Divert, EVENT_ADDR_LEN, Event,
     Forgotten, HeardDevice, Link, Moved, Noise, Pairing, Protocol, STRONG_DBM, Slot, Status,
-    StoredDevice, Up, Watch, Wheel, bucket_floor,
+    StoredDevice, UnifyingRefused, Up, Watch, Wheel, bucket_floor,
 };
 pub use diagclient::words::{
     DEVICE_PAIRING, FIRST_REPORTING, LinkHealth, PAIRING_CLOSED_UNPAIRED, TITLE_SEPARATOR, Tone,
@@ -757,6 +757,28 @@ fn describe_event(e: &Event, s: &Status, stored: &[StoredDevice]) -> String {
             let kind = unifying_kind(device_type).unwrap_or("device");
             let device = name.map_or(kind.to_string(), |name| format!("{kind} {name}"));
             format!("paired {device}, WPID {}{}", hex(&wpid), saving(store_err))
+        }
+        Ok(Detail::UnifyingRefused {
+            wpid,
+            kind: device_type,
+            why,
+        }) => {
+            let wpid = hex(&wpid);
+            match UnifyingRefused::from_code(why) {
+                Some(UnifyingRefused::DeviceType) => {
+                    let device = unifying_kind(device_type).map_or_else(
+                        || format!("device of type {device_type:#04x}"),
+                        String::from,
+                    );
+                    format!(
+                        "refused to pair a {device}, WPID {wpid}: only keyboards, mice, trackballs and touchpads pair"
+                    )
+                }
+                Some(UnifyingRefused::NotUnifying) => {
+                    format!("refused to pair a device, WPID {wpid}: it does not support Unifying")
+                }
+                None => format!("refused to pair a device, WPID {wpid}, reason {why}"),
+            }
         }
         Ok(Detail::PairingOpened) => "pairing opened".into(),
         Ok(Detail::PairingClosed) => "pairing closed without a pairing".into(),
@@ -2092,6 +2114,22 @@ mod tests {
                 (-5i32) as u32
             )),
             "paired keyboard, WPID 408a, saving failed: -5"
+        );
+        assert_eq!(
+            d(event(EventType::UnifyingRefused, 0x40, 0x57, 3, 1)),
+            "refused to pair a numpad, WPID 4057: only keyboards, mice, trackballs and touchpads pair"
+        );
+        assert_eq!(
+            d(event(EventType::UnifyingRefused, 0x40, 0x57, 0x0d, 1)),
+            "refused to pair a device of type 0x0d, WPID 4057: only keyboards, mice, trackballs and touchpads pair"
+        );
+        assert_eq!(
+            d(event(EventType::UnifyingRefused, 0x40, 0x36, 2, 0)),
+            "refused to pair a device, WPID 4036: it does not support Unifying"
+        );
+        assert_eq!(
+            d(event(EventType::UnifyingRefused, 0x40, 0x36, 2, 9)),
+            "refused to pair a device, WPID 4036, reason 9"
         );
         assert_eq!(
             d(event(EventType::PairingOpened, 0, 0, 0, 0)),

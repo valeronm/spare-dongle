@@ -50,7 +50,7 @@ side was not checked.
 | Noise on the link's channels | no | yes | 🟢 |
 | Noise map | no | yes | 🟢 |
 | Latency | no | per minute | 🟢 |
-| Events | no | connects, silences, refused keystrokes, channel moves and pairings | 🟢 |
+| Events | no | connects, silences, refused keystrokes, channel moves, pairings and refused pairings | 🟢 |
 | **[Logitech HID++](#hid)** | | | |
 | HID++ used by the dongle | no: left to software on the PC | brightness keys, mouse wheel and battery ([HID++](#hid)) | 🟢 |
 | HID++ passed to Logitech Options and Solaar | yes[^solaar] | to Solaar patched to know the dongle; Logitech Options not tried | 🔴 |

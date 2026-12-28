@@ -36,6 +36,10 @@ fn numbers_match_fixtures() {
     assert_eq!(numbers(&Divert::ALL), fixture("divert-outcomes.hex"));
     assert_eq!(numbers(&Wheel::ALL), fixture("wheel-outcomes.hex"));
     assert_eq!(numbers(&Forgotten::ALL), fixture("forget-causes.hex"));
+    assert_eq!(
+        numbers(&UnifyingRefused::ALL),
+        fixture("unifying-refusals.hex")
+    );
     assert_eq!(numbers(&CrashReason::ALL), fixture("crash-reasons.hex"));
     assert_eq!(numbers(&Window::ALL), fixture("windows.hex"));
     assert_eq!(
@@ -654,6 +658,11 @@ fn every_detail() -> Vec<Detail> {
         Detail::Crash {
             reason: CrashReason::StackOverflow as u8,
             pc: 0x0003_a1c4,
+        },
+        Detail::UnifyingRefused {
+            wpid: [0x40, 0x57],
+            kind: 3,
+            why: UnifyingRefused::DeviceType as u8,
         },
     ]
 }

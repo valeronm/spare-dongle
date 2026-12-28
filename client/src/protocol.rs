@@ -7,8 +7,8 @@ use anyhow::{Result, bail};
 pub use diagwire::{
     ADDR_LEN, AskedParams, BUCKETS as NOISE_BUCKETS, BUSY_DBM, CHUNK, Command, CrashReason, Detail,
     DeviceKind, Divert, EVENT_ADDR_LEN, Entry, ErrorCode, Forgotten, Loader, Moved, NoiseChannel,
-    NoiseRecord as Noise, Part, Phy, Protocol, REPORT_LEN, Reader, Rssi, STRONG_DBM, Up, Wheel,
-    bucket_floor, channels_arg, parse_part, request,
+    NoiseRecord as Noise, Part, Phy, Protocol, REPORT_LEN, Reader, Rssi, STRONG_DBM,
+    UnifyingRefused, Up, Wheel, bucket_floor, channels_arg, parse_part, request,
 };
 use diagwire::{
     Charging, HEARD_BOLT, NAME_MAX, NO_BATTERY, NO_RSSI, NO_SLOT, NUPHY_FIXED_CHANNELS,

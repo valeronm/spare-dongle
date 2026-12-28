@@ -17,6 +17,7 @@
 #define UNIFYING_LED_FRAME_LEN 10
 #define UNIFYING_SERIAL_LEN 4
 #define UNIFYING_PLACES 6
+#define UNIFYING_REFUSALS_MAX 8
 #define UNIFYING_NO_PLACE UNIFYING_PLACES
 #define UNIFYING_PIPE_PAIRING 0
 #define UNIFYING_PIPE_RECEIVER 7
@@ -61,11 +62,25 @@ struct unifying_attempt {
 	uint8_t dongle_nonce[UNIFYING_NONCE_LEN];
 };
 
+struct unifying_refusal {
+	uint8_t wpid[2];
+	uint8_t type;
+	/* An enum history_unifying_refused. */
+	uint8_t why;
+};
+
+struct unifying_refusals {
+	struct unifying_refusal list[UNIFYING_REFUSALS_MAX];
+	uint8_t count;
+};
+
 struct unifying_pairing {
 	bool stored[UNIFYING_PLACES];
 	struct unifying_device devices[UNIFYING_PLACES];
 	struct unifying_attempt attempt;
 	struct pairwin window;
+	/* The devices refused since the window was last opened. */
+	struct unifying_refusals refusals;
 };
 
 enum unifying_rx_event {
@@ -115,10 +130,15 @@ uint8_t unifying_octet_place(uint8_t octet);
  * taken with the window closed. A Request 1 from anything but a Unifying-compatible keyboard,
  * mouse, trackball or touchpad is refused and leaves any attempt in progress as it was. Any other
  * starts an attempt on the lowest empty place, and Request 3 stores the device there.
+ * UNIFYING_RX_REFUSED comes once per window for each WPID, type and reason, and for at most
+ * UNIFYING_REFUSALS_MAX of them, since any device in range can send requests.
  */
 size_t unifying_pairing_rx(struct unifying_pairing *p, const struct unifying_receiver *r,
 			   const uint8_t nonce[UNIFYING_NONCE_LEN], const struct unifying_frame *f,
 			   uint64_t now_ms, uint8_t *reply, enum unifying_rx_event *event);
+
+/* Meaningful only right after UNIFYING_RX_REFUSED. */
+const struct unifying_refusal *unifying_last_refusal(const struct unifying_pairing *p);
 
 /*
  * Discards an attempt that has heard no request for UNIFYING_PAIRING_TIMEOUT_MS and returns true;

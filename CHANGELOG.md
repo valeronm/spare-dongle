@@ -8,6 +8,7 @@
   protocol under its own heading.
 - The Linux and Windows apps show, where you change the connection, how many keyboards and mice are
   already paired with each one.
+- In Unifying mode the events show each device the dongle refused to pair, and why.
 
 ### Changed
 
