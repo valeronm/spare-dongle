@@ -26,7 +26,7 @@ set_property(SOURCE src/core.c APPEND PROPERTY COMPILE_DEFINITIONS
 include(cmake/portable_sources.cmake)
 target_sources(app PRIVATE
   src/main.c src/core.c src/nuphy_main.c src/unifying_main.c src/bluetooth_main.c
-  src/radio.c src/ble.c src/usb.c src/indicator.c src/store.c src/diag.c src/boot.c
+  src/radio.c src/ble.c src/usb.c src/indicator.c src/store.c src/elsewhere.c src/diag.c src/boot.c
   ${SPARE_DONGLE_PORTABLE_SOURCES})
 
 # Runs on every build because the dirty flag follows edits that leave .git untouched.

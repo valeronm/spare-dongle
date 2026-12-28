@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- `spare-dongle devices` also lists the devices paired in the protocols the dongle does not run, each
+  protocol under its own heading.
+- The Linux and Windows apps show, where you change the connection, how many keyboards and mice are
+  already paired with each one.
+
+### Changed
+
+- The diagnostic protocol is now version 12, so 0.18.0 and earlier versions of the tool and the apps can
+  only update a dongle with this firmware, and this version asks to update an older dongle.
+
 ### Fixed
 
 - The mouse wheel keeps its scrolling speed on Linux after the PC resets the dongle's USB port because of

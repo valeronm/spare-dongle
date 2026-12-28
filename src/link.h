@@ -101,6 +101,9 @@ struct link {
 void link_init(struct link *l, const uint8_t dongle_id[NUPHY_ID_LEN],
 	       const struct link_record *record, uint64_t now_ms, struct link_out *out);
 void link_record_of(const struct link *l, struct link_record *out);
+/* The keyboard a device list shows for the record, in no slot; false for a record link_init counts
+ * as never paired. */
+bool link_record_device(const struct link_record *r, struct diag_device *out);
 /* Drops the paired keyboard, keeping the dongle ID, the forced channels, the host state and the
  * pairing window, which closes only when the forget cuts a pairing short. */
 void link_forget(struct link *l, uint64_t now_ms, struct link_out *out);

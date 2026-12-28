@@ -133,7 +133,7 @@ int store_save_protocol(uint8_t value)
 
 bool store_load_bluetooth(struct btlist *out)
 {
-	return load_exact(BLUETOOTH_KEY, out, sizeof(*out));
+	return load_exact(BLUETOOTH_KEY, out, sizeof(*out)) && out->count <= BTPOLICY_STORED_MAX;
 }
 
 static struct btlist list_pending;

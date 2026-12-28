@@ -9,6 +9,7 @@
 #include "clock.h"
 #include "core.h"
 #include "diag.h"
+#include "elsewhere.h"
 #include "indicator.h"
 #include "radiogap.h"
 #include "survey.h"
@@ -1143,6 +1144,25 @@ void core_reply_heard(const struct diag_request *req, const struct diag_heard *h
 	diag_reply(req, payload, diag_encode_heard(payload, sizeof(payload), h, n), DIAG_AFTER_NONE);
 }
 
+/* False for the active protocol's devices, which its loop lists. */
+static bool serve_devices_elsewhere(const struct diag_request *req)
+{
+	const struct diag_device *devices;
+	enum protocol of;
+	size_t n;
+
+	if (!protocol_from_arg(req->arg, &of)) {
+		diag_reply_error(req, DIAG_ERROR_UNKNOWN_COMMAND, 0);
+		return true;
+	}
+	if (of == active) {
+		return false;
+	}
+	n = elsewhere_devices(of, &devices);
+	core_reply_devices(req, devices, n);
+	return true;
+}
+
 bool core_take_request(struct diag_request *out)
 {
 	while (diag_take_request(out)) {
@@ -1189,6 +1209,11 @@ bool core_take_request(struct diag_request *out)
 			break;
 		case DIAG_COMMAND_WATCH:
 			serve_watch(out, payload);
+			break;
+		case DIAG_COMMAND_DEVICES:
+			if (!serve_devices_elsewhere(out)) {
+				return true;
+			}
 			break;
 		default:
 			return true;

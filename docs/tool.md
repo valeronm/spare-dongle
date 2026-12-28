@@ -124,8 +124,11 @@ device keeps its place, so `history <n>` reads its history while it sleeps too.
 
 `devices` lists the paired devices with their kind, marking the keyboard and mouse used last as
 `used last` and the other connected ones as `connected`, and `forget <n>` removes the one at that
-place in the list. In the live view `d` shows the list in place of the chart, and a device's number
-asks to forget it. A NuPhy dongle that forgets its keyboard stops taking its keys.
+place in the list. The protocol the dongle runs comes first, marked `in use`. The devices paired in
+the other protocols follow without numbers, since `forget` takes only a device of the running one,
+and each works again once the dongle switches to its protocol. In the live view `d` shows the
+running protocol's list in place of the chart, and a device's number asks to forget it. A NuPhy
+dongle that forgets its keyboard stops taking its keys.
 
 ## Bluetooth mode
 
@@ -160,7 +163,8 @@ held on any of them stay held together.
   view's device box the connected one's: secure for LE Secure Connections or legacy, and whether a
   passkey was typed. [Bluetooth security](bluetooth.md#security) says what each way protects
   against and how the live view colors it. A Logi Bolt mouse paired with its clicked passkey has
-  Bolt after its name.
+  Bolt after its name. While another protocol runs, the security of a device paired by firmware
+  0.18.0 or earlier is unknown until the dongle has run Bluetooth once more.
 
 Event lines name a stored device and give a forgotten one's address.
 

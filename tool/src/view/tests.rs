@@ -1069,10 +1069,10 @@ fn the_pairing_is_colored_by_how_well_it_protects_the_link() {
         let words = crate::format::pairing(p);
         cell_at(&status_box(&s), DEVICE_TITLE_ROW as u16 + 2, &words).fg
     };
-    assert_eq!(colored(true, true), Color::Green);
-    assert_eq!(colored(true, false), Color::Yellow);
-    assert_eq!(colored(false, true), Color::Red);
-    assert_eq!(colored(false, false), Color::Red);
+    assert_eq!(colored(Some(true), true), Color::Green);
+    assert_eq!(colored(Some(true), false), Color::Yellow);
+    assert_eq!(colored(Some(false), true), Color::Red);
+    assert_eq!(colored(Some(false), false), Color::Red);
 }
 
 /// `keyboard_and_mouse` with the MX Master 3S used last, the Air75 V2 connected and used last in
@@ -3317,7 +3317,7 @@ fn a_unifying_device_box_names_the_keyboard_in_its_title() {
 fn the_device_title_marks_a_bolt_device_after_its_name() {
     let mut s = mouse_status();
     held(&mut s.device).pairing = Some(Pairing {
-        secure: true,
+        secure: Some(true),
         passkey: true,
         bolt: true,
     });

@@ -12,8 +12,8 @@ pub use diagwire::{
 };
 use diagwire::{
     Charging, HEARD_BOLT, NAME_MAX, NO_BATTERY, NO_RSSI, NO_SLOT, NUPHY_FIXED_CHANNELS,
-    PAIRING_BOLT, PAIRING_KNOWN, PAIRING_PASSKEY, PAIRING_SECURE, SLOTS, UNIFYING_CHANNELS,
-    VERSION, WatchChannel, Window, decode_board,
+    PAIRING_BOLT, PAIRING_KNOWN, PAIRING_PASSKEY, PAIRING_SECURE, PAIRING_SECURITY_UNKNOWN, SLOTS,
+    UNIFYING_CHANNELS, VERSION, WatchChannel, Window, decode_board,
 };
 
 /// A status reply in a diagnostic protocol other than [`VERSION`].
@@ -438,8 +438,9 @@ pub enum ChargeState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pairing {
-    /// LE Secure Connections, not legacy pairing.
-    pub secure: bool,
+    /// LE Secure Connections, not legacy pairing; `None` for a device paired before the dongle stored
+    /// it, until the dongle runs Bluetooth again.
+    pub secure: Option<bool>,
     pub passkey: bool,
     /// Paired after the dongle put it in Logi Bolt mode.
     pub bolt: bool,
@@ -861,7 +862,7 @@ fn read_battery(b: diagwire::Battery) -> Result<Option<Battery>> {
 
 fn read_pairing(flags: u8) -> Option<Pairing> {
     (flags & PAIRING_KNOWN != 0).then_some(Pairing {
-        secure: flags & PAIRING_SECURE != 0,
+        secure: (flags & PAIRING_SECURITY_UNKNOWN == 0).then_some(flags & PAIRING_SECURE != 0),
         passkey: flags & PAIRING_PASSKEY != 0,
         bolt: flags & PAIRING_BOLT != 0,
     })
@@ -952,7 +953,8 @@ pub struct StoredDevice {
     pub addr: DeviceAddr,
     pub kind: DeviceKind,
     pub name: Option<String>,
-    /// The slot it holds; whether it is connected is in the slot table.
+    /// The slot it holds, `None` in a protocol the dongle does not run; whether it is connected is in
+    /// the slot table.
     pub slot: Option<u8>,
     /// `None` under NuPhy and Unifying.
     pub pairing: Option<Pairing>,
@@ -986,7 +988,7 @@ pub fn read_heard(payload: &[u8]) -> Result<Vec<HeardDevice>> {
         .collect()
 }
 
-/// The stored devices; under Bluetooth the most recently connected first.
+/// The devices stored under `protocol`; under Bluetooth the most recently connected first.
 pub fn read_devices(payload: &[u8], protocol: Protocol) -> Result<Vec<StoredDevice>> {
     diagwire::decode_devices(payload)?
         .map(|d| {
@@ -1505,7 +1507,7 @@ mod tests {
                     name: Some("MX Keys".into()),
                     slot: Some(0),
                     pairing: Some(Pairing {
-                        secure: false,
+                        secure: Some(false),
                         passkey: true,
                         bolt: false,
                     }),
@@ -1519,12 +1521,29 @@ mod tests {
                     name: Some("MX Master 3S".into()),
                     slot: Some(1),
                     pairing: Some(Pairing {
-                        secure: true,
+                        secure: Some(true),
                         passkey: true,
                         bolt: true,
                     }),
                 },
             ])
+        );
+    }
+
+    #[test]
+    fn a_bolt_device_of_a_protocol_not_running_keeps_its_mark_without_its_security() {
+        let devices = read_devices(&fixture("devices-stored.hex"), Protocol::Bluetooth).unwrap();
+        let [mouse] = &devices[..] else {
+            panic!("not one device: {devices:?}");
+        };
+        assert_eq!(mouse.slot, None);
+        assert_eq!(
+            mouse.pairing,
+            Some(Pairing {
+                secure: None,
+                passkey: true,
+                bolt: true,
+            })
         );
     }
 
@@ -1830,7 +1849,7 @@ mod tests {
                         link_losses: None,
                         latency: None,
                         pairing: Some(Pairing {
-                            secure: true,
+                            secure: Some(true),
                             passkey: false,
                             bolt: false,
                         }),

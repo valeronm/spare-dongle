@@ -264,8 +264,24 @@ impl<T: Transport> Device<T> {
         read_board(&self.call(Command::Board, 0, TIMEOUT)?)
     }
 
+    /// The devices stored under `protocol`, whichever one the dongle runs.
     pub fn devices(&mut self, protocol: Protocol) -> Result<Vec<StoredDevice>> {
-        read_devices(&self.call(Command::Devices, 0, TIMEOUT)?, protocol)
+        read_devices(
+            &self.call(Command::Devices, protocol as u32, TIMEOUT)?,
+            protocol,
+        )
+    }
+
+    /// The devices stored under each protocol but `running`.
+    pub fn devices_elsewhere(
+        &mut self,
+        running: Protocol,
+    ) -> Result<Vec<(Protocol, Vec<StoredDevice>)>> {
+        Protocol::ALL
+            .into_iter()
+            .filter(|p| *p != running)
+            .map(|p| Ok((p, self.devices(p)?)))
+            .collect()
     }
 
     pub fn forget(&mut self, device: &StoredDevice) -> Result<()> {
@@ -410,6 +426,24 @@ mod tests {
     use super::testing::*;
     use super::*;
     use crate::protocol::testing::{fixture, minutes_page, status_in_protocol};
+
+    #[test]
+    fn devices_elsewhere_asks_each_protocol_not_running_by_its_number() {
+        let mut dev = Device::numbered_from(
+            Fake::new(|req| {
+                let payload = match (req[0] == Command::Devices as u8, req[2]) {
+                    (true, 1) => vec![0],
+                    (true, 3) => fixture("devices.hex"),
+                    _ => panic!("asked {req:?}"),
+                };
+                parts(req[0], req[1], &payload)
+            }),
+            0,
+        );
+        let elsewhere = dev.devices_elsewhere(Protocol::Unifying).unwrap();
+        let counts: Vec<_> = elsewhere.iter().map(|(p, d)| (*p, d.len())).collect();
+        assert_eq!(counts, [(Protocol::Nuphy, 0), (Protocol::Bluetooth, 2)]);
+    }
 
     #[test]
     fn an_action_succeeds_on_an_empty_reply() {

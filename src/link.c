@@ -127,6 +127,20 @@ void link_forget(struct link *l, uint64_t now_ms, struct link_out *out)
 	l->window = kept.window;
 }
 
+bool link_record_device(const struct link_record *r, struct diag_device *out)
+{
+	_Static_assert(DIAG_NAME_MAX >= NUPHY_NAME_MAX, "device list name");
+	_Static_assert(DIAG_ADDR_LEN >= NUPHY_ID_LEN, "device list address");
+
+	if (!link_channels_allowed(r->own)) {
+		return false;
+	}
+	*out = (struct diag_device){.kind = DEVICE_KIND_KEYBOARD, .slot = DEVICE_NO_SLOT};
+	memcpy(out->addr, r->keyboard_id, NUPHY_ID_LEN);
+	memcpy(out->name, r->name, NUPHY_NAME_MAX);
+	return true;
+}
+
 void link_record_of(const struct link *l, struct link_record *out)
 {
 	memcpy(out->own, l->own, LINK_OWN_CHANNELS);

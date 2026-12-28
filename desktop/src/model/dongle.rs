@@ -6,7 +6,8 @@ use spare_dongle_host::board::RESTART_WAIT;
 use super::home::{Forgetting, rows};
 use super::pairing::{Paired, Pairing};
 use super::{
-    Action, ConnectionScreen, HomeScreen, PairScreen, PairStage, Reading, Screen, Trouble,
+    Action, ConnectionScreen, HomeScreen, KindCounts, PairScreen, PairStage, Reading, Screen,
+    Trouble,
 };
 use crate::text;
 
@@ -395,7 +396,8 @@ impl Live {
                 } else {
                     self.reading.stored.iter().map(name).collect()
                 },
-                paired: self.reading.stored.len(),
+                paired: KindCounts::of(&self.reading.stored),
+                elsewhere: self.reading.elsewhere.clone(),
                 first: *first,
             }),
             Place::Replaces { keyboard } => pair(PairStage::Replaces {
@@ -445,6 +447,7 @@ mod tests {
 
     use super::super::testing::*;
     use super::super::*;
+    use crate::page::connections;
     use Protocol::{Bluetooth, Nuphy, Unifying};
 
     const LIMIT: Duration = RESTART_WAIT;
@@ -474,9 +477,10 @@ mod tests {
     fn connection(chosen: Protocol, stops: &[&str]) -> Screen {
         Screen::Connection(ConnectionScreen {
             running: Bluetooth,
-            paired: 2,
+            paired: counts(1, 1),
             chosen,
             stops: stops.iter().map(|s| s.to_string()).collect(),
+            elsewhere: vec![],
             first: false,
         })
     }
@@ -724,6 +728,23 @@ mod tests {
         assert_eq!(m.act(Action::ConfirmSwitch, T0), [switch(Unifying)]);
         assert_eq!(switched(&mut m, Unifying), []);
         assert_eq!(rows_of(&m), 0);
+    }
+
+    #[test]
+    fn the_connections_carry_the_devices_of_the_others() {
+        let mut m = at_home(Reading {
+            elsewhere: vec![(Nuphy, counts(1, 0)), (Unifying, counts(0, 0))],
+            ..both()
+        });
+        m.act(Action::ChangeConnection, T0);
+        let Screen::Connection(screen) = m.screen(T0) else {
+            panic!("not the connections");
+        };
+        let told = connections(&screen).map(|row| row.subtitle);
+        assert_eq!(told[0], "In use now, 1 keyboard and 1 mouse paired");
+        for other in ["1 keyboard paired", "Nothing paired"] {
+            assert!(told.iter().any(|t| t == other), "{told:?}");
+        }
     }
 
     #[test]

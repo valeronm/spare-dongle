@@ -2,6 +2,7 @@
 #include <zephyr/sys/printk.h>
 #include "boot.h"
 #include "core.h"
+#include "elsewhere.h"
 #include "store.h"
 
 int main(void)
@@ -30,6 +31,9 @@ int main(void)
 		if (save_err) {
 			printk("protocol save failed: %d\n", save_err);
 		}
+	}
+	if (!store_err) {
+		elsewhere_load(active);
 	}
 	core_start(active, &boot, reset_cause);
 	if (active == PROTOCOL_BLUETOOTH) {

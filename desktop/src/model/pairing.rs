@@ -843,7 +843,8 @@ mod tests {
                 running: Unifying,
                 chosen: Bluetooth,
                 stops: vec!["M720".into()],
-                paired: 1,
+                paired: counts(0, 1),
+                elsewhere: vec![],
                 first: false,
             })
         );

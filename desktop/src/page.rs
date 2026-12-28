@@ -10,8 +10,8 @@ use diagclient::protocol::{
 use spare_dongle_host::board::{also_sold_as, display_name};
 
 use crate::model::{
-    AccessFailure, Action, BoardRow, BoardState, ConnectionScreen, Dialog, HomeScreen, PairScreen,
-    PairStage, Screen, Stopped, Trouble, WriteFailure,
+    AccessFailure, Action, BoardRow, BoardState, ConnectionScreen, Dialog, HomeScreen, KindCounts,
+    PairScreen, PairStage, Screen, Stopped, Trouble, WriteFailure,
 };
 use crate::text;
 
@@ -1027,6 +1027,11 @@ pub struct ConnectionRow {
     pub chosen: bool,
 }
 
+fn paired_under(screen: &ConnectionScreen, protocol: Protocol) -> KindCounts {
+    let of = screen.elsewhere.iter().find(|(p, _)| *p == protocol);
+    of.map_or(KindCounts::default(), |(_, counts)| *counts)
+}
+
 /// In the order they are offered.
 pub fn connections(screen: &ConnectionScreen) -> [ConnectionRow; 3] {
     OFFERED.map(|protocol| {
@@ -1034,10 +1039,12 @@ pub fn connections(screen: &ConnectionScreen) -> [ConnectionRow; 3] {
         ConnectionRow {
             protocol,
             title: text::connection_name(protocol),
-            subtitle: if in_use {
+            subtitle: if screen.first {
+                suits(protocol).into()
+            } else if in_use {
                 text::in_use(screen.paired)
             } else {
-                suits(protocol).into()
+                text::paired(paired_under(screen, protocol))
             },
             in_use,
             chosen: protocol == screen.chosen,
@@ -1102,6 +1109,7 @@ pub fn update_row_text(convert: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::testing::counts;
     use crate::testing::{drawing_named, drawings};
 
     fn screens() -> impl Iterator<Item = (String, Screen)> {
@@ -1597,7 +1605,8 @@ mod tests {
                     running,
                     chosen,
                     stops: vec![],
-                    paired: 0,
+                    paired: counts(0, 0),
+                    elsewhere: vec![],
                     first: false,
                 }));
                 let verb = if running == chosen {
@@ -1750,19 +1759,24 @@ mod tests {
     }
 
     #[test]
-    fn the_connection_in_use_tells_how_many_devices_it_has() {
+    fn a_connection_tells_how_many_devices_are_paired_with_it() {
         let rows = |first| {
             connections(&ConnectionScreen {
                 running: Protocol::Unifying,
                 chosen: Protocol::Nuphy,
                 stops: vec![],
-                paired: 2,
+                paired: counts(2, 0),
+                elsewhere: vec![
+                    (Protocol::Bluetooth, counts(1, 2)),
+                    (Protocol::Nuphy, counts(0, 0)),
+                ],
                 first,
             })
         };
         let [bluetooth, unifying, nuphy] = rows(false);
-        assert_eq!(unifying.subtitle, "In use now, 2 devices paired");
-        assert_eq!(nuphy.subtitle, suits(Protocol::Nuphy));
+        assert_eq!(unifying.subtitle, "In use now, 2 keyboards paired");
+        assert_eq!(bluetooth.subtitle, "1 keyboard and 2 mice paired");
+        assert_eq!(nuphy.subtitle, "Nothing paired");
         let in_use = [&bluetooth, &unifying, &nuphy].map(|row| row.in_use);
         assert_eq!(in_use, [false, true, false]);
         let chosen = [&bluetooth, &unifying, &nuphy].map(|row| row.chosen);

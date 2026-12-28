@@ -27,8 +27,6 @@ static uint64_t last_packet_ms;
 static struct nuphy_keys keys;
 
 _Static_assert(sizeof(((struct diag_status *)0)->name) >= NUPHY_NAME_MAX, "status name");
-_Static_assert(DIAG_NAME_MAX >= NUPHY_NAME_MAX, "device list name");
-_Static_assert(DIAG_ADDR_LEN >= NUPHY_ID_LEN, "device list address");
 
 static int home(void)
 {
@@ -276,12 +274,12 @@ static void force_channels(const struct diag_request *req)
 /* False with nothing paired. */
 static bool listed_keyboard(struct diag_device *out)
 {
-	*out = (struct diag_device){.kind = DEVICE_KIND_KEYBOARD, .slot = DEVICE_NO_SLOT};
-	if (!link.own_known) {
+	struct link_record record;
+
+	link_record_of(&link, &record);
+	if (!link_record_device(&record, out)) {
 		return false;
 	}
-	memcpy(out->addr, link.keyboard_id, sizeof(link.keyboard_id));
-	memcpy(out->name, link.keyboard_name.name, sizeof(link.keyboard_name.name));
 	if (link_connected(&link)) {
 		out->slot = 0;
 	}

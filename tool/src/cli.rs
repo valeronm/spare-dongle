@@ -376,7 +376,10 @@ pub fn follow_pairing<T: Transport>(
 }
 
 pub fn devices<T: Transport>(dev: &mut Device<T>, s: &Status) -> Result<()> {
-    for line in format::device_lines(&dev.devices(s.protocol())?, &s.slots) {
+    let running = s.protocol();
+    let list = dev.devices(running)?;
+    let elsewhere = dev.devices_elsewhere(running)?;
+    for line in format::grouped_device_lines(running, &list, &s.slots, &elsewhere) {
         println!("{line}");
     }
     Ok(())
@@ -395,12 +398,17 @@ pub fn stored_devices<T: Transport>(
 }
 
 /// The device `devices` numbers `place`, from 1.
-fn stored_at(list: &[StoredDevice], place: usize) -> Result<&StoredDevice> {
-    format::device_at(list, place).with_context(|| {
+fn stored_at<T: Transport>(
+    dev: &mut Device<T>,
+    protocol: Protocol,
+    place: usize,
+) -> Result<StoredDevice> {
+    let list = dev.devices(protocol)?;
+    format::device_at(&list, place).cloned().with_context(|| {
         format!(
-            "there is no device {place}; `{} devices` lists the {} stored",
+            "there is no device {place}; `{} devices` numbers those stored in {}",
             crate::TOOL,
-            list.len()
+            protocol.name()
         )
     })
 }
@@ -412,10 +420,9 @@ pub fn forget<T: Transport>(
     place: usize,
     yes: bool,
 ) -> Result<()> {
-    let list = dev.devices(protocol)?;
-    let device = stored_at(&list, place)?;
-    if confirm(&format::forget_question(device), yes)? {
-        dev.forget(device)?;
+    let device = stored_at(dev, protocol, place)?;
+    if confirm(&format::forget_question(&device), yes)? {
+        dev.forget(&device)?;
         println!("forgotten");
     }
     Ok(())
@@ -576,9 +583,8 @@ fn history_slot<T: Transport>(
     protocol: Protocol,
     place: usize,
 ) -> Result<(String, u8)> {
-    let list = dev.devices(protocol)?;
-    let device = stored_at(&list, place)?;
-    let name = format::device_title(device);
+    let device = stored_at(dev, protocol, place)?;
+    let name = format::device_title(&device);
     let Some(slot) = only_slot(protocol).or(device.slot) else {
         bail!("{name} is not connected, and the dongle holds a history only for a device that is");
     };
@@ -1370,7 +1376,7 @@ mod tests {
     fn a_bolt_device_is_marked_after_its_name() {
         let mut s = mouse_status();
         held(&mut s.device).pairing = Some(Pairing {
-            secure: true,
+            secure: Some(true),
             passkey: true,
             bolt: true,
         });
@@ -1605,7 +1611,9 @@ mod tests {
                 .to_string();
             assert_eq!(
                 err,
-                format!("there is no device {place}; `spare-dongle devices` lists the 2 stored")
+                format!(
+                    "there is no device {place}; `spare-dongle devices` numbers those stored in Bluetooth"
+                )
             );
         }
     }
@@ -2370,7 +2378,7 @@ mod tests {
             history_slot(&mut dev, Protocol::Bluetooth, 3)
                 .unwrap_err()
                 .to_string(),
-            "there is no device 3; `spare-dongle devices` lists the 2 stored"
+            "there is no device 3; `spare-dongle devices` numbers those stored in Bluetooth"
         );
     }
 

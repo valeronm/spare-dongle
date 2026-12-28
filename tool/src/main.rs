@@ -83,7 +83,8 @@ enum Cmd {
     },
     /// Open pairing; under Bluetooth, list the devices in pairing mode to pick one
     Pair,
-    /// List the devices the dongle stores; under Bluetooth the most recently connected first
+    /// List the devices the dongle stores in every protocol, those of the one it runs first; under
+    /// Bluetooth the most recently connected first
     Devices,
     /// Remove a stored device, by its number in `devices`
     Forget {

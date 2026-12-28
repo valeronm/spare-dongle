@@ -5033,6 +5033,23 @@ static void test_the_list_gives_each_stored_keyboard_its_place_as_its_slot_unhea
 	CHECK_MEM(list[1].name, s.pairing.devices[2].name, sizeof(s.pairing.devices[2].name));
 }
 
+static void test_a_stored_record_gives_the_device_the_list_shows_without_a_slot(void)
+{
+	struct unifying_session s;
+	struct diag_device list[UNIFYING_PLACES];
+	uint8_t record[UNIFYING_RECORD_LEN];
+	struct diag_device d;
+
+	session_with_places(&s, 3);
+	unifying_list(&s.pairing, list);
+	unifying_record_of(&s.pairing, 2, record);
+	memset(&d, 0xff, sizeof(d));
+	unifying_record_device(record, 2, &d);
+	CHECK_EQ(d.slot, DEVICE_NO_SLOT);
+	d.slot = 2;
+	CHECK_MEM(&d, &list[2], sizeof(d));
+}
+
 static void test_a_pointing_type_is_a_mouse_that_may_point(void)
 {
 	static const uint8_t pointing[] = {0x02, 0x08, 0x09};
@@ -5318,6 +5335,7 @@ int main(void)
 	RUN(test_stored_places_with_one_id_and_serial_have_their_own_list_addresses);
 	RUN(test_a_list_address_of_an_unstored_place_finds_no_place);
 	RUN(test_the_list_gives_each_stored_keyboard_its_place_as_its_slot_unheard);
+	RUN(test_a_stored_record_gives_the_device_the_list_shows_without_a_slot);
 	RUN(test_a_pointing_type_is_a_mouse_that_may_point);
 	RUN(test_any_other_type_is_a_keyboard_that_may_not_point);
 	RUN(test_the_device_list_gives_each_place_its_kind);

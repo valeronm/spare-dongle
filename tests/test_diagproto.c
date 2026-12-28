@@ -185,11 +185,10 @@ static bool is_secure(const uint8_t addr[BTPOLICY_ADDR_LEN])
 }
 
 static size_t encode_devices(uint8_t *out, const struct btlist *l,
-			     const uint8_t *const connected[BT_LINKS],
-			     bool (*secure)(const uint8_t addr[BTPOLICY_ADDR_LEN]))
+			     const uint8_t *const connected[BT_LINKS])
 {
 	struct diag_device devices[BTPOLICY_STORED_MAX];
-	size_t n = btlist_devices(l, connected, secure, devices);
+	size_t n = btlist_devices(l, connected, devices);
 
 	return diag_encode_devices(out, DIAG_DEVICES_MAX, devices, n);
 }
@@ -264,11 +263,26 @@ static void test_devices_match_fixture(void)
 	list.entries[1].kind = DEVICE_KIND_MOUSE;
 	list.entries[1].flags = BTLIST_BOLT;
 	secure_addr = list.entries[1].addr;
+	btlist_learned_security(&list, is_secure);
 	CHECK_EQ(encode_devices(got, &list,
 				(const uint8_t *const[BT_LINKS]){list.entries[0].addr,
-							     list.entries[1].addr},
-				is_secure),
+							     list.entries[1].addr}),
 		 want_len);
+	CHECK_MEM(got, want, want_len);
+}
+
+static void test_a_device_of_unknown_security_matches_fixture(void)
+{
+	struct btlist list = {.count = 1};
+	uint8_t got[DIAG_DEVICES_MAX];
+	uint8_t want[DIAG_DEVICES_MAX];
+	size_t want_len = load_fixture("devices-stored.hex", want, sizeof(want));
+
+	list.entries[0] = (struct btlist_entry){.addr = {1, 0x5a, 0x3c, 0x11, 0xe0, 0xf2, 0xc8},
+						.name = "MX Master 3S",
+						.kind = DEVICE_KIND_MOUSE,
+						.flags = BTLIST_BOLT};
+	CHECK_EQ(encode_devices(got, &list, (const uint8_t *const[BT_LINKS]){NULL}), want_len);
 	CHECK_MEM(got, want, want_len);
 }
 
@@ -282,8 +296,8 @@ static void test_a_device_ready_in_no_slot_is_sent_with_none(void)
 	btlist_paired(&list, keyboard, DEVICE_KIND_KEYBOARD, true, false, "");
 	btlist_paired(&list, mouse, DEVICE_KIND_MOUSE, false, false, "");
 	secure_addr = mouse;
-	CHECK_EQ(encode_devices(got, &list, (const uint8_t *const[BT_LINKS]){keyboard},
-				is_secure),
+	btlist_learned_security(&list, is_secure);
+	CHECK_EQ(encode_devices(got, &list, (const uint8_t *const[BT_LINKS]){keyboard}),
 		 1 + 2 * DIAG_DEVICE_LEN);
 	CHECK_EQ(got[1 + BTPOLICY_ADDR_LEN + 2], DEVICE_NO_SLOT);
 	CHECK_EQ(got[1 + DIAG_DEVICE_LEN + BTPOLICY_ADDR_LEN + 2], 0);
@@ -310,6 +324,7 @@ int main(void)
 	RUN(test_a_full_watch_fits_the_payload_buffer);
 	RUN(test_board_matches_fixture);
 	RUN(test_devices_match_fixture);
+	RUN(test_a_device_of_unknown_security_matches_fixture);
 	RUN(test_heard_devices_match_fixture);
 	RUN(test_a_device_ready_in_no_slot_is_sent_with_none);
 	RUN(test_a_command_or_protocol_it_does_not_know_is_answered);

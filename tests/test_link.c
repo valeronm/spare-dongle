@@ -287,6 +287,31 @@ static void test_a_rebooted_dongle_knows_the_saved_name(void)
 	CHECK_MEM(l.keyboard_name.name, expected, sizeof(expected));
 }
 
+static void test_a_stored_record_gives_the_listed_keyboard(void)
+{
+	const struct link_record record = {
+		.own = {30, 52, 66}, .keyboard_id = {1, 2, 3, 4}, .name = "NuPhy Air75 V2"};
+	const uint8_t addr[DIAG_ADDR_LEN] = {1, 2, 3, 4};
+	const char name[DIAG_NAME_MAX] = "NuPhy Air75 V2";
+	struct diag_device d;
+
+	memset(&d, 0xff, sizeof(d));
+	CHECK(link_record_device(&record, &d));
+	CHECK_EQ(d.kind, DEVICE_KIND_KEYBOARD);
+	CHECK_EQ(d.slot, DEVICE_NO_SLOT);
+	CHECK_EQ(d.pairing, 0);
+	CHECK_MEM(d.addr, addr, sizeof(addr));
+	CHECK_MEM(d.name, name, sizeof(name));
+}
+
+static void test_a_record_of_a_dongle_that_never_paired_gives_no_keyboard(void)
+{
+	const struct link_record record = {.keyboard_id = {1, 2, 3, 4}};
+	struct diag_device d;
+
+	CHECK(!link_record_device(&record, &d));
+}
+
 static void test_a_confirmed_pairing_forgets_the_name(void)
 {
 	struct nuphy_msg request = pairing(NUPHY_MSG_PAIR_REQUEST, previous_id);
@@ -1346,6 +1371,8 @@ int main(void)
 	RUN(test_the_same_name_again_is_not_saved);
 	RUN(test_a_name_heard_before_any_pairing_is_not_saved);
 	RUN(test_a_rebooted_dongle_knows_the_saved_name);
+	RUN(test_a_stored_record_gives_the_listed_keyboard);
+	RUN(test_a_record_of_a_dongle_that_never_paired_gives_no_keyboard);
 	RUN(test_a_requested_move_holds_through_a_loss);
 	RUN(test_a_requested_move_takes_any_of_the_keyboards_channels);
 	RUN(test_a_requested_move_works_on_a_silent_paired_link);

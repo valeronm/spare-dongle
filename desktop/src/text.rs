@@ -4,7 +4,7 @@ use diagclient::protocol::{AwaitedPasskey, DeviceKind, Protocol};
 use diagclient::words::passkey_entry;
 use spare_dongle_host::access::udev_install_script;
 
-use crate::model::HomeRow;
+use crate::model::{HomeRow, KindCounts};
 
 pub const NO_ANSWER: &str = "the dongle is plugged in but does not answer";
 
@@ -72,13 +72,28 @@ pub fn connection_word(protocol: Protocol) -> &'static str {
     }
 }
 
-pub fn in_use(paired: usize) -> String {
-    let paired = match paired {
-        0 => "no devices".into(),
-        1 => "1 device".into(),
-        n => format!("{n} devices"),
-    };
+pub fn in_use(paired: KindCounts) -> String {
+    let paired = counted(paired).unwrap_or_else(|| "nothing".into());
     format!("In use now, {paired} paired")
+}
+
+pub fn paired(counts: KindCounts) -> String {
+    let paired = counted(counts).unwrap_or_else(|| "Nothing".into());
+    format!("{paired} paired")
+}
+
+fn counted(counts: KindCounts) -> Option<String> {
+    let count = |n, one, many| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    };
+    let keyboards = count(counts.keyboards, "keyboard", "keyboards");
+    let mice = count(counts.mice, "mouse", "mice");
+    match (keyboards, mice) {
+        (Some(keyboards), Some(mice)) => Some(format!("{keyboards} and {mice}")),
+        (keyboards, mice) => keyboards.or(mice),
+    }
 }
 
 /// What a switch away from `running` does to its devices, `None` where it has none.
@@ -244,6 +259,7 @@ mod tests {
     use diagclient::protocol::DeviceAddr;
 
     use super::*;
+    use crate::model::testing::counts;
 
     #[test]
     fn the_devices_that_stop_are_named_as_in_a_sentence() {
@@ -270,10 +286,26 @@ mod tests {
     }
 
     #[test]
+    fn paired_devices_are_counted_by_kind_with_the_absent_kind_left_out() {
+        for (keyboards, mice, told) in [
+            (0, 0, "Nothing paired"),
+            (1, 0, "1 keyboard paired"),
+            (2, 0, "2 keyboards paired"),
+            (0, 1, "1 mouse paired"),
+            (0, 2, "2 mice paired"),
+            (1, 2, "1 keyboard and 2 mice paired"),
+        ] {
+            assert_eq!(paired(counts(keyboards, mice)), told);
+        }
+        assert_eq!(in_use(counts(0, 0)), "In use now, nothing paired");
+        assert_eq!(
+            in_use(counts(1, 1)),
+            "In use now, 1 keyboard and 1 mouse paired"
+        );
+    }
+
+    #[test]
     fn counts_of_one_are_singular() {
-        assert_eq!(in_use(0), "In use now, no devices paired");
-        assert_eq!(in_use(1), "In use now, 1 device paired");
-        assert_eq!(in_use(2), "In use now, 2 devices paired");
         let left = |ms| seconds(Duration::from_millis(ms));
         assert_eq!(left(1000), "1 second");
         assert_eq!(left(0), "0 seconds");

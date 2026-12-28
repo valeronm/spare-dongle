@@ -112,9 +112,14 @@ pub(crate) fn first_connection(running: Protocol) -> Screen {
         running,
         chosen: Protocol::Bluetooth,
         stops: Vec::new(),
-        paired: 0,
+        paired: counts(0, 0),
+        elsewhere: Vec::new(),
         first: true,
     })
+}
+
+pub(crate) fn counts(keyboards: usize, mice: usize) -> KindCounts {
+    KindCounts { keyboards, mice }
 }
 
 pub(crate) const CLOSED: PairingWindow = PairingWindow::Closed;
@@ -208,6 +213,7 @@ pub(crate) fn reading(
                 ..d.clone()
             })
             .collect(),
+        elsewhere: Vec::new(),
         heard: Vec::new(),
         paired: false,
     }

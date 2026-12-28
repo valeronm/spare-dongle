@@ -54,12 +54,30 @@ pub enum Event {
     ForgetAnswered(Result<(), Trouble>),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KindCounts {
+    pub keyboards: usize,
+    pub mice: usize,
+}
+
+impl KindCounts {
+    pub fn of(devices: &[StoredDevice]) -> KindCounts {
+        let count = |kind| devices.iter().filter(|d| d.kind == kind).count();
+        KindCounts {
+            keyboards: count(DeviceKind::Keyboard),
+            mice: count(DeviceKind::Mouse),
+        }
+    }
+}
+
 /// One poll of the running dongle, the status read before the rest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
     pub status: Status,
     pub shown: Vec<SlotStatus>,
     pub stored: Vec<StoredDevice>,
+    /// How many devices are stored under each protocol the dongle does not run.
+    pub elsewhere: Vec<(Protocol, KindCounts)>,
     pub heard: Vec<HeardDevice>,
     /// Under NuPhy, the dongle logged a keyboard as paired since the previous reading. False under
     /// the other protocols, where a paired device takes a new address.
@@ -276,7 +294,9 @@ pub struct ConnectionScreen {
     /// The devices that stop working with the chosen connection.
     pub stops: Vec<String>,
     /// How many devices the running connection has.
-    pub paired: usize,
+    pub paired: KindCounts,
+    /// How many devices each other connection has.
+    pub elsewhere: Vec<(Protocol, KindCounts)>,
     pub first: bool,
 }
 

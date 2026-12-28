@@ -22,9 +22,10 @@ pub fn protocol_color(protocol: Protocol) -> Color {
 
 pub fn pairing_color(p: Pairing) -> Color {
     match (p.secure, p.passkey) {
-        (true, true) => Color::Green,
-        (true, false) => Color::Yellow,
-        (false, _) => Color::Red,
+        (Some(true), true) => Color::Green,
+        (Some(true), false) => Color::Yellow,
+        (Some(false), _) => Color::Red,
+        (None, _) => Color::Reset,
     }
 }
 

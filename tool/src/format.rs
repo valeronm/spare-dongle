@@ -129,6 +129,29 @@ pub fn device_lines(list: &[StoredDevice], slots: &[Slot]) -> Vec<DeviceLine> {
         .collect()
 }
 
+/// Only the `running` protocol's devices are numbered, since `forget` takes no others.
+pub fn grouped_device_lines(
+    running: Protocol,
+    list: &[StoredDevice],
+    slots: &[Slot],
+    elsewhere: &[(Protocol, Vec<StoredDevice>)],
+) -> Vec<String> {
+    let mut lines = vec![format!("{}, in use", running.name())];
+    lines.extend(device_lines(list, slots).iter().map(ToString::to_string));
+    for (protocol, list) in elsewhere.iter().filter(|(_, list)| !list.is_empty()) {
+        lines.extend([String::new(), protocol.name().into()]);
+        lines.extend(device_lines(list, &[]).into_iter().map(|mut line| {
+            for (text, tone) in &mut line.columns {
+                if *tone == Tone::Number {
+                    *text = " ".repeat(text.len());
+                }
+            }
+            line.to_string()
+        }));
+    }
+    lines
+}
+
 /// One numbered line per device heard in pairing mode, in the order a number picks them.
 pub fn heard_lines(heard: &[HeardDevice]) -> Vec<Vec<(String, Tone)>> {
     numbered_lines(heard.iter().map(|h| {
@@ -1406,7 +1429,7 @@ mod tests {
         assert_eq!(
             device_lines(&list, &both_used_last())[1].pairing,
             Some(Pairing {
-                secure: true,
+                secure: Some(true),
                 passkey: true,
                 bolt: true,
             })
@@ -1425,7 +1448,7 @@ mod tests {
             name: None,
             slot: None,
             pairing: Some(Pairing {
-                secure: false,
+                secure: Some(false),
                 passkey: true,
                 bolt: false,
             }),
@@ -1435,6 +1458,33 @@ mod tests {
             ["1  keyboard  unnamed  D6:7D:3C:4B:A8:24  legacy, passkey"]
         );
         assert_eq!(texts(device_lines(&[], &[])), ["no device is stored"]);
+    }
+
+    #[test]
+    fn devices_of_other_protocols_follow_without_numbers_or_a_connection() {
+        let bluetooth =
+            crate::protocol::read_devices(&fixture("devices-stored.hex"), Protocol::Bluetooth)
+                .unwrap();
+        let elsewhere = [(Protocol::Nuphy, vec![]), (Protocol::Bluetooth, bluetooth)];
+        assert_eq!(
+            grouped_device_lines(
+                Protocol::Unifying,
+                &[m720_in_slot_1()],
+                &both_used_last(),
+                &elsewhere
+            ),
+            [
+                "Unifying, in use",
+                "1  mouse  M720  serial 3b34ee10, WPID 405e, address 08  used last",
+                "",
+                "Bluetooth",
+                "   mouse  MX Master 3S · Bolt  C8:F2:E0:11:3C:5A  security unknown, passkey",
+            ]
+        );
+        assert_eq!(
+            grouped_device_lines(Protocol::Nuphy, &[], &[], &[(Protocol::Unifying, vec![])]),
+            ["NuPhy, in use", "no device is stored"]
+        );
     }
 
     fn texts(lines: Vec<DeviceLine>) -> Vec<String> {

@@ -15,7 +15,7 @@
   result; their Clippy lints refuse slice indexing and unchecked arithmetic.
 - Radio, USB, flash and the clock reach those modules only through `src/core.c`,
   `src/nuphy_main.c`, `src/unifying_main.c`, `src/bluetooth_main.c`, `src/main.c`, `src/diag.c`,
-  `src/boot.c` and `src/store.c`.
+  `src/boot.c`, `src/store.c` and `src/elsewhere.c`.
 - `src/radio.c` is the only file that uses the ESB library, and `src/radio.h` must not change if
   it is replaced by a receiver that checks the NuPhy checksum before acknowledging.
 - `src/ble.c` is the only file that uses the Bluetooth stack, and one radio stack starts per boot:

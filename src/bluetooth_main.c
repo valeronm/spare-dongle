@@ -111,7 +111,7 @@ static uint8_t pairing_of(uint8_t slot)
 	if (!e) {
 		return 0;
 	}
-	return btlist_pairing(e, ble_bond_secure(e->addr));
+	return btlist_pairing(e);
 }
 
 static void fill_status(struct diag_status *st, uint8_t slot, uint64_t now_ms)
@@ -213,20 +213,20 @@ static void reconcile_numbers(void)
 
 static void save_list(bool changed)
 {
+	changed |= btlist_learned_security(&list, ble_bond_secure);
 	if (changed) {
 		store_save_bluetooth(&list);
 		reconcile_numbers();
 	}
 }
 
-/* Bonds decide which devices are listed; the list adds their kinds, names, passkey mark and
- * order. */
+/* Bonds decide which devices are listed, whatever the stored list holds. */
 static void load_list(void)
 {
 	uint8_t bonded[BTPOLICY_STORED_MAX][BTPOLICY_ADDR_LEN];
 	uint8_t n = ble_stored(bonded, BTPOLICY_STORED_MAX);
 
-	if (!store_load_bluetooth(&list) || list.count > BTPOLICY_STORED_MAX) {
+	if (!store_load_bluetooth(&list)) {
 		list = (struct btlist){0};
 	}
 	if (!store_load_receiver(&numbers)) {
@@ -772,7 +772,7 @@ static void send_devices(const struct diag_request *req)
 	size_t n;
 
 	connected_addresses(connected);
-	n = btlist_devices(&list, connected, ble_bond_secure, devices);
+	n = btlist_devices(&list, connected, devices);
 	core_reply_devices(req, devices, n);
 }
 

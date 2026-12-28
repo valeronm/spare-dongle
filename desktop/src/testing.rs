@@ -7,8 +7,8 @@ use diagclient::protocol::{
 };
 
 use crate::model::{
-    AccessFailure, BoardRow, BoardState, ConnectionScreen, Dialog, HomeRow, HomeScreen, PairScreen,
-    PairStage, Screen, Stopped, Trouble, WriteFailure,
+    AccessFailure, BoardRow, BoardState, ConnectionScreen, Dialog, HomeRow, HomeScreen, KindCounts,
+    PairScreen, PairStage, Screen, Stopped, Trouble, WriteFailure,
 };
 use crate::text;
 
@@ -239,12 +239,14 @@ const PROTOCOLS: [(&str, Protocol); 3] = [
 const LONG: &str = "Ergonomic Keyboard K860X";
 
 fn connections() -> Vec<Drawing> {
+    let counts = |keyboards, mice| KindCounts { keyboards, mice };
     let connection = |running, chosen, stops: &[&str], paired, first| {
         Screen::Connection(ConnectionScreen {
             running,
             chosen,
             stops: stops.iter().map(|s| s.to_string()).collect(),
             paired,
+            elsewhere: vec![],
             first,
         })
     };
@@ -254,26 +256,30 @@ fn connections() -> Vec<Drawing> {
         drawings.push(drawing(
             format!("connection-first-{name}"),
             [
-                connection(running, running, &[], 0, true),
-                connection(running, chosen, &[], 0, true),
+                connection(running, running, &[], counts(0, 0), true),
+                connection(running, chosen, &[], counts(0, 0), true),
             ],
         ));
-        let (other, stops): (_, &[&str]) = match chosen {
-            Protocol::Bluetooth => (Protocol::Nuphy, &["Air75 V2"]),
-            _ => (Protocol::Bluetooth, &["MX Keys", "MX Master 3S"]),
+        let (other, stops, paired): (_, &[&str], _) = match chosen {
+            Protocol::Bluetooth => (Protocol::Nuphy, &["Air75 V2"], counts(1, 0)),
+            _ => (
+                Protocol::Bluetooth,
+                &["MX Keys", "MX Master 3S"],
+                counts(1, 1),
+            ),
         };
-        for (stopping, stops) in [("-stops", stops), ("", &[])] {
+        for (stopping, stops, paired) in [("-stops", stops, paired), ("", &[], counts(0, 0))] {
             drawings.push(drawing(
                 format!("connection-to-{name}{stopping}"),
                 [
-                    connection(other, other, &[], stops.len(), false),
-                    connection(other, chosen, stops, stops.len(), false),
+                    connection(other, other, &[], paired, false),
+                    connection(other, chosen, stops, paired, false),
                 ],
             ));
         }
         drawings.push(drawing(
             format!("connection-in-use-{name}"),
-            [connection(chosen, chosen, &[], 1, false)],
+            [connection(chosen, chosen, &[], counts(1, 0), false)],
         ));
         drawings.push(Drawing {
             goes_back: false,
@@ -297,9 +303,23 @@ fn connections() -> Vec<Drawing> {
             Protocol::Unifying,
             Protocol::Bluetooth,
             &six,
-            6,
+            counts(3, 3),
             false,
         )],
+    ));
+    drawings.push(drawing(
+        "connection-paired-elsewhere",
+        [Screen::Connection(ConnectionScreen {
+            running: Protocol::Unifying,
+            chosen: Protocol::Unifying,
+            stops: vec![],
+            paired: counts(0, 1),
+            elsewhere: vec![
+                (Protocol::Nuphy, counts(0, 0)),
+                (Protocol::Bluetooth, counts(5, 3)),
+            ],
+            first: false,
+        })],
     ));
     let failed = |trouble: Option<&Trouble>, present| Screen::SwitchFailed {
         to: Protocol::Unifying,

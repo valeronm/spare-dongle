@@ -95,19 +95,30 @@ bool unifying_device_points(const struct unifying_device *d)
 
 _Static_assert(DIAG_ADDR_LEN >= 2 + UNIFYING_SERIAL_LEN + 1, "device list address");
 
-void unifying_list_address(const struct unifying_pairing *p, uint8_t place,
+static void device_address(const struct unifying_device *d, uint8_t place,
 			   uint8_t out[DIAG_ADDR_LEN])
 {
-	const struct unifying_device *d;
-
-	memset(out, 0, DIAG_ADDR_LEN);
-	if (place >= UNIFYING_PLACES) {
-		return;
-	}
-	d = &p->devices[place];
 	memcpy(out, d->wpid, sizeof(d->wpid));
 	memcpy(&out[sizeof(d->wpid)], d->serial, sizeof(d->serial));
 	out[sizeof(d->wpid) + sizeof(d->serial)] = unifying_place_octet(place);
+}
+
+void unifying_list_address(const struct unifying_pairing *p, uint8_t place,
+			   uint8_t out[DIAG_ADDR_LEN])
+{
+	memset(out, 0, DIAG_ADDR_LEN);
+	if (place < UNIFYING_PLACES) {
+		device_address(&p->devices[place], place, out);
+	}
+}
+
+static void listed(const struct unifying_device *d, uint8_t place, struct diag_device *out)
+{
+	_Static_assert(DIAG_NAME_MAX >= UNIFYING_NAME_MAX, "device list name");
+
+	*out = (struct diag_device){.kind = unifying_device_kind(d), .slot = place};
+	device_address(d, place, out->addr);
+	memcpy(out->name, d->name, sizeof(d->name));
 }
 
 size_t unifying_list(const struct unifying_pairing *p, struct diag_device out[UNIFYING_PLACES])
@@ -116,11 +127,7 @@ size_t unifying_list(const struct unifying_pairing *p, struct diag_device out[UN
 
 	for (uint8_t place = 0; place < UNIFYING_PLACES; place++) {
 		if (p->stored[place]) {
-			out[n] = (struct diag_device){
-				.kind = unifying_device_kind(&p->devices[place]), .slot = place};
-			unifying_list_address(p, place, out[n].addr);
-			memcpy(out[n].name, p->devices[place].name, sizeof(p->devices[place].name));
-			n++;
+			listed(&p->devices[place], place, &out[n++]);
 		}
 	}
 	return n;
@@ -454,4 +461,14 @@ void unifying_record_restore(struct unifying_pairing *p, uint8_t place,
 
 	memcpy(&d, in, UNIFYING_RECORD_LEN);
 	unifying_pairing_restore(p, place, &d);
+}
+
+void unifying_record_device(const uint8_t in[UNIFYING_RECORD_LEN], uint8_t place,
+			    struct diag_device *out)
+{
+	struct unifying_device d;
+
+	memcpy(&d, in, UNIFYING_RECORD_LEN);
+	listed(&d, place, out);
+	out->slot = DEVICE_NO_SLOT;
 }

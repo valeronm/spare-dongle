@@ -157,21 +157,63 @@ static void pairing_records_the_kind(void)
 	CHECK_EQ(btlist_kind(&l, mouse), DEVICE_KIND_MOUSE);
 }
 
+static bool never_secure(const uint8_t addr[BTPOLICY_ADDR_LEN])
+{
+	(void)addr;
+	return false;
+}
+
+static bool always_secure(const uint8_t addr[BTPOLICY_ADDR_LEN])
+{
+	(void)addr;
+	return true;
+}
+
+static bool only_the_mouse_is_secure(const uint8_t addr[BTPOLICY_ADDR_LEN])
+{
+	return memcmp(addr, mouse, BTPOLICY_ADDR_LEN) == 0;
+}
+
+static void the_security_is_unknown_until_it_is_learned(void)
+{
+	const uint8_t unknown = DIAG_PAIRING_KNOWN | DIAG_PAIRING_SECURITY_UNKNOWN;
+	struct btlist l = {0};
+
+	btlist_paired(&l, mx, DEVICE_KIND_KEYBOARD, true, false, "");
+	btlist_paired(&l, mouse, DEVICE_KIND_MOUSE, false, true, "");
+	CHECK_EQ(btlist_pairing(btlist_entry(&l, mouse)), unknown | DIAG_PAIRING_BOLT);
+	CHECK_EQ(btlist_pairing(btlist_entry(&l, mx)), unknown | DIAG_PAIRING_PASSKEY);
+	CHECK(btlist_learned_security(&l, only_the_mouse_is_secure));
+	CHECK_EQ(btlist_pairing(btlist_entry(&l, mouse)),
+		 DIAG_PAIRING_KNOWN | DIAG_PAIRING_SECURE | DIAG_PAIRING_BOLT);
+	CHECK_EQ(btlist_pairing(btlist_entry(&l, mx)), DIAG_PAIRING_KNOWN | DIAG_PAIRING_PASSKEY);
+	CHECK(!btlist_learned_security(&l, only_the_mouse_is_secure));
+}
+
+static void a_device_paired_again_another_way_has_its_new_security(void)
+{
+	struct btlist l = {0};
+
+	btlist_paired(&l, mouse, DEVICE_KIND_MOUSE, false, false, "");
+	btlist_learned_security(&l, always_secure);
+	btlist_learned_kind(&l, mouse, DEVICE_KIND_MOUSE);
+	btlist_connected(&l, mouse, "MX Master 3S");
+	CHECK_EQ(btlist_pairing(&l.entries[0]), DIAG_PAIRING_KNOWN | DIAG_PAIRING_SECURE);
+	CHECK(btlist_learned_security(&l, never_secure));
+	CHECK_EQ(btlist_pairing(&l.entries[0]), DIAG_PAIRING_KNOWN);
+}
+
 static void pairing_in_bolt_mode_reports_it(void)
 {
 	struct btlist l = {0};
 
 	CHECK(btlist_paired(&l, mouse, DEVICE_KIND_MOUSE, true, true, ""));
-	CHECK_EQ(btlist_pairing(&l.entries[0], true),
+	btlist_learned_security(&l, always_secure);
+	CHECK_EQ(btlist_pairing(&l.entries[0]),
 		 DIAG_PAIRING_KNOWN | DIAG_PAIRING_SECURE | DIAG_PAIRING_PASSKEY | DIAG_PAIRING_BOLT);
 	CHECK(btlist_paired(&l, mouse, DEVICE_KIND_MOUSE, false, false, ""));
-	CHECK_EQ(btlist_pairing(&l.entries[0], true), DIAG_PAIRING_KNOWN | DIAG_PAIRING_SECURE);
-}
-
-static bool never_secure(const uint8_t addr[BTPOLICY_ADDR_LEN])
-{
-	(void)addr;
-	return false;
+	btlist_learned_security(&l, always_secure);
+	CHECK_EQ(btlist_pairing(&l.entries[0]), DIAG_PAIRING_KNOWN | DIAG_PAIRING_SECURE);
 }
 
 static void a_bond_without_an_entry_has_no_kind_until_it_is_learned(void)
@@ -215,7 +257,7 @@ static void a_device_without_a_kind_is_reported_as_a_keyboard(void)
 	struct btlist l = {0};
 
 	btlist_reconcile(&l, bonded, 1);
-	CHECK_EQ(btlist_devices(&l, connected, never_secure, out), 1);
+	CHECK_EQ(btlist_devices(&l, connected, out), 1);
 	CHECK_EQ(out[0].kind, DEVICE_KIND_KEYBOARD);
 }
 
@@ -332,6 +374,8 @@ int main(void)
 	RUN(eight_devices_are_stored);
 	RUN(pairing_records_the_kind);
 	RUN(pairing_in_bolt_mode_reports_it);
+	RUN(the_security_is_unknown_until_it_is_learned);
+	RUN(a_device_paired_again_another_way_has_its_new_security);
 	RUN(a_bond_without_an_entry_has_no_kind_until_it_is_learned);
 	RUN(an_unlisted_device_that_connects_has_no_kind);
 	RUN(a_device_that_tells_no_kind_is_marked_until_it_pairs_again);

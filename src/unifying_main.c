@@ -13,7 +13,6 @@
 #define TICK_MS 10
 
 _Static_assert(sizeof(((struct diag_status *)0)->name) >= UNIFYING_NAME_MAX, "status name");
-_Static_assert(DIAG_NAME_MAX >= UNIFYING_NAME_MAX, "device list name");
 _Static_assert(sizeof(((struct diag_status *)0)->keyboard_serial) == UNIFYING_SERIAL_LEN,
 	       "status serial");
 

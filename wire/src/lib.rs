@@ -40,7 +40,7 @@ pub use image::{
 /// `Status`, `Bootloader` and `Board`, the code of `UnknownCommand`, this version as a status's
 /// first byte, `Board`'s format 1, 2 and 3 replies, and the first format of an image's
 /// `ImageIdent`.
-pub const VERSION: u8 = 11;
+pub const VERSION: u8 = 12;
 pub const REPORT_LEN: usize = 64;
 pub const HEADER_LEN: usize = 4;
 pub const CHUNK: usize = REPORT_LEN - HEADER_LEN;
@@ -69,6 +69,8 @@ pub const PAIRING_SECURE: u8 = 0x02;
 pub const PAIRING_PASSKEY: u8 = 0x04;
 /// The device paired after the dongle put it in Logi Bolt mode.
 pub const PAIRING_BOLT: u8 = 0x08;
+/// The dongle has not stored whether the device paired with LE Secure Connections.
+pub const PAIRING_SECURITY_UNKNOWN: u8 = 0x10;
 /// A NuPhy or Unifying pairing window stays open this long.
 pub const PAIR_WINDOW_MS: u32 = 30_000;
 /// A Bluetooth pairing window stays open this long, to read the devices heard and pick one, unless a
@@ -129,9 +131,13 @@ pub fn bucket_floor(bucket: u8) -> Option<i8> {
     BUSY_DBM.checked_add(above.checked_mul(BUCKET_DB)?)
 }
 
-pub fn pairing_flags(secure: bool, passkey: bool, bolt: bool) -> u8 {
+pub fn pairing_flags(secure: Option<bool>, passkey: bool, bolt: bool) -> u8 {
     PAIRING_KNOWN
-        | if secure { PAIRING_SECURE } else { 0 }
+        | match secure {
+            Some(true) => PAIRING_SECURE,
+            Some(false) => 0,
+            None => PAIRING_SECURITY_UNKNOWN,
+        }
         | if passkey { PAIRING_PASSKEY } else { 0 }
         | if bolt { PAIRING_BOLT } else { 0 }
 }

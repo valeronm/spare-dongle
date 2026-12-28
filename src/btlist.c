@@ -131,6 +131,22 @@ bool btlist_learned_kind(struct btlist *l, const uint8_t *addr, enum device_kind
 	return true;
 }
 
+bool btlist_learned_security(struct btlist *l,
+			     bool (*secure)(const uint8_t addr[BTPOLICY_ADDR_LEN]))
+{
+	bool changed = false;
+
+	for (uint8_t i = 0; i < l->count; i++) {
+		struct btlist_entry *e = &l->entries[i];
+		uint8_t flags = (e->flags & ~BTLIST_SECURE) | BTLIST_SECURITY_KNOWN |
+				(secure(e->addr) ? BTLIST_SECURE : 0);
+
+		changed |= e->flags != flags;
+		e->flags = flags;
+	}
+	return changed;
+}
+
 bool btlist_remove(struct btlist *l, const uint8_t *addr)
 {
 	uint8_t at = find(l, addr);
@@ -174,14 +190,13 @@ uint8_t btlist_slot(const uint8_t *const connected[BT_LINKS], const uint8_t *add
 _Static_assert(BTPOLICY_ADDR_LEN == DIAG_ADDR_LEN, "a device list carries the whole address");
 _Static_assert(BTPOLICY_STORED_MAX <= DIAG_STORED_MAX, "a device list carries every device");
 
-uint8_t btlist_pairing(const struct btlist_entry *e, bool secure)
+uint8_t btlist_pairing(const struct btlist_entry *e)
 {
-	return diag_pairing(secure, !(e->flags & BTLIST_NO_PASSKEY),
-			    e->flags & BTLIST_BOLT);
+	return diag_pairing(e->flags & BTLIST_SECURITY_KNOWN, e->flags & BTLIST_SECURE,
+			    !(e->flags & BTLIST_NO_PASSKEY), e->flags & BTLIST_BOLT);
 }
 
 size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[BT_LINKS],
-		      bool (*secure)(const uint8_t addr[BTPOLICY_ADDR_LEN]),
 		      struct diag_device out[BTPOLICY_STORED_MAX])
 {
 	for (uint8_t i = 0; i < l->count; i++) {
@@ -189,7 +204,7 @@ size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[BT_
 
 		out[i] = (struct diag_device){
 			.kind = device_kind_told((enum device_kind)e->kind),
-			.pairing = btlist_pairing(e, secure(e->addr)),
+			.pairing = btlist_pairing(e),
 			.slot = btlist_slot(connected, e->addr),
 		};
 		memcpy(out[i].addr, e->addr, sizeof(out[i].addr));

@@ -46,7 +46,8 @@ pub enum Command {
     /// arg is the channel; the reply is the channel the link was on.
     Move,
     Watch,
-    /// The stored devices; under Bluetooth the most recently connected first.
+    /// arg is the protocol whose stored devices are asked for, whichever one runs; under Bluetooth
+    /// the most recently connected come first.
     Devices,
     /// data is the device's address as `Devices` gives it.
     Forget,

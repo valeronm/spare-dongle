@@ -18,7 +18,7 @@ use spare_dongle_host::seen::{Carried, Row, Seen, Standing, refreshed, standing}
 use spare_dongle_host::{access, board, convert, dongle, flashing, images, seen};
 
 use crate::model::{
-    AccessFailure, Event, Pace, Reading, Request, Trouble, Write, WriteFailure, Wrote,
+    AccessFailure, Event, KindCounts, Pace, Reading, Request, Trouble, Write, WriteFailure, Wrote,
 };
 
 /// The boards a worker can reach, so a test can hand it fakes.
@@ -187,6 +187,11 @@ impl<T: Transport, B: Boards<T>> Worker<T, B> {
             let protocol = status.protocol();
             let shown = device.shown(&status)?;
             let stored = device.devices(protocol)?;
+            let elsewhere = device
+                .devices_elsewhere(protocol)?
+                .into_iter()
+                .map(|(p, devices)| (p, KindCounts::of(&devices)))
+                .collect();
             let heard = match status.pairing_window {
                 PairingWindow::Picking { .. } => device.heard()?,
                 _ => Vec::new(),
@@ -203,6 +208,7 @@ impl<T: Transport, B: Boards<T>> Worker<T, B> {
                 status,
                 shown,
                 stored,
+                elsewhere,
                 heard,
                 paired,
             };
@@ -657,7 +663,7 @@ mod tests {
     use spare_dongle_host::seen::testing::{carried, loader, spare_dongle, unread};
 
     use super::*;
-    use crate::model::testing::{PINNED, identity};
+    use crate::model::testing::{PINNED, counts, identity};
     use crate::model::{Model, Screen};
     use Protocol::{Bluetooth, Nuphy, Unifying};
 
@@ -687,6 +693,8 @@ mod tests {
         write: Option<Outcome>,
         asked: Vec<String>,
         devices_asked: Option<Instant>,
+        /// A protocol not running that has devices, and their list.
+        elsewhere: Option<(Protocol, Vec<u8>)>,
         polled: Instant,
         sent: Vec<(Instant, Event)>,
     }
@@ -736,7 +744,12 @@ mod tests {
                 }
                 Command::Devices => {
                     self.devices_asked = Some(Instant::now());
-                    fixture("devices.hex")
+                    let of = Protocol::from_code(request[2]);
+                    match &self.elsewhere {
+                        _ if of == Some(self.protocol) => fixture("devices.hex"),
+                        Some((protocol, list)) if of == Some(*protocol) => list.clone(),
+                        _ => vec![0],
+                    }
                 }
                 Command::Heard => fixture("heard.hex"),
                 Command::Events => {
@@ -922,6 +935,7 @@ mod tests {
             write: None,
             asked: Vec::new(),
             devices_asked: None,
+            elsewhere: None,
             polled: Instant::now(),
             sent: Vec::new(),
         })))
@@ -1043,6 +1057,17 @@ mod tests {
         let (at, event) = desk.sent.last().expect("nothing was sent");
         assert!(matches!(event, Event::Read { .. }), "{event:?}");
         assert!(before <= *at && *at <= desk.devices_asked.unwrap());
+    }
+
+    #[test]
+    fn a_reading_counts_the_devices_of_the_protocols_not_running() {
+        let desk = desk(Bluetooth, [dongle("A")]);
+        desk.set(|d| d.elsewhere = Some((Unifying, fixture("devices.hex"))));
+        desk.worker().poll(Some("A"), desk.a_second_later());
+        assert_eq!(
+            desk.reading("A").elsewhere,
+            [(Nuphy, counts(0, 0)), (Unifying, counts(1, 1))]
+        );
     }
 
     #[test]

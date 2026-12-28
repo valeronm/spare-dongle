@@ -346,7 +346,11 @@ pub fn protocol_security(protocol: Protocol) -> Option<&'static str> {
 }
 
 pub fn pairing(p: Pairing) -> String {
-    let method = if p.secure { "secure" } else { "legacy" };
+    let method = match p.secure {
+        Some(true) => "secure",
+        Some(false) => "legacy",
+        None => "security unknown",
+    };
     let passkey = if p.passkey { "passkey" } else { "no passkey" };
     format!("{method}, {passkey}")
 }
@@ -708,10 +712,11 @@ mod tests {
                 bolt: false,
             })
         };
-        assert_eq!(words(true, true), "secure, passkey");
-        assert_eq!(words(true, false), "secure, no passkey");
-        assert_eq!(words(false, true), "legacy, passkey");
-        assert_eq!(words(false, false), "legacy, no passkey");
+        assert_eq!(words(Some(true), true), "secure, passkey");
+        assert_eq!(words(Some(true), false), "secure, no passkey");
+        assert_eq!(words(Some(false), true), "legacy, passkey");
+        assert_eq!(words(Some(false), false), "legacy, no passkey");
+        assert_eq!(words(None, true), "security unknown, passkey");
     }
 
     #[test]

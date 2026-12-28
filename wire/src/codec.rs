@@ -216,9 +216,9 @@ pub struct Device {
     pub kind: u8,
     /// `PAIRING_*` bits.
     pub pairing: u8,
-    /// The slot it holds, or `NO_SLOT`: a Bluetooth device holds one only while connected, a
-    /// Unifying keyboard always holds its place's, and a NuPhy keyboard reports none. Whether it is
-    /// connected is in the slot table.
+    /// The slot it holds, or `NO_SLOT`: a device of a protocol not running holds none, a Bluetooth
+    /// device or NuPhy keyboard holds one only while connected, and a Unifying keyboard of the
+    /// running protocol always holds its place's. Whether it is connected is in the slot table.
     pub slot: u8,
     /// Padded with zeros.
     pub name: [u8; NAME_MAX],

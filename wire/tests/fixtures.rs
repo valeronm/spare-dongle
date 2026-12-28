@@ -411,6 +411,14 @@ fn noise_matches_fixture() {
     assert_eq!(out[..n], fixture("noise.hex"));
 }
 
+fn devices_again(payload: &[u8], out: &mut [u8]) -> usize {
+    let devices: Vec<Device> = decode_devices(payload)
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    encode_devices(out, &devices)
+}
+
 #[test]
 fn watch_and_devices_survive_a_round_trip() {
     for (name, encode) in [
@@ -422,13 +430,8 @@ fn watch_and_devices_survive_a_round_trip() {
                 encode_watch(out, &head, &channels)
             }) as fn(&[u8], &mut [u8]) -> usize,
         ),
-        ("devices.hex", |payload, out| {
-            let devices: Vec<Device> = decode_devices(payload)
-                .unwrap()
-                .collect::<Result<_, _>>()
-                .unwrap();
-            encode_devices(out, &devices)
-        }),
+        ("devices.hex", devices_again),
+        ("devices-stored.hex", devices_again),
         ("heard.hex", |payload, out| {
             let heard: Vec<Heard> = decode_heard(payload)
                 .unwrap()

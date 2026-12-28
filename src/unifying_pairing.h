@@ -186,5 +186,8 @@ void unifying_record_of(const struct unifying_pairing *p, uint8_t place,
 			uint8_t out[UNIFYING_RECORD_LEN]);
 void unifying_record_restore(struct unifying_pairing *p, uint8_t place,
 			     const uint8_t in[UNIFYING_RECORD_LEN]);
+/* The device unifying_list gives once the record is restored in place, but in no slot. */
+void unifying_record_device(const uint8_t in[UNIFYING_RECORD_LEN], uint8_t place,
+			    struct diag_device *out);
 
 #endif

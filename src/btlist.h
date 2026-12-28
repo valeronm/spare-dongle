@@ -24,6 +24,8 @@ struct btlist_entry {
 #define BTLIST_BOLT 0x02
 /* The device was asked for its kind and has none the dongle knows. */
 #define BTLIST_KINDLESS 0x04
+#define BTLIST_SECURITY_KNOWN 0x08
+#define BTLIST_SECURE 0x10
 
 /* The list is loaded from flash only when its size is unchanged. */
 _Static_assert(sizeof(struct btlist_entry) == BTPOLICY_ADDR_LEN + BTLIST_NAME_LEN + 2,
@@ -47,6 +49,10 @@ bool btlist_paired(struct btlist *l, const uint8_t *addr, enum device_kind kind,
 		   bool bolt_mode, const char *name);
 /* Records the kind a device without one told, or with DEVICE_NO_KIND that it has none. */
 bool btlist_learned_kind(struct btlist *l, const uint8_t *addr, enum device_kind kind);
+/* Another protocol runs without the bonds, so each entry records whether its device paired with LE
+ * Secure Connections, as secure tells from its bond. A pairing makes it unknown. */
+bool btlist_learned_security(struct btlist *l,
+			     bool (*secure)(const uint8_t addr[BTPOLICY_ADDR_LEN]));
 bool btlist_remove(struct btlist *l, const uint8_t *addr);
 
 /* The fewest address bytes every device tried kept across its pairings; docs/bluetooth.md lists
@@ -68,13 +74,11 @@ enum device_kind btlist_kind(const struct btlist *l, const uint8_t *addr);
 /* The slot whose connected address is addr, or DEVICE_NO_SLOT. */
 uint8_t btlist_slot(const uint8_t *const connected[BT_LINKS], const uint8_t *addr);
 
-/* secure tells whether the entry paired with LE Secure Connections. */
-uint8_t btlist_pairing(const struct btlist_entry *e, bool secure);
+uint8_t btlist_pairing(const struct btlist_entry *e);
 
-/* connected[s] is the address of the device ready in slot s, or NULL; secure tells whether the
- * device at an address paired with LE Secure Connections. Returns the number of devices written. */
+/* connected[s] is the address of the device ready in slot s, or NULL. Returns the number
+ * of devices written. */
 size_t btlist_devices(const struct btlist *l, const uint8_t *const connected[BT_LINKS],
-		      bool (*secure)(const uint8_t addr[BTPOLICY_ADDR_LEN]),
 		      struct diag_device out[BTPOLICY_STORED_MAX]);
 
 #endif
